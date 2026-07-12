@@ -3,8 +3,6 @@ name = "hdlsim"
 version = "0.1.0"
 edition = "2024"
 
-[dependencies]
-
 [[bin]]
 name = "hdlsim"
 path = "src/main.rs"
@@ -12,3 +10,23 @@ path = "src/main.rs"
 [lib]
 name = "hdlsim"
 path = "src/lib.rs"
+
+[dependencies]
+rustc-hash = "2.1"
+rayon = { version = "1.8", optional = true }
+parking_lot = { version = "0.12", optional = true }
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[features]
+default = ["parallel"]
+parallel = ["rayon", "parking_lot"]
+
+[[bench]]
+name = "arena_bench"
+harness = false
+
+[[bench]]
+name = "string_pool_bench"
+harness = false
