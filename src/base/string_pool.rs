@@ -73,6 +73,12 @@ impl<'a> StringPool<'a> {
         id
     }
 
+    /// 纯查找（不 intern）
+    #[inline]
+    pub fn get_id(&self, s: &str) -> Option<StringId> {
+        self.map.get(s).copied()
+    }
+
     /// 驻留字符串 - 从 String (消耗所有权)
     #[inline]
     pub fn intern_string(&mut self, s: String) -> StringId {

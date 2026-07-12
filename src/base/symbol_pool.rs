@@ -235,6 +235,13 @@ impl<'a> SymbolPool<'a> {
         self.lookup_by_id(name_id)
     }
 
+    /// 纯查找（不 intern）
+    pub fn lookup_no_intern(&self, name: &str) -> Option<SymbolId> {
+        // 需要 StringPool 提供 get_id 方法
+        let name_id = self.strings.get_id(name)?;
+        self.lookup_by_id(name_id)
+    }
+
     /// 通过 StringId 查找符号
     pub fn lookup_by_id(&self, name_id: StringId) -> Option<SymbolId> {
         // 先从当前作用域的快速映射中查找
