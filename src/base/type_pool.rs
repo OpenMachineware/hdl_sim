@@ -1,0 +1,521 @@
+//! SystemVerilog 类型池（物理类型仓库）
+//!
+//! # 设计契约（Immutable）
+//!
+//! - TypePool 只描述“类型本身的物理结构”
+//! - TypePool 不管理名字、作用域、可见性
+//! - TypePool 不区分 builtin / user-defined
+//! - TypePool 不关心 typedef / alias（由 SymbolPool 负责）
+//! - 类型一旦注册，永不修改
+//! - 所有查询操作均为 O(1)
+//!
+//! # 依赖关系
+//!
+//! ```text
+//! SymbolPool ──→ TypePool
+//! Parser ──────→ TypePool
+//! Elaborate ───→ TypePool
+//! Sim / Synth ──→ TypePool
+//! ```
+//!
+//! TypePool 是被依赖方，生命周期绑定 Arena。
+
+use crate::arena::DroplessArena;
+use crate::base::symbol_pool::{SymbolId, SymbolPool};
+use rustc_hash::FxHashMap;
+use std::fmt;
+
+// ============================================================================
+// TypeId — 类型句柄
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TypeId(pub u32);
+
+impl TypeId {
+    pub const INVALID: Self = TypeId(u32::MAX);
+
+    pub fn is_valid(&self) -> bool {
+        self.0 != u32::MAX
+    }
+}
+
+impl fmt::Display for TypeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ty_{}", self.0)
+    }
+}
+
+// ============================================================================
+// 向量规格
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VectorSpec {
+    pub signed: bool,
+    pub msb: i64,
+    pub lsb: i64,
+}
+
+impl VectorSpec {
+    pub fn new(signed: bool, width: u64) -> Self {
+        Self {
+            signed,
+            msb: (width - 1) as i64,
+            lsb: 0,
+        }
+    }
+
+    pub fn width(&self) -> u64 {
+        if self.msb >= self.lsb {
+            (self.msb - self.lsb + 1) as u64
+        } else {
+            (self.lsb - self.msb + 1) as u64
+        }
+    }
+}
+
+impl Default for VectorSpec {
+    fn default() -> Self {
+        Self::new(false, 1)
+    }
+}
+
+// ============================================================================
+// 数组范围
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ArrayRange {
+    pub msb: i64,
+    pub lsb: i64,
+}
+
+impl ArrayRange {
+    pub fn size(&self) -> u64 {
+        if self.msb >= self.lsb {
+            (self.msb - self.lsb + 1) as u64
+        } else {
+            (self.lsb - self.msb + 1) as u64
+        }
+    }
+}
+
+// ============================================================================
+// 结构体 / 联合体 / 枚举
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StructField {
+    pub name: SymbolId,
+    pub ty: TypeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StructData {
+    pub fields: Vec<StructField>,
+    pub packed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnionData {
+    pub fields: Vec<StructField>,
+    pub packed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EnumValue {
+    pub name: SymbolId,
+    pub value: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EnumData {
+    pub base_type: TypeId,
+    pub values: Vec<EnumValue>,
+    pub packed: bool,
+}
+
+// ============================================================================
+// 数组类型
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PackedArrayData {
+    pub element_type: TypeId,
+    pub msb: i64,
+    pub lsb: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnpackedArrayData {
+    pub element_type: TypeId,
+    pub ranges: Vec<ArrayRange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DynamicArrayData {
+    pub element_type: TypeId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AssociativeArrayData {
+    pub element_type: TypeId,
+    pub index_type: Option<TypeId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct QueueData {
+    pub element_type: TypeId,
+}
+
+// ============================================================================
+// 面向对象 / 层次类型
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ClassData {
+    pub fields: Vec<StructField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct InterfaceData {
+    pub ports: Vec<StructField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ModportData {
+    pub ports: Vec<StructField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ProgramData {
+    pub ports: Vec<StructField>,
+}
+
+// ============================================================================
+// 子程序类型
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FunctionData {
+    pub return_type: TypeId,
+    pub params: Vec<StructField>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TaskData {
+    pub params: Vec<StructField>,
+}
+
+// ============================================================================
+// 抽象 / 仿真类型
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VirtualInterfaceData {
+    pub interface: TypeId,
+}
+
+// ============================================================================
+// SvType — 物理类型全集
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SvType {
+    // ===== 内置类型 =====
+    Bit(VectorSpec),
+    Byte(VectorSpec),
+    ShortInt(VectorSpec),
+    Int(VectorSpec),
+    LongInt(VectorSpec),
+    Logic(VectorSpec),
+    Reg(VectorSpec),
+    Wire(VectorSpec),
+    Integer(VectorSpec),
+    Time(VectorSpec),
+    Real,
+    ShortReal,
+    String,
+    Void,
+    Chandle,
+    Event,
+    Mailbox,
+    Semaphore,
+
+    // ===== 复合类型 =====
+    Struct(StructData),
+    Union(UnionData),
+    Enum(EnumData),
+    Class(ClassData),
+    Interface(InterfaceData),
+    Modport(ModportData),
+    Program(ProgramData),
+
+    // ===== 数组类型 =====
+    PackedArray(PackedArrayData),
+    UnpackedArray(UnpackedArrayData),
+    DynamicArray(DynamicArrayData),
+    AssociativeArray(AssociativeArrayData),
+    Queue(QueueData),
+
+    // ===== 子程序 =====
+    Function(FunctionData),
+    Task(TaskData),
+
+    // ===== 仿真抽象 =====
+    VirtualInterface(VirtualInterfaceData),
+}
+
+// ============================================================================
+// TypePool — 物理类型仓库
+// ============================================================================
+
+pub struct TypePool<'a> {
+    #[allow(dead_code)]
+    arena: &'a DroplessArena,
+    #[allow(dead_code)]
+    symbols: &'a mut SymbolPool<'a>,
+
+    // 类型存储（只读增长）
+    types: Vec<SvType>,
+
+    // 类型去重
+    type_to_id: FxHashMap<SvType, TypeId>,
+
+    // 内置类型快速访问
+    builtins: FxHashMap<BuiltinType, TypeId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BuiltinType {
+    Bit,
+    Byte,
+    ShortInt,
+    Int,
+    LongInt,
+    Logic,
+    Reg,
+    Wire,
+    Integer,
+    Time,
+    Real,
+    ShortReal,
+    String,
+    Void,
+    Chandle,
+    Event,
+    Mailbox,
+    Semaphore,
+}
+
+impl<'a> TypePool<'a> {
+    pub fn new(arena: &'a DroplessArena, symbols: &'a mut SymbolPool<'a>) -> Self {
+        let mut pool = Self {
+            arena,
+            symbols,
+            types: Vec::with_capacity(512),
+            type_to_id: FxHashMap::default(),
+            builtins: FxHashMap::default(),
+        };
+        pool.register_builtins();
+        pool
+    }
+
+    // ------------------------------------------------------------------------
+    // 内置类型注册
+    // ------------------------------------------------------------------------
+
+    fn register_builtins(&mut self) {
+        macro_rules! builtin {
+            ($enum:ident, $ty:expr) => {
+                let id = self.intern_type($ty);
+                self.builtins.insert(BuiltinType::$enum, id);
+            };
+        }
+
+        builtin!(Bit, SvType::Bit(VectorSpec::default()));
+        builtin!(Byte, SvType::Byte(VectorSpec::default()));
+        builtin!(ShortInt, SvType::ShortInt(VectorSpec::default()));
+        builtin!(Int, SvType::Int(VectorSpec::default()));
+        builtin!(LongInt, SvType::LongInt(VectorSpec::default()));
+        builtin!(Logic, SvType::Logic(VectorSpec::default()));
+        builtin!(Reg, SvType::Reg(VectorSpec::default()));
+        builtin!(Wire, SvType::Wire(VectorSpec::default()));
+        builtin!(Integer, SvType::Integer(VectorSpec::default()));
+        builtin!(Time, SvType::Time(VectorSpec::default()));
+        builtin!(Real, SvType::Real);
+        builtin!(ShortReal, SvType::ShortReal);
+        builtin!(String, SvType::String);
+        builtin!(Void, SvType::Void);
+        builtin!(Chandle, SvType::Chandle);
+        builtin!(Event, SvType::Event);
+        builtin!(Mailbox, SvType::Mailbox);
+        builtin!(Semaphore, SvType::Semaphore);
+    }
+
+    // ------------------------------------------------------------------------
+    // 类型驻留（唯一入口）
+    // ------------------------------------------------------------------------
+
+    fn intern_type(&mut self, ty: SvType) -> TypeId {
+        if let Some(&id) = self.type_to_id.get(&ty) {
+            return id;
+        }
+        let id = TypeId(self.types.len() as u32);
+        self.type_to_id.insert(ty.clone(), id);
+        self.types.push(ty);
+        id
+    }
+
+    // ------------------------------------------------------------------------
+    // 内置类型访问
+    // ------------------------------------------------------------------------
+
+    pub fn builtin(&self, kind: BuiltinType) -> TypeId {
+        *self.builtins.get(&kind).unwrap()
+    }
+
+    pub fn bit(&self) -> TypeId { self.builtin(BuiltinType::Bit) }
+    pub fn logic(&self) -> TypeId { self.builtin(BuiltinType::Logic) }
+    pub fn int(&self) -> TypeId { self.builtin(BuiltinType::Int) }
+    pub fn string(&self) -> TypeId { self.builtin(BuiltinType::String) }
+    pub fn real(&self) -> TypeId { self.builtin(BuiltinType::Real) }
+    pub fn void(&self) -> TypeId { self.builtin(BuiltinType::Void) }
+
+    // ------------------------------------------------------------------------
+    // 复合类型创建
+    // ------------------------------------------------------------------------
+
+    pub fn create_struct(&mut self, fields: Vec<StructField>, packed: bool) -> TypeId {
+        self.intern_type(SvType::Struct(StructData { fields, packed }))
+    }
+
+    pub fn create_union(&mut self, fields: Vec<StructField>, packed: bool) -> TypeId {
+        self.intern_type(SvType::Union(UnionData { fields, packed }))
+    }
+
+    pub fn create_enum(
+        &mut self,
+        base_type: TypeId,
+        values: Vec<EnumValue>,
+        packed: bool,
+    ) -> TypeId {
+        self.intern_type(SvType::Enum(EnumData { base_type, values, packed }))
+    }
+
+    pub fn create_class(&mut self, fields: Vec<StructField>) -> TypeId {
+        self.intern_type(SvType::Class(ClassData { fields }))
+    }
+
+    pub fn create_interface(&mut self, ports: Vec<StructField>) -> TypeId {
+        self.intern_type(SvType::Interface(InterfaceData { ports }))
+    }
+
+    pub fn create_modport(&mut self, ports: Vec<StructField>) -> TypeId {
+        self.intern_type(SvType::Modport(ModportData { ports }))
+    }
+
+    pub fn create_program(&mut self, ports: Vec<StructField>) -> TypeId {
+        self.intern_type(SvType::Program(ProgramData { ports }))
+    }
+
+    // ------------------------------------------------------------------------
+    // 数组类型创建
+    // ------------------------------------------------------------------------
+
+    pub fn create_packed_array(&mut self, element_type: TypeId, msb: i64, lsb: i64) -> TypeId {
+        self.intern_type(SvType::PackedArray(PackedArrayData { element_type, msb, lsb }))
+    }
+
+    pub fn create_unpacked_array(&mut self, element_type: TypeId, ranges: Vec<ArrayRange>) -> TypeId {
+        self.intern_type(SvType::UnpackedArray(UnpackedArrayData { element_type, ranges }))
+    }
+
+    pub fn create_dynamic_array(&mut self, element_type: TypeId) -> TypeId {
+        self.intern_type(SvType::DynamicArray(DynamicArrayData { element_type }))
+    }
+
+    pub fn create_associative_array(&mut self, element_type: TypeId, index_type: Option<TypeId>) -> TypeId {
+        self.intern_type(SvType::AssociativeArray(AssociativeArrayData { element_type, index_type }))
+    }
+
+    pub fn create_queue(&mut self, element_type: TypeId) -> TypeId {
+        self.intern_type(SvType::Queue(QueueData { element_type }))
+    }
+
+    // ------------------------------------------------------------------------
+    // 子程序类型
+    // ------------------------------------------------------------------------
+
+    pub fn create_function(&mut self, return_type: TypeId, params: Vec<StructField>) -> TypeId {
+        self.intern_type(SvType::Function(FunctionData { return_type, params }))
+    }
+
+    pub fn create_task(&mut self, params: Vec<StructField>) -> TypeId {
+        self.intern_type(SvType::Task(TaskData { params }))
+    }
+
+    // ------------------------------------------------------------------------
+    // 仿真抽象类型
+    // ------------------------------------------------------------------------
+
+    pub fn create_virtual_interface(&mut self, interface: TypeId) -> TypeId {
+        self.intern_type(SvType::VirtualInterface(VirtualInterfaceData { interface }))
+    }
+
+    // ------------------------------------------------------------------------
+    // 只读查询（永不修改）
+    // ------------------------------------------------------------------------
+
+    pub fn get_type(&self, id: TypeId) -> &SvType {
+        &self.types[id.0 as usize]
+    }
+
+    pub fn num_types(&self) -> usize {
+        self.types.len()
+    }
+}
+
+// ============================================================================
+// 测试（仅验证驻留和基本结构）
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::base::arena::DroplessArena;
+    use crate::base::string_pool::StringPool;
+    use crate::base::symbol_pool::SymbolPool;
+
+    fn setup<'a>(
+        arena: &'a DroplessArena,
+        symbols: &'a mut SymbolPool<'a>,
+    ) -> TypePool<'a> {
+        TypePool::new(arena, symbols)
+    }
+
+    #[test]
+    fn test_builtin_types() {
+        let arena = DroplessArena::new();
+        let mut strings = StringPool::new(&arena);
+        let mut symbols = SymbolPool::new(&mut strings);
+        let types = setup(&arena, &mut symbols);
+
+        assert!(types.bit().is_valid());
+        assert!(types.logic().is_valid());
+        assert!(types.int().is_valid());
+    }
+
+    #[test]
+    fn test_type_dedup() {
+        let arena = DroplessArena::new();
+        let mut strings = StringPool::new(&arena);
+        let mut symbols = SymbolPool::new(&mut strings);
+        let mut types = setup(&arena, &mut symbols);
+
+        let t1 = types.create_struct(vec![], false);
+        let t2 = types.create_struct(vec![], false);
+        assert_eq!(t1, t2);
+    }
+}

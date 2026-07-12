@@ -1,4 +1,5 @@
 use crate::string_pool::{StringId, StringPool};
+use crate::type_pool::TypeId;
 use rustc_hash::FxHashMap;
 use std::fmt;
 
@@ -32,24 +33,28 @@ impl fmt::Display for SymbolId {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
-    /// 未知（尚未确定）
     Unknown,
-    /// 变量
     Variable,
-    /// 函数
-    Function,
-    /// 类型
+    Parameter,
     Type,
-    /// 模块
+    TypeParam,
+    Function,
+    Task,
     Module,
-    /// 常量
+    Interface,
+    Modport,
     Constant,
-    /// 宏
     Macro,
-    /// 生命周期
     Lifetime,
-    /// 标签（用于 goto）
+    Class,
+    Port,
     Label,
+}
+
+#[derive(Debug)]
+pub enum SymbolError {
+    Redefinition,
+    NotFound,
 }
 
 // ============================================================================
@@ -59,17 +64,20 @@ pub enum SymbolKind {
 /// 符号元数据（轻量级，仅包含基本信息）
 #[derive(Debug, Clone, Copy)]
 pub struct SymbolData {
-    /// 符号的名称 ID
     pub name_id: StringId,
-    /// 符号的种类
     pub kind: SymbolKind,
-    /// 是否已解析
     pub resolved: bool,
+    pub type_id: Option<TypeId>,
 }
 
 impl SymbolData {
     pub fn new(name_id: StringId, kind: SymbolKind) -> Self {
-        SymbolData { name_id, kind, resolved: false }
+        SymbolData {
+            name_id,
+            kind,
+            resolved: false,
+            type_id: None,
+        }
     }
 
     pub fn unknown(name_id: StringId) -> Self {
@@ -161,6 +169,62 @@ impl<'a> SymbolPool<'a> {
         self.create_symbol(name, SymbolKind::Unknown)
     }
 
+    // ------------------------------------------------------------
+    // 定义类型名字（typedef）
+    // ------------------------------------------------------------
+    pub fn define_type(
+        &mut self,
+        name_id: StringId,
+        ty: TypeId,
+    ) -> Result<SymbolId, SymbolError> {
+        // 当前作用域查重（用你已有的 lookup_current_scope）
+        if self.lookup_current_scope(self.strings.get(name_id)).is_some() {
+            return Err(SymbolError::Redefinition);
+        }
+
+        let sym = self.create_symbol_with_id(name_id, SymbolKind::Type);
+        if let Some(data) = self.symbols.get_mut(sym.0 as usize) {
+            data.type_id = Some(ty);
+        }
+        Ok(sym)
+    }
+
+    // ------------------------------------------------------------
+    // 查找类型名字
+    // ------------------------------------------------------------
+    pub fn lookup_type(&mut self, name_id: StringId) -> Option<TypeId> {
+        let name = self.strings.get(name_id);
+        self.lookup(name)
+            .and_then(|sym| self.symbols.get(sym.0 as usize))
+            .and_then(|data| data.type_id)
+    }
+
+    // ------------------------------------------------------------
+    // 获取符号绑定的类型（elaborate 用）
+    // ------------------------------------------------------------
+    pub fn get_type(&self, sym: SymbolId) -> Option<TypeId> {
+        self.symbols
+            .get(sym.0 as usize)
+            .and_then(|data| data.type_id)
+    }
+
+    // ------------------------------------------------------------
+    // 类型参数
+    // ------------------------------------------------------------
+    pub fn define_type_param(
+        &mut self,
+        name_id: StringId,
+        default: Option<TypeId>,
+    ) -> SymbolId {
+        let sym = self.create_symbol_with_id(name_id, SymbolKind::TypeParam);
+        if let Some(ty) = default {
+            if let Some(data) = self.symbols.get_mut(sym.0 as usize) {
+                data.type_id = Some(ty);
+            }
+        }
+        sym
+    }
+
     // ========================================================================
     // 符号查找
     // ========================================================================
@@ -215,6 +279,13 @@ impl<'a> SymbolPool<'a> {
     /// 获取符号的名称 ID
     pub fn get_name_id(&self, id: SymbolId) -> Option<StringId> {
         self.symbols.get(id.0 as usize).map(|data| data.name_id)
+    }
+
+    pub fn set_type(&mut self, sym: SymbolId, ty: TypeId) {
+        if let Some(data) = self.symbols.get_mut(sym.0 as usize) {
+            data.type_id = Some(ty);
+            data.resolved = true;
+        }
     }
 
     // ========================================================================

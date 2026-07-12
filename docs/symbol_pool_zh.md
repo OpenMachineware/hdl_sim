@@ -1,34 +1,38 @@
-# SymbolPool — 作用域感知的符号表（编译器前端核心）
+# SymbolPool 黑盒契约（纯名字 / 作用域视角）
 
-> 基于 `StringPool` 的高性能符号表，适用于编译器、仿真器、静态分析工具等需要**作用域、遮蔽、快速符号解析**的场景。
-
----
-
-## 设计哲学
-
-> **作用域 ≠ 存在性**
-
-- `scopes` 决定“谁能看见谁”
-- `name_to_id` 只记录“历史上出现过哪些符号”
-- 两者永不混淆
-
-这是 rustc 级别的符号表设计。
+> **本文档不涉及类型结构、TypePool、typedef。**
+>
+> **SymbolPool 只回答三个问题：**
+>
+> - 这个名字是否存在？
+> - 它在哪个作用域？
+> - 它对应什么 SymbolKind？
 
 ---
 
-# 一、核心概念
+## 一、设计不变式（Immutable）
 
-## SymbolId
+1. SymbolPool 只管理**名字、作用域、符号种类**
+2. SymbolPool 不管理类型结构
+3. SymbolPool 不管理 typedef / alias
+4. 作用域栈一旦进入 / 退出，严格对称
+5. 同名符号在同一作用域 ⇒ 错误
+6. 外层符号在内层默认可见（除非遮蔽）
+7. 所有查询 API 集合永久不变
+8. 后续模块（parse / elaborate）只调用，不修改内部拓扑
 
-轻量级、可复制的符号句柄。
+---
+
+## 二、SymbolId
 
 ```rust
-#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SymbolId(pub u32);
 ```
 
-- ✅ 栈分配
+### 语义
+
+- ✅ 轻量级、可复制
 - ✅ O(1) 比较
 - ✅ 可作为 `HashMap / HashSet` 的 Key
 - ❌ 不拥有数据
@@ -40,344 +44,183 @@ pub struct SymbolId(pub u32);
 pub const INVALID: SymbolId = SymbolId(u32::MAX);
 ```
 
-用于占位、默认值或错误返回。
-
 ---
 
-## SymbolKind
-
-符号的语义分类（编译早期使用）。
+## 三、SymbolKind（全量，不删）
 
 ```rust
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
-    Unknown,     // 尚未确定
+    Unknown,
     Variable,
-    Function,
+    Parameter,
     Type,
+    TypeParam,
+    Function,
+    Task,
     Module,
+    Interface,
+    Modport,
     Constant,
     Macro,
     Lifetime,
+    Class,
+    Port,
     Label,
 }
 ```
 
----
-
-## SymbolData
-
-符号的元数据（轻量、只读）。
-
-```rust
-#[derive(Debug, Clone, Copy)]
-pub struct SymbolData {
-    pub name_id: StringId,   // 名称（指向 StringPool）
-    pub kind: SymbolKind,    // 符号种类
-    pub resolved: bool,      // 是否已解析
-}
-```
-
----
-
-# 二、SymbolPool 是什么？
-
-`SymbolPool` 是一个：
-
-- ✅ **驻留式**：相同名称的符号在同一作用域内只分配一次
-- ✅ **作用域感知**：支持嵌套作用域与遮蔽（shadowing）
-- ✅ **高性能**：基于 `FxHashMap` 与 `StringPool`
-- ✅ **无 GC**：生命周期完全绑定 Arena
-
----
-
-# 三、内部结构（黑盒视角）
-
-> 以下结构对外不可见，仅用于理解行为。
-
-```text
-SymbolPool
-├── StringPool  ← 字符串存储（Arena 内）
-├── symbols     → Vec<SymbolData>        （符号数据，永不删除）
-├── name_to_id  → FxHashMap<StringId, SymbolId> （全局索引，永不删除）
-├── scopes      → Vec<Vec<SymbolId>>     （作用域栈）
-└── scope_names → FxHashMap<StringId, SymbolId> （当前作用域快速映射）
-```
-
-### 关键语义
-
-| 结构 | 生命周期 | 作用 |
-|----|----|----|
-| `symbols` | 永久 | 存储符号数据 |
-| `name_to_id` | 永久 | 全局存在性 |
-| `scopes` | 动态 | 作用域结构 |
-| `scope_names` | 动态 | 当前作用域查找 |
-
----
-
-# 四、基本用法
-
-```rust
-use hdlsim::base::arena::DroplessArena;
-use hdlsim::base::string_pool::StringPool;
-use hdlsim::base::symbol_pool::{SymbolPool, SymbolKind};
-
-let arena = DroplessArena::new();
-let mut strings = StringPool::new(&arena);
-let mut symbols = SymbolPool::new(&mut strings);
-
-// 创建符号
-let x = symbols.create_symbol("x", SymbolKind::Variable);
-let y = symbols.create_symbol("y", SymbolKind::Function);
-
-// 查询
-assert_eq!(symbols.get_name(x), "x");
-assert_eq!(symbols.lookup("x"), Some(x));
-
-// 修改状态
-symbols.set_kind(x, SymbolKind::Constant);
-symbols.mark_resolved(x);
-
-// 遍历
-for (id, data) in symbols.iter_with_ids() {
-    println!("{} -> {:?}", symbols.get_name(id), data.kind);
-}
-```
-
----
-
-# 五、作用域 API
-
-## 进入 / 退出作用域
-
-```rust
-symbols.push_scope();   // 进入新作用域
-symbols.pop_scope();    // 退出当前作用域
-```
-
-- ⚠️ 全局作用域不可退出
-- `pop_scope()` 返回被弹出的符号列表
-
----
-
-## 遮蔽（Shadowing）
-
-```rust
-let outer = symbols.create_symbol("x", SymbolKind::Variable);
-symbols.push_scope();
-let inner = symbols.create_symbol("x", SymbolKind::Constant);
-
-assert_ne!(outer, inner);
-assert_eq!(symbols.lookup("x"), Some(inner)); // 内层优先
-
-symbols.pop_scope();
-assert_eq!(symbols.lookup("x"), Some(outer)); // 恢复外层
-```
-
----
-
-## 当前作用域查找
-
-```rust
-symbols.push_scope();
-symbols.create_symbol("x", SymbolKind::Variable);
-
-assert!(symbols.lookup_current_scope("x").is_some());
-symbols.pop_scope();
-assert!(symbols.lookup_current_scope("x").is_none());
-```
-
----
-
-# 六、符号操作
-
-## 创建
-
-```rust
-fn create_symbol(&mut self, name: &str, kind: SymbolKind) -> SymbolId
-fn create_symbol_with_id(&mut self, name_id: StringId, kind: SymbolKind) -> SymbolId
-fn create_unknown_symbol(&mut self, name: &str) -> SymbolId
-```
-
-- 同一作用域内重复名称 → 返回已有 ID
-- 自动 intern 字符串
-
----
-
-## 查询
-
-```rust
-fn lookup(&mut self, name: &str) -> Option<SymbolId>
-fn lookup_by_id(&self, name_id: StringId) -> Option<SymbolId>
-fn lookup_current_scope(&mut self, name: &str) -> Option<SymbolId>
-
-fn get(&self, id: SymbolId) -> Option<&SymbolData>
-fn get_name(&self, id: SymbolId) -> &str
-fn get_name_id(&self, id: SymbolId) -> Option<StringId>
-```
-
-### `lookup` 的查找顺序（重要）
-
-1. 当前作用域（`scope_names`）
-2. 祖先作用域（从内到外）
-3. **不 fallback 到全局映射**
-
----
-
-## 修改
-
-```rust
-fn set_kind(&mut self, id: SymbolId, kind: SymbolKind)
-fn mark_resolved(&mut self, id: SymbolId)
-fn is_resolved(&self, id: SymbolId) -> bool
-```
-
----
-
-## 重命名（⚠️ 语义敏感）
-
-```rust
-fn rename(&mut self, id: SymbolId, new_name: &str) -> bool
-```
-
-### 语义规则
-
-- ✅ 修改 `SymbolData`
-- ✅ 更新 `name_to_id`
-- ✅ 更新 `scope_names`
-- ❌ **不改变符号所属作用域**
-- ❌ **不更新 `scopes` 中的顺序**
-
-> 重命名主要用于：
-> - 规范化名称
-> - 宏展开后的符号调整
+> **Type / TypeParam 已预留，但不在此阶段使用**
 >
-> 不适合用于“移动符号到其他作用域”。
+> **当前仅作为种类标记，不绑定 TypeId**
 
 ---
 
-# 七、遍历与统计
+## 四、SymbolData（当前最终态）
 
 ```rust
-fn num_symbols(&self) -> usize
-fn iter(&self) -> impl Iterator<Item = &SymbolData>
-fn iter_with_ids(&self) -> impl Iterator<Item = (SymbolId, &SymbolData)>
-fn current_scope_symbols(&self) -> &[SymbolId]
-fn symbols_by_kind(&self, kind: SymbolKind) -> Vec<SymbolId>
-```
-
----
-
-# 八、性能特征
-
-| 操作 | 复杂度 | 说明 |
-|----|----|----|
-| `create_symbol` | O(1) | 命中缓存 |
-| `lookup` | O(depth) | depth = 作用域深度 |
-| `lookup_current_scope` | O(1) | 哈希查找 |
-| `get_name` | O(1) | 直接索引 |
-| `push_scope` / `pop_scope` | O(n) | n = 当前作用域符号数 |
-| `rename` | O(1) | 哈希更新 |
-
----
-
-# 九、限制与注意事项
-
-### ❌ 不支持的操作
-
-- 删除单个符号
-- 移动符号到其他作用域
-- 跨 Arena 使用 `SymbolId`
-- 多线程并发访问
-
-### ⚠️ 生命周期约束
-
-```rust
-SymbolPool<'a> {
-    strings: &'a mut StringPool<'a>,
+pub struct SymbolData {
+    pub name_id: StringId,
+    pub kind: SymbolKind,
+    pub resolved: bool,
 }
 ```
 
-- `SymbolPool` 不能比 `StringPool` 活得久
-- `StringPool` 不能比 `DroplessArena` 活得久
-
-### ⚠️ `pop_scope` 的语义
-
-- 符号数据**不会删除**
-- 仅作用域可见性发生变化
-- 旧 `SymbolId` 仍然有效，但可能无法被 `lookup` 找到
+> **不含 `type_id`**
+>
+> **TypePool 相关扩展留到“回头改 SymbolPool”阶段再做**
 
 ---
 
-# 十、设计取舍说明（写给贡献者）
-
-### 为什么 `name_to_id` 永不删除？
-
-- 简化实现
-- 支持“符号存在性”查询
-- 避免遮蔽导致的符号丢失
-- 与 rustc 行为一致
-
-### 为什么 `rename` 不更新 `scopes`？
-
-- `scopes` 只记录“有哪些符号”
-- 不记录“符号叫什么”
-- 名称变更不影响作用域归属
-
-### 为什么不用 `Arc<str>`？
-
-- 避免引用计数开销
-- Arena 模型更适合批量分配
-- 生命周期由单一 Arena 控制
-
----
-
-# 十一、留给社区的空间
-
-本实现**刻意未做**：
-
-- 并发访问（lock-free）
-- 持久化 / 快照
-- 增量编译支持
-- 更复杂的宏作用域规则
-
-> 符号表是编译器的心脏之一。  
-> 先正确，再快，再精巧。
-
----
-
-# 十二、示例：完整工作流
+## 五、SymbolPool 内部结构（当前最终态）
 
 ```rust
-let arena = DroplessArena::new();
-let mut strings = StringPool::new(&arena);
-let mut symbols = SymbolPool::new(&mut strings);
+pub struct SymbolPool<'a> {
+    strings: &'a mut StringPool<'a>,
 
-// 全局作用域
-let g = symbols.create_symbol("global", SymbolKind::Variable);
+    symbols: Vec<SymbolData>,
+    name_to_id: FxHashMap<StringId, SymbolId>,
 
-symbols.push_scope();
-
-// 内层遮蔽
-let l = symbols.create_symbol("global", SymbolKind::Constant);
-assert_ne!(g, l);
-
-// 查找
-assert_eq!(symbols.lookup("global"), Some(l));
-
-// 退出作用域
-symbols.pop_scope();
-assert_eq!(symbols.lookup("global"), Some(g));
-
-// 统计
-println!("total symbols: {}", symbols.num_symbols());
+    scopes: Vec<Vec<SymbolId>>,
+    scope_names: FxHashMap<StringId, SymbolId>,
+}
 ```
+
+### 字段语义
+
+| 字段 | 职责 |
+|----|----|
+| `strings` | 字符串驻留（只借，不拥有） |
+| `symbols` | 符号线性存储 |
+| `name_to_id` | 全局名字 → 符号（辅助） |
+| `scopes` | 作用域栈 |
+| `scope_names` | 当前作用域名字 → 符号 |
 
 ---
 
-# 十三、总结
+## 六、创建 API（全集）
 
-> `SymbolPool` 是一个**简单、正确、可预测**的作用域符号表。  
-> 它不试图解决所有问题，但在“编译器前端 / 仿真器”场景下表现可靠。  
-> 剩余的性能与功能空间，留给社区。
+```rust
+impl<'a> SymbolPool<'a> {
+    pub fn new(strings: &'a mut StringPool<'a>) -> Self;
+
+    // ---- 名字级符号创建 ----
+    pub fn create_symbol(&mut self, name: &str, kind: SymbolKind) -> SymbolId;
+    pub fn create_symbol_with_id(
+        &mut self,
+        name_id: StringId,
+        kind: SymbolKind,
+    ) -> SymbolId;
+
+    pub fn create_unknown_symbol(&mut self, name: &str) -> SymbolId;
+}
+```
+
+> **`create_symbol` 内部调用 `strings.intern`**
+>
+> **`create_symbol_with_id` 用于已 intern 的 StringId**
+
+---
+
+## 七、作用域 API（全集）
+
+```rust
+impl<'a> SymbolPool<'a> {
+    pub fn enter_scope(&mut self);
+    pub fn exit_scope(&mut self);
+
+    pub fn lookup_current_scope(&mut self, name: &str) -> Option<SymbolId>;
+}
+```
+
+### 语义
+
+- `enter_scope`：推一个新作用域
+- `exit_scope`：弹出当前作用域，清理 `scope_names`
+- `lookup_current_scope`：只查当前作用域（不向上）
+
+---
+
+## 八、查询 API（全集）
+
+```rust
+impl<'a> SymbolPool<'a> {
+    pub fn lookup(&mut self, name: &str) -> Option<SymbolId>;
+    pub fn get_kind(&self, sym: SymbolId) -> SymbolKind;
+    pub fn get_name(&self, sym: SymbolId) -> StringId;
+    pub fn is_resolved(&self, sym: SymbolId) -> bool;
+}
+```
+
+> **`lookup` 按作用域链向上查找**
+>
+> **`lookup_current_scope` 只查当前层**
+
+---
+
+## 九、性能特征
+
+| 操作 | 复杂度 |
+|----|----|
+| `create_symbol` | O(1) |
+| `enter_scope` | O(1) |
+| `exit_scope` | O(n_scope) |
+| `lookup` | O(深度) |
+| 内存布局 | 连续、缓存友好 |
+
+---
+
+## 十、禁止事项（架构红线）
+
+- ❌ 禁止在 SymbolPool 中引入类型结构
+- ❌ 禁止在 SymbolPool 中引入 typedef 语义
+- ❌ 禁止在 SymbolPool 中缓存 TypeId
+- ❌ 禁止破坏作用域对称性（enter/exit）
+- ❌ 禁止删除/复用 SymbolId
+
+---
+
+## 十一、与 TypePool 的关系（当前阶段）
+
+```
+StringPool  ← 字符串
+    │ StringId
+SymbolPool ← 名字 / 作用域 / SymbolKind
+    │ SymbolId
+TypePool   ← 物理类型（独立，不相交）
+```
+
+> **SymbolPool 不知道 TypePool**
+>
+> **TypePool 只借 SymbolPool 生命周期**
+>
+> **两者通过 `SymbolId / TypeId` 在外部组合，不在内部耦合**
+
+---
+
+## 十二、一句话总结
+
+> **SymbolPool 是 SystemVerilog 前端名字系统的“真理源”。**
+>
+> **它只管“这个名字存不存在、在哪层、是什么东西”。**
+>
+> **类型的事，它一概不知；TypePool 的事，以后再说。**
