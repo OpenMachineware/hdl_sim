@@ -1,10 +1,29 @@
+//! libbase - 编译器基础库
+
 pub mod arena;
+pub mod color;
+pub mod diagnostics;
+pub mod file_mgr;
+pub mod logger;
+pub mod span;
 pub mod string_pool;
 pub mod symbol_pool;
+pub mod timer;
 pub mod type_pool;
 
-// 重新导出
-pub use arena::*;
-pub use string_pool::*;
-pub use symbol_pool::*;
-pub use type_pool::*;
+// 便捷导出
+pub use arena::{DroplessArena, TypedArena};
+pub use color::{Color, Style, StyledString};
+pub use diagnostics::{Diagnostic, DiagnosticBuilder, DiagnosticLevel, SpanLabel};
+pub use file_mgr::{FileContent, FileId, FileMgr};
+pub use logger::{LogLevel, Logger};
+pub use span::{Span, Spanned, DUMMY_SPAN};
+pub use string_pool::{StringId, StringPool};
+pub use symbol_pool::{SymbolData, SymbolId, SymbolKind, SymbolPool};
+pub use timer::{GlobalTimer, Timer, TimerGuard};
+pub use type_pool::{
+    ArrayRange, AssociativeArrayData, BuiltinType, ClassData, DynamicArrayData, EnumData, EnumValue,
+    FunctionData, InterfaceData, ModportData, PackedArrayData, ProgramData, QueueData, StructData,
+    StructField, SvType, TaskData, TypeId, TypePool, UnpackedArrayData, UnionData, VectorSpec,
+    VirtualInterfaceData,
+};
