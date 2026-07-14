@@ -144,6 +144,18 @@ impl LexError {
                     .with_help("check the macro definition and call")
             }
 
+            LexErrorKind::UnexpectedMacroArguments => {
+                Diagnostic::error("unexpected macro arguments")
+                    .with_note("macro argument is unexpected")
+                    .with_help("check the macro arguments")
+            }
+
+            LexErrorKind::InvalidMacroArgument => {
+                Diagnostic::error("invalid macro argument")
+                    .with_note("macro argument is invalid")
+                    .with_help("check the macro argument")
+            }
+
             LexErrorKind::MacroArgUnclosed => {
                 Diagnostic::error("unclosed macro argument")
                     .with_note("macro argument is missing closing delimiter")

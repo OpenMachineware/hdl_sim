@@ -123,6 +123,10 @@ pub enum LexErrorKind {
         expected: usize,
         found: usize,
     },
+    /// 无宏参数，不应该有参数
+    UnexpectedMacroArguments,
+    /// 无效宏参数
+    InvalidMacroArgument,
     /// 宏参数未闭合
     MacroArgUnclosed,
     /// 无效的宏符号操作符 (`", `\``, 等)
@@ -272,6 +276,12 @@ impl LexError {
                     "macro argument count mismatch: expected {}, found {}",
                     expected, found
                 )
+            }
+            LexErrorKind::UnexpectedMacroArguments => {
+                "unexpected macro arguments".to_string()
+            }
+            LexErrorKind::InvalidMacroArgument => {
+                "invalid macro argument".to_string()
             }
             LexErrorKind::MacroArgUnclosed => {
                 "unclosed macro argument".to_string()
