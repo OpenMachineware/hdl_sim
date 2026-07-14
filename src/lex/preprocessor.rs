@@ -146,7 +146,7 @@ impl<'a> Preprocessor<'a> {
     }
 
     /// 处理预处理指令
-    fn handle_preprocessor_directive(
+    pub fn handle_preprocessor_directive(
         &mut self,
     ) -> Option<Vec<PreprocessToken>> {
         let span = self.stream.current_span(1);
@@ -481,12 +481,15 @@ impl<'a> Preprocessor<'a> {
 
         if let Some(macro_def) = macro_def {
             // 展开宏
-            let expanded = self.expand_macro(&macro_def, span);
-            Some(vec![PreprocessToken::MacroExpansion(MacroCall {
-                name: sym,
-                args: expanded,
-                span,
-            })])
+            let args = self.expand_macro(&macro_def, span);
+            if args.is_empty() && !macro_def.params.is_empty() {
+                // 展开失败（已报过错），返回空
+                return None;
+            }
+
+            let expanded_body = self.expand_macro_body(&macro_def, &args);
+
+            Some(vec![PreprocessToken::Text(expanded_body, span)])
         } else {
             let text = format!("`{}", name);
             Some(vec![PreprocessToken::Text(text, span)])
@@ -625,6 +628,120 @@ impl<'a> Preprocessor<'a> {
         }
 
         MacroArg::Text(arg.trim().to_string())
+    }
+
+    /// 执行宏体展开
+    fn expand_macro_body(
+        &mut self,
+        macro_def: &MacroDef,
+        args: &[MacroArg],
+    ) -> String {
+        // 建立参数映射：param SymbolId -> arg String
+        let mut param_map: FxHashMap<SymbolId, String> = FxHashMap::default();
+        for (i, param) in macro_def.params.iter().enumerate() {
+            if let Some(arg) = args.get(i) {
+                let text = match arg {
+                    MacroArg::Text(s) => s.clone(),
+                    MacroArg::String(s) => s.clone(),
+                    MacroArg::MacroCall(_) => String::new(), // TODO: 嵌套宏
+                };
+                param_map.insert(*param, text);
+            }
+        }
+
+        let mut result = String::new();
+        let chars: Vec<char> = macro_def.body.chars().collect();
+        let mut i = 0;
+
+        while i < chars.len() {
+            // 字符串化: `identifier
+            if chars[i] == '`' && i + 1 < chars.len() && chars[i + 1] != '`' {
+                i += 1;
+                let ident = self.read_ident_from_chars(&chars, &mut i);
+                if let Some(param_sym) = self.symbols.lookup(&ident) {
+                    if let Some(arg) = param_map.get(&param_sym) {
+                        // 字符串化：加上双引号
+                        result.push('"');
+                        result.push_str(arg);
+                        result.push('"');
+                    } else {
+                        result.push('`');
+                        result.push_str(&ident);
+                    }
+                } else {
+                    result.push('`');
+                    result.push_str(&ident);
+                }
+                continue;
+            }
+
+            // 拼接: ##
+            if chars[i] == '#' && i + 1 < chars.len() && chars[i + 1] == '#' {
+                i += 2;
+                // 跳过空白
+                while i < chars.len() && chars[i].is_whitespace() {
+                    i += 1;
+                }
+                // 读取左 token
+                let left = self.read_ident_or_number(&chars, &mut i);
+                // 跳过空白
+                while i < chars.len() && chars[i].is_whitespace() {
+                    i += 1;
+                }
+                // 读取右 token
+                let right = self.read_ident_or_number(&chars, &mut i);
+                result.push_str(&format!("{}{}", left, right));
+                continue;
+            }
+
+            // 普通参数替换
+            if let Some(ch) = chars.get(i) {
+                if ch.is_alphabetic() || *ch == '_' || *ch == '$' {
+                    let ident = self.read_ident_from_chars(&chars, &mut i);
+                    if let Some(param_sym) = self.symbols.lookup(&ident) {
+                        if let Some(arg) = param_map.get(&param_sym) {
+                            result.push_str(arg);
+                        } else {
+                            result.push_str(&ident);
+                        }
+                    } else {
+                        result.push_str(&ident);
+                    }
+                    continue;
+                }
+            }
+
+            result.push(chars[i]);
+            i += 1;
+        }
+
+        result
+    }
+
+    fn read_ident_from_chars(&self, chars: &[char], i: &mut usize) -> String {
+        let start = *i;
+        while *i < chars.len() {
+            let c = chars[*i];
+            if c.is_alphanumeric() || c == '_' || c == '$' {
+                *i += 1;
+            } else {
+                break;
+            }
+        }
+        chars[start..*i].iter().collect()
+    }
+
+    fn read_ident_or_number(&self, chars: &[char], i: &mut usize) -> String {
+        let start = *i;
+        while *i < chars.len() {
+            let c = chars[*i];
+            if c.is_alphanumeric() || c == '_' || c == '$' {
+                *i += 1;
+            } else {
+                break;
+            }
+        }
+        chars[start..*i].iter().collect()
     }
 
     // ========================================================================

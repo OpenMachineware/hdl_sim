@@ -8,7 +8,7 @@ use crate::lex::char_stream::CharStream;
 use crate::lex::error::{
     LexError, LexErrorCollector, LexErrorKind, NumberErrorKind,
 };
-use crate::lex::preprocessor::Preprocessor;
+use crate::lex::preprocessor::{Preprocessor, PreprocessToken};
 use crate::lex::token::{IntegerBase, IntegerValue, Token, TokenKind, Trivia};
 use rustc_hash::FxHashMap;
 
@@ -38,7 +38,9 @@ pub struct Lexer<'a> {
     state_stack: Vec<LexerState>, // 状态栈
     current_state: LexerState,    // 当前状态
     keyword_map: FxHashMap<String, TokenKind>, // 关键字查找表
-    token_buffer: Vec<Token>,     // Token 缓冲区（用于宏展开）
+    token_buffer: Vec<Token>,        // 宏展开后的 token 缓冲
+    pending_text: Vec<char>,         // 预处理文本缓冲
+    preprocessor_text_stack: Vec<(Vec<char>, usize)>,
     #[allow(dead_code)]
     macro_expansion_enabled: bool, // 是否启用宏展开
     #[allow(dead_code)]
@@ -61,6 +63,8 @@ impl<'a> Lexer<'a> {
             current_state: LexerState::Normal,
             keyword_map: Self::build_keyword_map(),
             token_buffer: Vec::new(),
+            pending_text: Vec::new(),
+            preprocessor_text_stack: Vec::new(),
             macro_expansion_enabled: true,
             file_mgr,
         };
@@ -253,6 +257,42 @@ impl<'a> Lexer<'a> {
     // ========================================================================
 
     pub fn next_token(&mut self) -> Option<Result<Token, LexError>> {
+        if !self.preprocessor_text_stack.is_empty() {
+            let leading = self.skip_trivia();
+            return self.next_token_from_preprocessor_text(leading);
+        }
+
+        // 优先消费 pending_text
+        if !self.pending_text.is_empty() {
+            let ch = self.pending_text.remove(0);
+            // 创建一个临时的 CharStream？不，我们直接处理
+            // 简化：把字符塞回流里（需要 CharStream 支持）
+            // 暂时：返回单个字符 token
+            let span = self.current_span(self.stream.pos());
+            let kind = match ch {
+                '{' => TokenKind::LBrace,
+                '}' => TokenKind::RBrace,
+                '(' => TokenKind::LParen,
+                ')' => TokenKind::RParen,
+                ';' => TokenKind::Semicolon,
+                ',' => TokenKind::Comma,
+                '.' => TokenKind::Dot,
+                ':' => TokenKind::Colon,
+                '#' => TokenKind::Hash,
+                '@' => TokenKind::At,
+                '?' => TokenKind::Question,
+                _ => {
+                    let sym = self.symbols
+                        .create_symbol(&ch.to_string(), SymbolKind::Variable);
+                    TokenKind::Identifier(sym)
+                }
+            };
+
+            let leading = self.skip_trivia();
+            let tok = Token::new(kind, span).with_leading(leading);
+            return Some(Ok(tok));
+        }
+
         let leading = self.skip_trivia();
 
         if self.stream.is_eof() {
@@ -1143,6 +1183,10 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    fn read_identifier(&mut self) -> String {
+        self.read_identifier_string()
+    }
+
     fn read_number_string(&mut self) -> String {
         let start = self.stream.pos();
         while let Some(ch) = self.stream.peek_char() {
@@ -1212,7 +1256,70 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_preprocessor_call(&mut self) -> Result<Token, LexError> {
-        todo!("preprocessor call")
+        let start = self.stream.pos();
+        self.stream.next_char(); // 跳过 '`'
+
+        let tokens = self.preprocessor.handle_preprocessor_directive();
+
+        if let Some(tokens) = tokens {
+            for token in tokens {
+                if let PreprocessToken::Text(content, _) = token {
+                    self.preprocessor_text_stack.push((content.chars().collect(), 0));
+                }
+            }
+        }
+
+        let leading = self.skip_trivia();
+        if let Some(tok) = self.next_token_from_preprocessor_text(leading) {
+            return tok;
+        }
+
+        Ok(self.token_without_trivia(
+            TokenKind::Whitespace,
+            self.current_span(start),
+        ))
+    }
+
+    fn next_token_from_preprocessor_text(
+        &mut self,
+        leading: Vec<Trivia>,
+    ) -> Option<Result<Token, LexError>> {
+        while let Some((text, pos)) = self.preprocessor_text_stack.last_mut() {
+            if *pos >= text.len() {
+                self.preprocessor_text_stack.pop();
+                continue;
+            }
+            let ch = text[*pos];
+            *pos += 1;
+
+            let span = self.current_span(self.stream.pos());
+
+            let kind = match ch {
+                '{' => TokenKind::LBrace,
+                '}' => TokenKind::RBrace,
+                '(' => TokenKind::LParen,
+                ')' => TokenKind::RParen,
+                ';' => TokenKind::Semicolon,
+                ',' => TokenKind::Comma,
+                c if c.is_ascii_digit() => TokenKind::IntegerLiteral(IntegerValue {
+                    bits: c.to_digit(10).unwrap() as u64,
+                    width: None,
+                    signed: false,
+                    base: IntegerBase::Decimal,
+                }),
+                _ => {
+                    let sym = self.symbols
+                        .create_symbol(&ch.to_string(), SymbolKind::Variable);
+                    TokenKind::Identifier(sym)
+                }
+            };
+
+            return Some(Ok(
+                self.token_without_trivia(kind, span)
+                    .with_leading(leading)
+            ));
+        }
+        None
     }
 
     fn lex_string(&mut self) -> Option<Result<Token, LexError>> {
