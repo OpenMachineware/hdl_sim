@@ -7,9 +7,9 @@
 //! - 支持多文件编译
 
 use std::collections::HashMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::fmt;
 
 // ============================================================================
 // FileId
@@ -124,9 +124,7 @@ impl FileContent {
 
     /// 获取文件全路径的显示名称
     pub fn display_name(&self) -> &str {
-        self.path.file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("<unknown>")
+        self.path.file_name().and_then(|n| n.to_str()).unwrap_or("<unknown>")
     }
 
     /// 获取文件全路径
@@ -174,7 +172,11 @@ impl FileMgr {
     // ========================================================================
 
     /// 添加内存中的文件（从字符串）
-    pub fn add_memory_file(&mut self, path: PathBuf, content: String) -> FileId {
+    pub fn add_memory_file(
+        &mut self,
+        path: PathBuf,
+        content: String,
+    ) -> FileId {
         // 检查是否已存在
         if let Some(&id) = self.path_to_id.get(&path) {
             // 防呆：虚拟文件不允许 dedup
@@ -248,7 +250,11 @@ impl FileMgr {
     }
 
     /// 将字节偏移转换为行列位置
-    pub fn offset_to_line_col(&self, id: FileId, offset: usize) -> Option<(usize, usize)> {
+    pub fn offset_to_line_col(
+        &self,
+        id: FileId,
+        offset: usize,
+    ) -> Option<(usize, usize)> {
         self.get_file(id).and_then(|f| f.offset_to_line_col(offset))
     }
 
@@ -311,11 +317,11 @@ mod tests {
         let text = "line1\nline2\nline3".to_string();
         let file = FileContent::new(PathBuf::from("test.sv"), text);
 
-        assert_eq!(file.offset_to_line_col(0), Some((0, 0)));   // 'l'
-        assert_eq!(file.offset_to_line_col(5), Some((0, 5)));   // '1'
-        assert_eq!(file.offset_to_line_col(6), Some((1, 0)));   // 'l' of line2
-        assert_eq!(file.offset_to_line_col(11), Some((1, 5)));  // '2'
-        assert_eq!(file.offset_to_line_col(12), Some((2, 0)));  // 'l' of line3
+        assert_eq!(file.offset_to_line_col(0), Some((0, 0))); // 'l'
+        assert_eq!(file.offset_to_line_col(5), Some((0, 5))); // '1'
+        assert_eq!(file.offset_to_line_col(6), Some((1, 0))); // 'l' of line2
+        assert_eq!(file.offset_to_line_col(11), Some((1, 5))); // '2'
+        assert_eq!(file.offset_to_line_col(12), Some((2, 0))); // 'l' of line3
     }
 
     #[test]
@@ -353,7 +359,8 @@ mod tests {
     fn test_virtual_file() {
         let mut mgr = FileMgr::new();
 
-        let id = mgr.add_virtual_file("macro_expansion", "generated code".to_string());
+        let id = mgr
+            .add_virtual_file("macro_expansion", "generated code".to_string());
 
         assert!(id.is_valid());
         assert_eq!(mgr.get_display_name(id), Some("<macro_expansion>"));

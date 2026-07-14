@@ -72,12 +72,7 @@ pub struct SymbolData {
 
 impl SymbolData {
     pub fn new(name_id: StringId, kind: SymbolKind) -> Self {
-        SymbolData {
-            name_id,
-            kind,
-            resolved: false,
-            type_id: None,
-        }
+        SymbolData { name_id, kind, resolved: false, type_id: None }
     }
 
     pub fn unknown(name_id: StringId) -> Self {
@@ -203,9 +198,7 @@ impl<'a> SymbolPool<'a> {
     // 获取符号绑定的类型（elaborate 用）
     // ------------------------------------------------------------
     pub fn get_type(&self, sym: SymbolId) -> Option<TypeId> {
-        self.symbols
-            .get(sym.0 as usize)
-            .and_then(|data| data.type_id)
+        self.symbols.get(sym.0 as usize).and_then(|data| data.type_id)
     }
 
     // ------------------------------------------------------------
@@ -429,6 +422,11 @@ impl<'a> SymbolPool<'a> {
                 if data.kind == kind { Some(SymbolId(id as u32)) } else { None }
             })
             .collect()
+    }
+
+    /// 获取内部的 StringPool 引用（用于创建 StringId）
+    pub fn strings(&mut self) -> &mut StringPool<'a> {
+        self.strings
     }
 }
 

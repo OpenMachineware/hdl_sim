@@ -105,12 +105,18 @@ impl Span {
     }
 
     /// 获取 Span 所在的文件路径
-    pub fn file_path<'a>(&self, file_mgr: &'a FileMgr) -> Option<&'a std::path::Path> {
+    pub fn file_path<'a>(
+        &self,
+        file_mgr: &'a FileMgr,
+    ) -> Option<&'a std::path::Path> {
         file_mgr.get_path(self.file)
     }
 
     /// 获取 Span 所在文件的显示名称
-    pub fn file_display_name<'a>(&self, file_mgr: &'a FileMgr) -> Option<&'a str> {
+    pub fn file_display_name<'a>(
+        &self,
+        file_mgr: &'a FileMgr,
+    ) -> Option<&'a str> {
         file_mgr.get_display_name(self.file)
     }
 
@@ -142,11 +148,7 @@ impl fmt::Display for Span {
 // ============================================================================
 
 /// 无效 Span
-pub const DUMMY_SPAN: Span = Span {
-    file: FileId::INVALID,
-    start: 0,
-    end: 0,
-};
+pub const DUMMY_SPAN: Span = Span { file: FileId::INVALID, start: 0, end: 0 };
 
 // ============================================================================
 // Spanned - 带位置的信息
@@ -165,17 +167,11 @@ impl<T> Spanned<T> {
     }
 
     pub fn map<U, F: FnOnce(T) -> U>(self, f: F) -> Spanned<U> {
-        Spanned {
-            inner: f(self.inner),
-            span: self.span,
-        }
+        Spanned { inner: f(self.inner), span: self.span }
     }
 
     pub fn as_ref(&self) -> Spanned<&T> {
-        Spanned {
-            inner: &self.inner,
-            span: self.span,
-        }
+        Spanned { inner: &self.inner, span: self.span }
     }
 }
 

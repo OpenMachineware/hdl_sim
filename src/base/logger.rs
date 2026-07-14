@@ -128,7 +128,11 @@ impl Logger {
         if self.show_timestamp {
             let elapsed = self.start_time.elapsed();
             let ts = StyledString::styled(
-                format!("[{:>6}.{:03}s]", elapsed.as_secs(), elapsed.subsec_millis()),
+                format!(
+                    "[{:>6}.{:03}s]",
+                    elapsed.as_secs(),
+                    elapsed.subsec_millis()
+                ),
                 Style::timestamp(),
             );
             parts.push(ts);
@@ -174,7 +178,10 @@ impl Logger {
         }
 
         // 消息
-        let msg_str = StyledString::styled(msg.as_ref(), Style::new().color(Color::White));
+        let msg_str = StyledString::styled(
+            msg.as_ref(),
+            Style::new().color(Color::White),
+        );
         parts.push(msg_str);
 
         // 输出
@@ -215,27 +222,63 @@ impl Logger {
     }
 
     // 带位置的版本
-    pub fn trace_at(&self, msg: impl AsRef<str>, file: &str, line: u32, func: &str) {
+    pub fn trace_at(
+        &self,
+        msg: impl AsRef<str>,
+        file: &str,
+        line: u32,
+        func: &str,
+    ) {
         self.log(LogLevel::Trace, msg, Some((file, line, func)));
     }
 
-    pub fn debug_at(&self, msg: impl AsRef<str>, file: &str, line: u32, func: &str) {
+    pub fn debug_at(
+        &self,
+        msg: impl AsRef<str>,
+        file: &str,
+        line: u32,
+        func: &str,
+    ) {
         self.log(LogLevel::Debug, msg, Some((file, line, func)));
     }
 
-    pub fn info_at(&self, msg: impl AsRef<str>, file: &str, line: u32, func: &str) {
+    pub fn info_at(
+        &self,
+        msg: impl AsRef<str>,
+        file: &str,
+        line: u32,
+        func: &str,
+    ) {
         self.log(LogLevel::Info, msg, Some((file, line, func)));
     }
 
-    pub fn warning_at(&self, msg: impl AsRef<str>, file: &str, line: u32, func: &str) {
+    pub fn warning_at(
+        &self,
+        msg: impl AsRef<str>,
+        file: &str,
+        line: u32,
+        func: &str,
+    ) {
         self.log(LogLevel::Warning, msg, Some((file, line, func)));
     }
 
-    pub fn error_at(&self, msg: impl AsRef<str>, file: &str, line: u32, func: &str) {
+    pub fn error_at(
+        &self,
+        msg: impl AsRef<str>,
+        file: &str,
+        line: u32,
+        func: &str,
+    ) {
         self.log(LogLevel::Error, msg, Some((file, line, func)));
     }
 
-    pub fn success_at(&self, msg: impl AsRef<str>, file: &str, line: u32, func: &str) {
+    pub fn success_at(
+        &self,
+        msg: impl AsRef<str>,
+        file: &str,
+        line: u32,
+        func: &str,
+    ) {
         self.log(LogLevel::Success, msg, Some((file, line, func)));
     }
 }
@@ -320,9 +363,8 @@ mod tests {
 
     #[test]
     fn test_logger_creation() {
-        let logger = Logger::new()
-            .with_module("test")
-            .with_min_level(LogLevel::Debug);
+        let logger =
+            Logger::new().with_module("test").with_min_level(LogLevel::Debug);
 
         assert_eq!(logger.min_level, LogLevel::Debug);
         assert_eq!(logger.module, Some("test".to_string()));

@@ -4,7 +4,7 @@
 
 use crate::color::{Style, StyledString};
 use crate::file_mgr::FileMgr;
-use crate::span::{Span};
+use crate::span::Span;
 
 // ============================================================================
 // DiagnosticLevel
@@ -72,19 +72,11 @@ pub struct SpanLabel {
 
 impl SpanLabel {
     pub fn primary(span: Span, label: impl Into<String>) -> Self {
-        SpanLabel {
-            span,
-            label: label.into(),
-            primary: true,
-        }
+        SpanLabel { span, label: label.into(), primary: true }
     }
 
     pub fn secondary(span: Span, label: impl Into<String>) -> Self {
-        SpanLabel {
-            span,
-            label: label.into(),
-            primary: false,
-        }
+        SpanLabel { span, label: label.into(), primary: false }
     }
 }
 
@@ -206,9 +198,10 @@ impl Diagnostic {
         // Notes
         for note in &self.notes {
             let note_str = StyledString::styled(
-                format!("{} {}",
-                        StyledString::styled("note:", Style::note()).to_string(),
-                        note
+                format!(
+                    "{} {}",
+                    StyledString::styled("note:", Style::note()).to_string(),
+                    note
                 ),
                 Style::new(),
             );
@@ -218,9 +211,10 @@ impl Diagnostic {
         // Helps
         for help in &self.helps {
             let help_str = StyledString::styled(
-                format!("{} {}",
-                        StyledString::styled("help:", Style::help()).to_string(),
-                        help
+                format!(
+                    "{} {}",
+                    StyledString::styled("help:", Style::help()).to_string(),
+                    help
                 ),
                 Style::new(),
             );
@@ -229,7 +223,11 @@ impl Diagnostic {
 
         // Suggestions
         for suggestion in &self.suggestions {
-            eprintln!("{}{}", indent, self.format_suggestion(suggestion, file_mgr));
+            eprintln!(
+                "{}{}",
+                indent,
+                self.format_suggestion(suggestion, file_mgr)
+            );
         }
 
         // Children
@@ -240,14 +238,11 @@ impl Diagnostic {
 
     fn format_header(&self) -> String {
         let icon = self.level.icon();
-        let label = StyledString::styled(
-            self.level.label(),
-            self.level.style(),
-        );
+        let label =
+            StyledString::styled(self.level.label(), self.level.style());
 
-        let code = self.code.as_ref()
-            .map(|c| format!("[{}]", c))
-            .unwrap_or_default();
+        let code =
+            self.code.as_ref().map(|c| format!("[{}]", c)).unwrap_or_default();
 
         let msg = StyledString::styled(&self.message, Style::new());
 
@@ -274,10 +269,8 @@ impl Diagnostic {
         eprintln!("{}  |", indent);
 
         if let Some(line_content) = span.line_content(file_mgr) {
-            let line_num = StyledString::styled(
-                format!("{} |", line + 1),
-                Style::new(),
-            );
+            let line_num =
+                StyledString::styled(format!("{} |", line + 1), Style::new());
             eprintln!("{}  {}", indent, line_num);
 
             // 高亮当前行
@@ -291,15 +284,17 @@ impl Diagnostic {
         let indent_str = " ".repeat(start_col + 4);
         let underline = "^".repeat(len);
 
-        let mark = StyledString::styled(
-            underline,
-            self.level.style(),
-        );
+        let mark = StyledString::styled(underline, self.level.style());
         eprintln!("{}{}{}", indent, indent_str, mark);
         eprintln!("{}  |", indent);
     }
 
-    fn emit_span_label(&self, file_mgr: &FileMgr, label: &SpanLabel, indent: &str) {
+    fn emit_span_label(
+        &self,
+        file_mgr: &FileMgr,
+        label: &SpanLabel,
+        indent: &str,
+    ) {
         if !label.span.is_valid() {
             return;
         }
@@ -316,7 +311,11 @@ impl Diagnostic {
         eprintln!("{}  {}", indent, mark);
     }
 
-    fn format_suggestion(&self, suggestion: &Suggestion, _file_mgr: &FileMgr) -> String {
+    fn format_suggestion(
+        &self,
+        suggestion: &Suggestion,
+        _file_mgr: &FileMgr,
+    ) -> String {
         let label = StyledString::styled("suggestion:", Style::suggestion());
         let repl = StyledString::styled(&suggestion.replacement, Style::code());
 
@@ -334,9 +333,7 @@ pub struct DiagnosticBuilder {
 
 impl DiagnosticBuilder {
     pub fn new(level: DiagnosticLevel, message: impl Into<String>) -> Self {
-        DiagnosticBuilder {
-            diag: Diagnostic::new(level, message),
-        }
+        DiagnosticBuilder { diag: Diagnostic::new(level, message) }
     }
 
     pub fn code(mut self, code: impl Into<String>) -> Self {
@@ -390,8 +387,7 @@ mod tests {
 
     #[test]
     fn test_diagnostic_creation() {
-        let diag = Diagnostic::error("something went wrong")
-            .with_code("E0001");
+        let diag = Diagnostic::error("something went wrong").with_code("E0001");
 
         assert_eq!(diag.level, DiagnosticLevel::Error);
         assert_eq!(diag.code, Some("E0001".to_string()));

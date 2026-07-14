@@ -90,10 +90,7 @@ impl Style {
     }
 
     pub fn apply_to(&self, text: &str) -> StyledString {
-        StyledString {
-            text: text.to_string(),
-            style: self.clone(),
-        }
+        StyledString { text: text.to_string(), style: self.clone() }
     }
 
     /// 检查是否支持颜色
@@ -180,17 +177,11 @@ pub struct StyledString {
 
 impl StyledString {
     pub fn new(text: impl Into<String>) -> Self {
-        StyledString {
-            text: text.into(),
-            style: Style::new(),
-        }
+        StyledString { text: text.into(), style: Style::new() }
     }
 
     pub fn styled(text: impl Into<String>, style: Style) -> Self {
-        StyledString {
-            text: text.into(),
-            style,
-        }
+        StyledString { text: text.into(), style }
     }
 
     pub fn with_color(mut self, color: Color) -> Self {
@@ -343,10 +334,7 @@ mod tests {
 
     #[test]
     fn test_style_composition() {
-        let style = Style::new()
-            .color(Color::Green)
-            .bold()
-            .underline();
+        let style = Style::new().color(Color::Green).bold().underline();
         let s = style.apply_to("world");
         assert_eq!(s.style.color, Some(Color::Green));
         assert!(s.style.attrs.contains(&StyleAttr::Bold));

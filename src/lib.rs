@@ -1,5 +1,7 @@
 pub mod base;
-// pub mod lex;
+pub mod diagnostics;
+pub mod lex;
 
 pub use base::*;
-// pub use lex::*;
+pub use diagnostics::*;
+pub use lex::*;

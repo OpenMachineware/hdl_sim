@@ -59,11 +59,7 @@ pub struct VectorSpec {
 
 impl VectorSpec {
     pub fn new(signed: bool, width: u64) -> Self {
-        Self {
-            signed,
-            msb: (width - 1) as i64,
-            lsb: 0,
-        }
+        Self { signed, msb: (width - 1) as i64, lsb: 0 }
     }
 
     pub fn width(&self) -> u64 {
@@ -310,7 +306,10 @@ pub enum BuiltinType {
 }
 
 impl<'a> TypePool<'a> {
-    pub fn new(arena: &'a DroplessArena, symbols: &'a mut SymbolPool<'a>) -> Self {
+    pub fn new(
+        arena: &'a DroplessArena,
+        symbols: &'a mut SymbolPool<'a>,
+    ) -> Self {
         let mut pool = Self {
             arena,
             symbols,
@@ -376,22 +375,42 @@ impl<'a> TypePool<'a> {
         *self.builtins.get(&kind).unwrap()
     }
 
-    pub fn bit(&self) -> TypeId { self.builtin(BuiltinType::Bit) }
-    pub fn logic(&self) -> TypeId { self.builtin(BuiltinType::Logic) }
-    pub fn int(&self) -> TypeId { self.builtin(BuiltinType::Int) }
-    pub fn string(&self) -> TypeId { self.builtin(BuiltinType::String) }
-    pub fn real(&self) -> TypeId { self.builtin(BuiltinType::Real) }
-    pub fn void(&self) -> TypeId { self.builtin(BuiltinType::Void) }
+    pub fn bit(&self) -> TypeId {
+        self.builtin(BuiltinType::Bit)
+    }
+    pub fn logic(&self) -> TypeId {
+        self.builtin(BuiltinType::Logic)
+    }
+    pub fn int(&self) -> TypeId {
+        self.builtin(BuiltinType::Int)
+    }
+    pub fn string(&self) -> TypeId {
+        self.builtin(BuiltinType::String)
+    }
+    pub fn real(&self) -> TypeId {
+        self.builtin(BuiltinType::Real)
+    }
+    pub fn void(&self) -> TypeId {
+        self.builtin(BuiltinType::Void)
+    }
 
     // ------------------------------------------------------------------------
     // 复合类型创建
     // ------------------------------------------------------------------------
 
-    pub fn create_struct(&mut self, fields: Vec<StructField>, packed: bool) -> TypeId {
+    pub fn create_struct(
+        &mut self,
+        fields: Vec<StructField>,
+        packed: bool,
+    ) -> TypeId {
         self.intern_type(SvType::Struct(StructData { fields, packed }))
     }
 
-    pub fn create_union(&mut self, fields: Vec<StructField>, packed: bool) -> TypeId {
+    pub fn create_union(
+        &mut self,
+        fields: Vec<StructField>,
+        packed: bool,
+    ) -> TypeId {
         self.intern_type(SvType::Union(UnionData { fields, packed }))
     }
 
@@ -424,20 +443,45 @@ impl<'a> TypePool<'a> {
     // 数组类型创建
     // ------------------------------------------------------------------------
 
-    pub fn create_packed_array(&mut self, element_type: TypeId, msb: i64, lsb: i64) -> TypeId {
-        self.intern_type(SvType::PackedArray(PackedArrayData { element_type, msb, lsb }))
+    pub fn create_packed_array(
+        &mut self,
+        element_type: TypeId,
+        msb: i64,
+        lsb: i64,
+    ) -> TypeId {
+        self.intern_type(SvType::PackedArray(PackedArrayData {
+            element_type,
+            msb,
+            lsb,
+        }))
     }
 
-    pub fn create_unpacked_array(&mut self, element_type: TypeId, ranges: Vec<ArrayRange>) -> TypeId {
-        self.intern_type(SvType::UnpackedArray(UnpackedArrayData { element_type, ranges }))
+    pub fn create_unpacked_array(
+        &mut self,
+        element_type: TypeId,
+        ranges: Vec<ArrayRange>,
+    ) -> TypeId {
+        self.intern_type(SvType::UnpackedArray(UnpackedArrayData {
+            element_type,
+            ranges,
+        }))
     }
 
     pub fn create_dynamic_array(&mut self, element_type: TypeId) -> TypeId {
-        self.intern_type(SvType::DynamicArray(DynamicArrayData { element_type }))
+        self.intern_type(SvType::DynamicArray(DynamicArrayData {
+            element_type,
+        }))
     }
 
-    pub fn create_associative_array(&mut self, element_type: TypeId, index_type: Option<TypeId>) -> TypeId {
-        self.intern_type(SvType::AssociativeArray(AssociativeArrayData { element_type, index_type }))
+    pub fn create_associative_array(
+        &mut self,
+        element_type: TypeId,
+        index_type: Option<TypeId>,
+    ) -> TypeId {
+        self.intern_type(SvType::AssociativeArray(AssociativeArrayData {
+            element_type,
+            index_type,
+        }))
     }
 
     pub fn create_queue(&mut self, element_type: TypeId) -> TypeId {
@@ -448,7 +492,11 @@ impl<'a> TypePool<'a> {
     // 子程序类型
     // ------------------------------------------------------------------------
 
-    pub fn create_function(&mut self, return_type: TypeId, params: Vec<StructField>) -> TypeId {
+    pub fn create_function(
+        &mut self,
+        return_type: TypeId,
+        params: Vec<StructField>,
+    ) -> TypeId {
         self.intern_type(SvType::Function(FunctionData { return_type, params }))
     }
 
@@ -461,7 +509,9 @@ impl<'a> TypePool<'a> {
     // ------------------------------------------------------------------------
 
     pub fn create_virtual_interface(&mut self, interface: TypeId) -> TypeId {
-        self.intern_type(SvType::VirtualInterface(VirtualInterfaceData { interface }))
+        self.intern_type(SvType::VirtualInterface(VirtualInterfaceData {
+            interface,
+        }))
     }
 
     // ------------------------------------------------------------------------

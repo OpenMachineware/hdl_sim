@@ -15,11 +15,7 @@ pub struct Timer {
 
 impl Timer {
     pub fn new(label: impl Into<String>) -> Self {
-        Timer {
-            start: Instant::now(),
-            label: label.into(),
-            parent: None,
-        }
+        Timer { start: Instant::now(), label: label.into(), parent: None }
     }
 
     pub fn with_parent(mut self, parent: impl Into<String>) -> Self {
@@ -48,7 +44,9 @@ impl Drop for Timer {
     fn drop(&mut self) {
         let ms = self.elapsed_ms();
         let label = &self.label;
-        let parent = self.parent.as_ref()
+        let parent = self
+            .parent
+            .as_ref()
             .map(|p| format!(" [{}]", p))
             .unwrap_or_default();
         println!("⏱️  {}{}: {:.2}ms", label, parent, ms);
@@ -113,10 +111,7 @@ pub struct GlobalTimer {
 
 impl GlobalTimer {
     pub fn new() -> Self {
-        GlobalTimer {
-            timers: HashMap::new(),
-            current: HashMap::new(),
-        }
+        GlobalTimer { timers: HashMap::new(), current: HashMap::new() }
     }
 
     pub fn start(&mut self, label: impl Into<String>) {
