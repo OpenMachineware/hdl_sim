@@ -1,11 +1,12 @@
 //! Lex 阶段错误到诊断的转换
 
-use crate::base::{Diagnostic, FileMgr, SpanLabel};
+use crate::base::{Diagnostic, SpanLabel};
 use crate::lex::error::{LexError, LexErrorKind, NumberErrorKind};
+use crate::base::string_pool::StringPool;
 
 impl LexError {
     /// 将 LexError 转换为诊断信息
-    pub fn to_diagnostic(&self, _file_mgr: &FileMgr) -> Diagnostic {
+    pub fn to_diagnostic(&self, strings: &StringPool) -> Diagnostic {
         let mut diag = match &self.kind {
             LexErrorKind::InvalidCharacter { char } => {
                 Diagnostic::error(format!("invalid character '{}'", char))
@@ -169,12 +170,12 @@ impl LexError {
 
         // 添加当前文本上下文
         if let Some(text) = &self.context.current_text {
-            diag = diag.with_note(format!("near: `{}`", text));
+            diag = diag.with_note(format!("near: `{}`", strings.get(*text)));
         }
 
         // 添加文件路径
         if let Some(path) = &self.context.file_path {
-            diag = diag.with_note(format!("in file: {}", path));
+            diag = diag.with_note(format!("in file: {}", strings.get(*path)));
         }
 
         diag
@@ -184,7 +185,10 @@ impl LexError {
 /// 批量转换错误
 pub fn convert_errors(
     errors: Vec<LexError>,
-    file_mgr: &FileMgr,
+    strings: &StringPool,
 ) -> Vec<Diagnostic> {
-    errors.into_iter().map(|e| e.to_diagnostic(file_mgr)).collect()
+    errors
+        .into_iter()
+        .map(|e| e.to_diagnostic(strings))
+        .collect()
 }

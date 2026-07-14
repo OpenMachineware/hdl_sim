@@ -1,6 +1,9 @@
 //! SystemVerilog 预处理器
 
 use crate::base::{FileId, Span, SymbolId, SymbolKind, SymbolPool};
+use crate::lex::error::LexError;
+use crate::lex::error::LexErrorKind;
+use crate::lex::error::LexErrorCollector;
 use crate::lex::char_stream::CharStream;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -79,6 +82,7 @@ pub struct Preprocessor<'a> {
     current_line: u32,
     #[allow(dead_code)]
     current_file_id: FileId,
+    errors: LexErrorCollector,
 }
 
 impl<'a> Preprocessor<'a> {
@@ -97,6 +101,7 @@ impl<'a> Preprocessor<'a> {
             active: true,
             current_line: 1,
             current_file_id,
+            errors: LexErrorCollector::new(),
         }
     }
 
@@ -180,7 +185,7 @@ impl<'a> Preprocessor<'a> {
     // 预处理指令处理函数
     // ========================================================================
 
-    fn handle_define(&mut self, _span: Span) -> Option<Vec<PreprocessToken>> {
+    fn handle_define(&mut self, span: Span) -> Option<Vec<PreprocessToken>> {
         if !self.active {
             return None;
         }
@@ -216,10 +221,18 @@ impl<'a> Preprocessor<'a> {
             name: sym,
             body,
             params,
-            span: _span,
+            span: span,
             is_preprocessor_macro: true,
         };
 
+        if let Some(old) = self.macros.get(&sym) {
+            let name = self.symbols.get_name(old.name).to_string();
+
+            self.errors.push(LexError::new(
+                LexErrorKind::MacroRecursiveDef { name },
+                span,
+            ));
+        }
         self.macros.insert(sym, macro_def);
 
         None
@@ -298,12 +311,16 @@ impl<'a> Preprocessor<'a> {
         None
     }
 
-    fn handle_endif(&mut self, _span: Span) -> Option<Vec<PreprocessToken>> {
+    fn handle_endif(&mut self, span: Span) -> Option<Vec<PreprocessToken>> {
+        if self.ifdef_stack.is_empty() {
+            self.errors.push(LexError::new(
+                LexErrorKind::MismatchedConditionalCompilation,
+                span,
+            ));
+            return None;
+        }
         self.ifdef_stack.pop();
-        self.active = self
-            .ifdef_stack
-            .last()
-            .map_or(true, |e| e.state == IfdefState::Active);
+        self.active = self.ifdef_stack.last().map_or(true, |e| e.state == IfdefState::Active);
         None
     }
 
@@ -576,20 +593,26 @@ impl<'a> Preprocessor<'a> {
     }
 
     fn find_include_file(&self, filename: &str) -> Option<PathBuf> {
+        if let Some(current_path) = self.stream.file_mgr().get_path(self.current_file_id) {
+            if let Some(parent) = current_path.parent() {
+                let local = parent.join(filename);
+                if local.exists() {
+                    return Some(local);
+                }
+            }
+        }
+
         let path = Path::new(filename);
-        // 检查是否为绝对路径
         if path.is_absolute() && path.exists() {
             return Some(path.to_path_buf());
         }
 
-        // 搜索 include 路径
         for include_path in &self.include_paths {
             let full_path = include_path.join(filename);
             if full_path.exists() {
                 return Some(full_path);
             }
         }
-
         None
     }
 }

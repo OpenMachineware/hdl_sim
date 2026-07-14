@@ -5,6 +5,7 @@
 //! 错误标定 + 上下文信息收集
 
 use crate::base::Span;
+use crate::base::string_pool::StringId;
 
 // ============================================================================
 // LexError
@@ -22,13 +23,13 @@ pub struct LexError {
 #[derive(Debug, Clone, Default)]
 pub struct LexErrorContext {
     /// 当前处理的 token 文本（如果有）
-    pub current_text: Option<String>,
+    pub current_text: Option<StringId>,
     /// 当前行内容
-    pub line_content: Option<String>,
+    pub line_content: Option<StringId>,
     /// 额外的位置信息
     pub secondary_span: Option<Span>,
     /// 当前文件路径
-    pub file_path: Option<String>,
+    pub file_path: Option<StringId>,
 }
 
 // ============================================================================
@@ -171,17 +172,17 @@ impl LexError {
         self
     }
 
-    pub fn with_current_text(mut self, text: impl Into<String>) -> Self {
+    pub fn with_current_text(mut self, text: impl Into<StringId>) -> Self {
         self.context.current_text = Some(text.into());
         self
     }
 
-    pub fn with_line_content(mut self, content: impl Into<String>) -> Self {
+    pub fn with_line_content(mut self, content: impl Into<StringId>) -> Self {
         self.context.line_content = Some(content.into());
         self
     }
 
-    pub fn with_file_path(mut self, path: impl Into<String>) -> Self {
+    pub fn with_file_path(mut self, path: impl Into<StringId>) -> Self {
         self.context.file_path = Some(path.into());
         self
     }

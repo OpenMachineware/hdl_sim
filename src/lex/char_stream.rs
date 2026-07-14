@@ -44,6 +44,10 @@ impl<'a> CharStream<'a> {
         }
     }
 
+    pub fn file_mgr(&self) -> &FileMgr {
+        self.file_mgr
+    }
+
     /// 获取当前字符 (不移动位置)
     pub fn peek_char(&self) -> Option<char> {
         let content = self.file_mgr.get_content(self.current_file)?;

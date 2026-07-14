@@ -3,6 +3,7 @@
 //! 完整的 SV 词法状态机，支持所有 token 类型
 
 use crate::base::{FileMgr, Span, SymbolKind, SymbolPool};
+use crate::base::file_mgr::FileId;
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::{
     LexError, LexErrorCollector, LexErrorKind, NumberErrorKind,
@@ -252,24 +253,28 @@ impl<'a> Lexer<'a> {
     // ========================================================================
 
     pub fn next_token(&mut self) -> Option<Result<Token, LexError>> {
-        // 检查 token 缓冲区
-        if let Some(token) = self.token_buffer.pop() {
-            return Some(Ok(token));
-        }
-
-        self.stream.skip_whitespace();
+        let leading = self.skip_trivia();
 
         if self.stream.is_eof() {
-            return Some(Ok(Token::eof()));
+            let tok = Token::eof(self.stream.file_id());
+            return Some(Ok(tok.with_leading(leading)));
         }
 
-        // 根据当前状态处理
-        match self.current_state {
+        let token = match self.current_state {
             LexerState::Normal => self.lex_normal(),
             LexerState::String => self.lex_string(),
             LexerState::EscapedIdentifier => self.lex_escaped_identifier(),
             LexerState::BlockComment => self.lex_block_comment(),
             LexerState::MacroArg => self.lex_macro_arg(),
+        };
+
+        let trailing = self.skip_trivia();
+        match token {
+            Some(Ok(tok)) => {
+                Some(Ok(tok.with_leading(leading).with_trailing(trailing)))
+            }
+            Some(Err(e)) => Some(Err(e)),
+            None => None,
         }
     }
 
@@ -294,19 +299,51 @@ impl<'a> Lexer<'a> {
             // 预处理调用（宏）
             '`' => Some(self.lex_preprocessor_call()),
             // 分隔符和运算符
-            '{' => Some(Ok(self.token_without_trivia(TokenKind::LBrace))),
-            '}' => Some(Ok(self.token_without_trivia(TokenKind::RBrace))),
+            '{' => {
+                let start = self.stream.pos();
+                self.stream.next_char();
+                Some(Ok(self.token_without_trivia(TokenKind::LBrace, self.current_span(start))))
+            }
+            '}' => {
+                let start = self.stream.pos();
+                self.stream.next_char();
+                Some(Ok(self.token_without_trivia(TokenKind::RBrace, self.current_span(start))))
+            }
             '[' => Some(self.lex_lbracket()),
-            ']' => Some(Ok(self.token_without_trivia(TokenKind::RBrack))),
+            ']' => {
+                let start = self.stream.pos();
+                self.stream.next_char();
+                Some(Ok(self.token_without_trivia(TokenKind::RBrack, self.current_span(start))))
+            }
             '(' => Some(self.lex_lparen()),
-            ')' => Some(Ok(self.token_without_trivia(TokenKind::RParen))),
-            ';' => Some(Ok(self.token_without_trivia(TokenKind::Semicolon))),
-            ',' => Some(Ok(self.token_without_trivia(TokenKind::Comma))),
+            ')' => {
+                let start = self.stream.pos();
+                self.stream.next_char();
+                Some(Ok(self.token_without_trivia(TokenKind::RParen, self.current_span(start))))
+            }
+            ';' => {
+                let start = self.stream.pos();
+                self.stream.next_char();
+                Some(Ok(self.token_without_trivia(TokenKind::Semicolon, self.current_span(start))))
+            }
+            ',' => {
+                let start = self.stream.pos();
+                self.stream.next_char();
+                Some(Ok(self.token_without_trivia(TokenKind::Comma, self.current_span(start))))
+            }
             '.' => Some(self.lex_dot()),
             ':' => Some(self.lex_colon()),
             '#' => Some(self.lex_hash()),
-            '@' => Some(Ok(self.token_without_trivia(TokenKind::At))),
-            '?' => Some(Ok(self.token_without_trivia(TokenKind::Question))),
+            '@' => {
+                let start = self.stream.pos();
+                self.stream.next_char();
+                Some(Ok(self.token_without_trivia(TokenKind::At, self.current_span(start))))
+            }
+            '?' => {
+                let start = self.stream.pos();
+                self.stream.next_char();
+                Some(Ok(self.token_without_trivia(TokenKind::Question, self.current_span(start))))
+            }
             // 运算符
             '&' => Some(self.lex_ampersand()),
             '|' => Some(self.lex_pipe()),
@@ -435,7 +472,16 @@ impl<'a> Lexer<'a> {
         }
 
         let number_str = self.read_number_string(); // 读取数字body
-        let value = self.parse_number_value(&number_str, base)?; // 解析数字
+        // 解析数字
+        let value = match self.parse_number_value(&number_str, base) {
+            Ok(v) => v,
+            Err(kind) => {
+                return Err(LexError::new(
+                    LexErrorKind::NumberParseError(kind),
+                    self.current_span(start),
+                ));
+            }
+        };
 
         let span = self.current_span(start);
         Ok(Token::new(
@@ -453,24 +499,17 @@ impl<'a> Lexer<'a> {
         &self,
         s: &str,
         base: IntegerBase,
-    ) -> Result<u64, LexError> {
-        let value = match base {
-            IntegerBase::Binary => u64::from_str_radix(s, 2),
-            IntegerBase::Octal => u64::from_str_radix(s, 8),
-            IntegerBase::Decimal => u64::from_str_radix(s, 10),
-            IntegerBase::Hex => u64::from_str_radix(s, 16),
-            IntegerBase::Unbased => u64::from_str_radix(s, 10),
+    ) -> Result<u64, NumberErrorKind> {
+        let radix = match base {
+            IntegerBase::Binary => 2,
+            IntegerBase::Octal => 8,
+            IntegerBase::Decimal => 10,
+            IntegerBase::Hex => 16,
+            IntegerBase::Unbased => 10,
         };
 
-        match value {
-            Ok(v) => Ok(v),
-            Err(_) => Err(LexError::new(
-                LexErrorKind::NumberParseError(
-                    NumberErrorKind::InvalidBaseCharacter,
-                ),
-                self.current_span(0),
-            )),
-        }
+        u64::from_str_radix(s, radix)
+            .map_err(|_| NumberErrorKind::InvalidBaseCharacter)
     }
 
     // ========================================================================
@@ -639,41 +678,59 @@ impl<'a> Lexer<'a> {
     // ========================================================================
 
     fn lex_ampersand(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some('&') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpLogicalAnd))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpLogicalAnd,
+                    self.current_span(start),
+                ))
             }
             Some('=') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpAndAssign))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpAndAssign,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpBitAnd)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpBitAnd,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_pipe(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some('|') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpLogicalOr))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpLogicalOr,
+                    self.current_span(start),
+                ))
             }
             Some('=') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpOrAssign))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpOrAssign,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpBitOr)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpBitOr,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_equal(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
@@ -682,7 +739,10 @@ impl<'a> Lexer<'a> {
                 match self.stream.peek_char() {
                     Some('?') => {
                         self.stream.next_char();
-                        Ok(self.token_without_trivia(TokenKind::OpWildcardEq))
+                        Ok(self.token_without_trivia(
+                            TokenKind::OpWildcardEq,
+                            self.current_span(start),
+                        ))
                     }
                     Some('=') => {
                         self.stream.next_char();
@@ -691,15 +751,19 @@ impl<'a> Lexer<'a> {
                                 self.stream.next_char();
                                 Ok(self.token_without_trivia(
                                     TokenKind::OpWildcardCaseEq,
+                                    self.current_span(start),
                                 ))
                             }
-                            _ => {
-                                Ok(self
-                                    .token_without_trivia(TokenKind::OpCaseEq))
-                            }
+                            _ => Ok(self.token_without_trivia(
+                                TokenKind::OpCaseEq,
+                                self.current_span(start),
+                            )),
                         }
                     }
-                    _ => Ok(self.token_without_trivia(TokenKind::OpEq)),
+                    _ => Ok(self.token_without_trivia(
+                        TokenKind::OpEq,
+                        self.current_span(start),
+                    )),
                 }
             }
             Some('?') => {
@@ -707,17 +771,26 @@ impl<'a> Lexer<'a> {
                 match self.stream.peek_char() {
                     Some('=') => {
                         self.stream.next_char();
-                        Ok(self.token_without_trivia(TokenKind::OpWildcardEq))
+                        Ok(self.token_without_trivia(
+                            TokenKind::OpWildcardEq,
+                            self.current_span(start),
+                        ))
                     }
-                    _ => Ok(self.token_without_trivia(TokenKind::OpEq)),
+                    _ => Ok(self.token_without_trivia(
+                        TokenKind::OpEq,
+                        self.current_span(start),
+                    )),
                 }
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpAssign)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpAssign,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_lt(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
@@ -728,25 +801,38 @@ impl<'a> Lexer<'a> {
                         self.stream.next_char();
                         Ok(self.token_without_trivia(
                             TokenKind::OpArithLshiftAssign,
+                            self.current_span(start),
                         ))
                     }
                     Some('<') => {
                         self.stream.next_char();
-                        Ok(self.token_without_trivia(TokenKind::OpArithLshift))
+                        Ok(self.token_without_trivia(
+                            TokenKind::OpArithLshift,
+                            self.current_span(start),
+                        ))
                     }
-                    _ => Ok(self.token_without_trivia(TokenKind::OpLshift)),
+                    _ => Ok(self.token_without_trivia(
+                        TokenKind::OpLshift,
+                        self.current_span(start),
+                    )),
                 }
             }
             Some('=') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpLe))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpLe,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpLt)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpLt,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_gt(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
@@ -757,75 +843,118 @@ impl<'a> Lexer<'a> {
                         self.stream.next_char();
                         Ok(self.token_without_trivia(
                             TokenKind::OpArithRshiftAssign,
+                            self.current_span(start),
                         ))
                     }
                     Some('>') => {
                         self.stream.next_char();
-                        Ok(self.token_without_trivia(TokenKind::OpArithRshift))
+                        Ok(self.token_without_trivia(
+                            TokenKind::OpArithRshift,
+                            self.current_span(start),
+                        ))
                     }
-                    _ => Ok(self.token_without_trivia(TokenKind::OpRshift)),
+                    _ => Ok(self.token_without_trivia(
+                        TokenKind::OpRshift,
+                        self.current_span(start),
+                    )),
                 }
             }
             Some('=') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpGe))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpGe,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpGt)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpGt,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_plus(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some('+') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpIncrement))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpIncrement,
+                    self.current_span(start),
+                ))
             }
             Some('=') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpPlusAssign))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpPlusAssign,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpPlus)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpPlus,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_minus(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some('-') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpDecrement))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpDecrement,
+                    self.current_span(start),
+                ))
             }
             Some('=') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpMinusAssign))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpMinusAssign,
+                    self.current_span(start),
+                ))
             }
             Some('>') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpArrow))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpArrow,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpMinus)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpMinus,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_star(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some('=') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpStarAssign))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpStarAssign,
+                    self.current_span(start),
+                ))
             }
             Some('*') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpPower))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpPower,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpStar)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpStar,
+                self.current_span(start),
+            )),
         }
     }
 
@@ -861,9 +990,15 @@ impl<'a> Lexer<'a> {
             }
             Some('=') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpSlashAssign))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpSlashAssign,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::OpSlash)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpSlash,
+                self.current_span(start),
+            )),
         }
     }
 
@@ -872,77 +1007,108 @@ impl<'a> Lexer<'a> {
     // ========================================================================
 
     fn lex_dot(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some('*') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpStar))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpStar,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::Dot)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::Dot,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_colon(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some(':') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::DoubleColon))
+                Ok(self.token_without_trivia(
+                    TokenKind::DoubleColon,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::Colon)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::Colon,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_hash(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some('#') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpStreamLsh))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpStreamLsh,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::Hash)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::Hash,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_lbracket(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some(']') => {
                 self.stream.next_char();
-                Ok(self.token_without_trivia(TokenKind::OpStreamRsh))
+                Ok(self.token_without_trivia(
+                    TokenKind::OpStreamRsh,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::LBrack)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::LBrack,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_lparen(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         match self.stream.peek_char() {
             Some('*') => {
                 self.stream.next_char();
                 // 实际是注释开始，但已经在注释中处理
-                Ok(self.token_without_trivia(TokenKind::LParen))
+                Ok(self.token_without_trivia(
+                    TokenKind::LParen,
+                    self.current_span(start),
+                ))
             }
-            _ => Ok(self.token_without_trivia(TokenKind::LParen)),
+            _ => Ok(self.token_without_trivia(
+                TokenKind::LParen,
+                self.current_span(start),
+            )),
         }
     }
 
     fn lex_quote(&mut self) -> Result<Token, LexError> {
-        let _start = self.stream.pos();
+        let start = self.stream.pos();
         self.stream.next_char();
 
         // 检查是否为类型转换
-        Ok(self.token_without_trivia(TokenKind::Quote))
+        Ok(self
+            .token_without_trivia(TokenKind::Quote, self.current_span(start)))
     }
 
     // ========================================================================
@@ -1004,8 +1170,8 @@ impl<'a> Lexer<'a> {
         Span::new(self.stream.file_id(), start, end)
     }
 
-    fn token_without_trivia(&self, kind: TokenKind) -> Token {
-        Token::new(kind, Span::new(self.stream.file_id(), 0, 0))
+    fn token_without_trivia(&self, kind: TokenKind, span: Span) -> Token {
+        Token::new(kind, span)
     }
 
     fn peek_char_at(&self, offset: usize) -> Option<char> {
@@ -1107,10 +1273,10 @@ impl<'a> Lexer<'a> {
 // ============================================================================
 
 impl Token {
-    pub fn eof() -> Self {
+    pub fn eof(file_id: FileId) -> Self {
         Token::new(
             TokenKind::Eof,
-            Span::new(crate::base::FileId::INVALID, 0, 0),
+            Span::new(file_id, 0, 0),
         )
     }
 
