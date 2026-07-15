@@ -90,6 +90,11 @@ impl LexError {
                     .with_note("valid escapes are: `\\n`, `\\t`, `\\r`, `\\\\`, `\\\"`, `\\'`")
             }
 
+            LexErrorKind::InvalidEscapedIdentifier => {
+                Diagnostic::error("invalid escaped identifier")
+                    .with_note("valid escapes are: `\\n`, `\\t`, `\\r`, `\\\\`, `\\\"`, `\\'`, and so on")
+            }
+
             LexErrorKind::UnknownPreprocessorDirective { name } => {
                 Diagnostic::error(format!("unknown preprocessor directive `{}`", name))
                     .with_note("preprocessor directives start with `` ` `` and must be defined")

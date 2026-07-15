@@ -78,6 +78,8 @@ pub enum LexErrorKind {
         sequence: String,
     },
 
+    InvalidEscapedIdentifier,
+
     // ========================================================================
     // 预处理相关
     // ========================================================================
@@ -246,6 +248,9 @@ impl LexError {
             },
             LexErrorKind::InvalidEscapeSequence { sequence } => {
                 format!("invalid escape sequence '{}' in string", sequence)
+            }
+            LexErrorKind::InvalidEscapedIdentifier => {
+                "invalid escaped identifier preprocessor directive".to_string()
             }
             LexErrorKind::UnknownPreprocessorDirective { name } => {
                 format!("unknown preprocessor directive `{}`", name)

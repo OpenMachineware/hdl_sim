@@ -1244,11 +1244,60 @@ impl<'a> Lexer<'a> {
     // ========================================================================
 
     fn lex_escaped_identifier_start(&mut self) -> Result<Token, LexError> {
-        todo!("escaped identifier")
+        let start = self.stream.pos();
+        self.stream.next_char(); // 跳过 '\'
+
+        let ident = self.read_escaped_identifier_body();
+
+        if ident.is_empty() {
+            return Err(LexError::new(
+                LexErrorKind::InvalidEscapedIdentifier,
+                self.current_span(start),
+            ));
+        }
+
+        let sym = self.symbols.create_symbol(&ident, SymbolKind::Variable);
+        Ok(self.token_without_trivia(
+            TokenKind::Identifier(sym),
+            self.current_span(start),
+        ))
+    }
+
+    fn read_escaped_identifier_body(&mut self) -> String {
+        let start = self.stream.pos();
+        while let Some(ch) = self.stream.peek_char() {
+            if ch.is_whitespace() {
+                // 转义标识符以空白结束，空白不属于标识符
+                break;
+            }
+            self.stream.next_char();
+        }
+        let end = self.stream.pos();
+        if let Some(content) = self.stream.get_content() {
+            content[start..end].to_string()
+        } else {
+            String::new()
+        }
     }
 
     fn lex_escaped_identifier(&mut self) -> Option<Result<Token, LexError>> {
-        todo!("escaped identifier body")
+        let start = self.stream.pos();
+        self.stream.next_char(); // 跳过 '\'
+
+        let ident = self.read_escaped_identifier_body();
+
+        if ident.is_empty() {
+            return Some(Err(LexError::new(
+                LexErrorKind::InvalidEscapedIdentifier,
+                self.current_span(start),
+            )));
+        }
+
+        let sym = self.symbols.create_symbol(&ident, SymbolKind::Variable);
+        Some(Ok(self.token_without_trivia(
+            TokenKind::Identifier(sym),
+            self.current_span(start),
+        )))
     }
 
     fn lex_system_name(&mut self) -> Result<Token, LexError> {
