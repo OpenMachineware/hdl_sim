@@ -95,6 +95,10 @@ impl LexError {
                     .with_note("valid escapes are: `\\n`, `\\t`, `\\r`, `\\\\`, `\\\"`, `\\'`, and so on")
             }
 
+            LexErrorKind::InvalidSystemName => {
+                Diagnostic::error("invalid system task or function name")
+            }
+
             LexErrorKind::UnknownPreprocessorDirective { name } => {
                 Diagnostic::error(format!("unknown preprocessor directive `{}`", name))
                     .with_note("preprocessor directives start with `` ` `` and must be defined")

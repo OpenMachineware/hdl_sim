@@ -77,8 +77,8 @@ pub enum LexErrorKind {
     InvalidEscapeSequence {
         sequence: String,
     },
-
     InvalidEscapedIdentifier,
+    InvalidSystemName,
 
     // ========================================================================
     // 预处理相关
@@ -251,6 +251,9 @@ impl LexError {
             }
             LexErrorKind::InvalidEscapedIdentifier => {
                 "invalid escaped identifier preprocessor directive".to_string()
+            }
+            LexErrorKind::InvalidSystemName => {
+                "invalid system command name".to_string()
             }
             LexErrorKind::UnknownPreprocessorDirective { name } => {
                 format!("unknown preprocessor directive `{}`", name)

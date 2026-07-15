@@ -1301,7 +1301,28 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_system_name(&mut self) -> Result<Token, LexError> {
-        todo!("system name")
+        let start = self.stream.pos();
+
+        // 跳过 '$'
+        self.stream.next_char();
+
+        // 读取标识符主体
+        let name = self.read_identifier_string();
+
+        if name.is_empty() {
+            return Err(LexError::new(
+                LexErrorKind::InvalidSystemName,
+                self.current_span(start),
+            ));
+        }
+
+        let sym = self.symbols.create_symbol(&name, SymbolKind::Function);
+        let span = self.current_span(start);
+
+        Ok(self.token_without_trivia(
+            TokenKind::SystemName(sym),
+            span,
+        ))
     }
 
     fn lex_preprocessor_call(&mut self) -> Result<Token, LexError> {
