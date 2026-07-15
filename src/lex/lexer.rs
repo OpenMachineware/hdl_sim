@@ -1369,7 +1369,7 @@ impl<'a> Lexer<'a> {
                     }
                     // Include 在 P1 中不被 Lexer 直接消费
                     // 路径信息由 Preprocessor 内部管理，用于依赖追踪
-                    PreprocessToken::Include(_, span) => {
+                    PreprocessToken::Include(_, _span) => {
                         // 不插入字符流
                         // 将来可用于 dependency graph / incremental compilation
                     }

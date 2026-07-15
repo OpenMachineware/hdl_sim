@@ -5,6 +5,8 @@ use crate::lex::error::LexError;
 use crate::lex::error::LexErrorKind;
 use crate::lex::error::LexErrorCollector;
 use crate::lex::char_stream::CharStream;
+use crate::lex::token::Token;
+use crate::lex::token::TokenKind;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
@@ -31,6 +33,7 @@ pub struct MacroCall {
 #[derive(Debug, Clone)]
 pub enum MacroArg {
     Text(String),
+    Tokens(Vec<Token>),
     String(String),
     MacroCall(Box<MacroCall>),
 }
@@ -100,6 +103,14 @@ impl<'a> Preprocessor<'a> {
             current_file_id,
             errors: LexErrorCollector::new(),
         }
+    }
+
+    fn symbols(&self) -> &SymbolPool<'a> {
+        self.symbols
+    }
+
+    fn symbols_mut(&mut self) -> &mut SymbolPool<'a> {
+        self.symbols
     }
 
     /// 主循环：处理预处理指令
@@ -537,6 +548,10 @@ impl<'a> Preprocessor<'a> {
             .map(|arg| match arg {
                 MacroArg::Text(text) => self.parse_macro_arg(&text, span),
                 MacroArg::String(s) => MacroArg::Text(s),
+                MacroArg::Tokens(tokens) => {
+                    let text = Self::stringify_tokens(&tokens, self.symbols_mut());
+                    MacroArg::Text(text)
+                }
                 MacroArg::MacroCall(_) => {
                     self.errors.push(LexError::new(
                         LexErrorKind::NestedMacroNotSupported,
@@ -687,14 +702,17 @@ impl<'a> Preprocessor<'a> {
         macro_def: &MacroDef,
         args: &[MacroArg],
     ) -> String {
-        // 建立参数映射：param SymbolId -> arg String
         let mut param_map: FxHashMap<SymbolId, String> = FxHashMap::default();
+
         for (i, param) in macro_def.params.iter().enumerate() {
             if let Some(arg) = args.get(i) {
                 let text = match arg {
                     MacroArg::Text(s) => s.clone(),
                     MacroArg::String(s) => s.clone(),
-                    MacroArg::MacroCall(_) => String::new(), // TODO: 嵌套宏
+                    MacroArg::Tokens(tokens) => {
+                        Self::stringify_tokens(&tokens, self.symbols_mut())
+                    }
+                    MacroArg::MacroCall(_) => { String::new() } // TODO: 嵌套宏
                 };
                 param_map.insert(*param, text);
             }
@@ -705,7 +723,7 @@ impl<'a> Preprocessor<'a> {
         let mut i = 0;
 
         while i < chars.len() {
-            // 字符串化: `identifier
+            // `identifier 字符串化
             if chars[i] == '`' && i + 1 < chars.len() && chars[i + 1] != '`' {
                 i += 1;
                 let ident = self.read_ident_from_chars(&chars, &mut i);
@@ -726,16 +744,14 @@ impl<'a> Preprocessor<'a> {
                 continue;
             }
 
-            // 拼接: ##
+            // ## 拼接
             if chars[i] == '#' && i + 1 < chars.len() && chars[i + 1] == '#' {
                 i += 2;
-                // 跳过空白
                 while i < chars.len() && chars[i].is_whitespace() {
                     i += 1;
                 }
                 // 读取左 token
                 let left = self.read_ident_or_number(&chars, &mut i);
-                // 跳过空白
                 while i < chars.len() && chars[i].is_whitespace() {
                     i += 1;
                 }
@@ -743,23 +759,6 @@ impl<'a> Preprocessor<'a> {
                 let right = self.read_ident_or_number(&chars, &mut i);
                 result.push_str(&format!("{}{}", left, right));
                 continue;
-            }
-
-            // 普通参数替换
-            if let Some(ch) = chars.get(i) {
-                if ch.is_alphabetic() || *ch == '_' || *ch == '$' {
-                    let ident = self.read_ident_from_chars(&chars, &mut i);
-                    if let Some(param_sym) = self.symbols.lookup(&ident) {
-                        if let Some(arg) = param_map.get(&param_sym) {
-                            result.push_str(arg);
-                        } else {
-                            result.push_str(&ident);
-                        }
-                    } else {
-                        result.push_str(&ident);
-                    }
-                    continue;
-                }
             }
 
             result.push(chars[i]);
@@ -864,5 +863,32 @@ impl<'a> Preprocessor<'a> {
             }
         }
         None
+    }
+
+    fn stringify_tokens(
+        tokens: &[Token],
+        symbols: &mut SymbolPool<'a>,
+    ) -> String {
+        let mut out = String::new();
+        for token in tokens {
+            // 只用 TokenKind 的公开信息
+            match &token.kind {
+                TokenKind::Identifier(sym) => {
+                    out.push_str(symbols.get_name(*sym));
+                }
+                TokenKind::IntegerLiteral(iv) => {
+                    out.push_str(&iv.bits.to_string());
+                }
+                TokenKind::StringLiteral(sid) => {
+                    out.push_str(symbols.strings().get(*sid));
+                }
+                // 其他 token：用 debug 表示，避免依赖私有细节
+                _ => {
+                    out.push_str(&format!("{:?}", token.kind));
+                }
+            }
+            out.push(' ');
+        }
+        out.trim().to_string()
     }
 }
