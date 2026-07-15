@@ -59,10 +59,7 @@ pub struct IfdefStackEntry {
 #[derive(Debug, Clone)]
 pub enum PreprocessToken {
     Text(String, Span),        // 普通文本 (需要继续词法分析)
-    MacroDef(MacroDef),        // 宏定义
-    MacroExpansion(MacroCall), // 宏展开
-    IfdefStart(Span),
-    IfdefEnd(Span),
+    /// Reserved for future use (e.g. dependency tracking)
     Include(PathBuf, Span),
 }
 
@@ -334,8 +331,34 @@ impl<'a> Preprocessor<'a> {
             return None;
         }
 
-        // 读取文件名 (可以用 "" 或 <>)
-        let filename = if self.stream.peek_char() == Some('"') {
+        let filename = self.read_filename();
+
+        if let Some(path) = self.find_include_file(&filename) {
+            match std::fs::read_to_string(&path) {
+                Ok(content) => {
+                    return Some(vec![PreprocessToken::Text(content, span)]);
+                }
+                Err(_) => {
+                    self.errors.push(LexError::new(
+                        LexErrorKind::IncludeFileNotFound {
+                            path: path.display().to_string(),
+                        },
+                        span,
+                    ));
+                }
+            }
+        } else {
+            self.errors.push(LexError::new(
+                LexErrorKind::IncludeFileNotFound { path: filename },
+                span,
+            ));
+        }
+
+        None
+    }
+
+    fn read_filename(&mut self) -> String {
+        if self.stream.peek_char() == Some('"') {
             self.stream.next_char();
             let start = self.stream.pos();
             while let Some(ch) = self.stream.peek_char() {
@@ -353,31 +376,6 @@ impl<'a> Preprocessor<'a> {
             }
         } else {
             self.read_identifier()
-        };
-
-        if let Some(path) = self.find_include_file(&filename) {
-            match std::fs::read_to_string(&path) {
-                Ok(content) => {
-                    // 将 include 内容插入当前流
-                    // 注意：这里返回 Text token，由 Lexer 继续处理
-                    Some(vec![PreprocessToken::Text(content, span)])
-                }
-                Err(_) => {
-                    self.errors.push(LexError::new(
-                        LexErrorKind::IncludeFileNotFound {
-                            path: path.display().to_string(),
-                        },
-                        span,
-                    ));
-                    None
-                }
-            }
-        } else {
-            self.errors.push(LexError::new(
-                LexErrorKind::IncludeFileNotFound { path: filename },
-                span,
-            ));
-            None
         }
     }
 
@@ -801,7 +799,6 @@ impl<'a> Preprocessor<'a> {
     // 辅助方法
     // ========================================================================
 
-    #[allow(dead_code)]
     fn read_identifier(&mut self) -> String {
         let start = self.stream.pos();
         while let Some(ch) = self.stream.peek_char() {

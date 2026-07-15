@@ -1363,8 +1363,16 @@ impl<'a> Lexer<'a> {
 
         if let Some(tokens) = tokens {
             for token in tokens {
-                if let PreprocessToken::Text(content, _) = token {
-                    self.preprocessor_text_stack.push((content.chars().collect(), 0));
+                match token {
+                    PreprocessToken::Text(content, _) => {
+                        self.preprocessor_text_stack.push((content.chars().collect(), 0));
+                    }
+                    // Include 在 P1 中不被 Lexer 直接消费
+                    // 路径信息由 Preprocessor 内部管理，用于依赖追踪
+                    PreprocessToken::Include(_, span) => {
+                        // 不插入字符流
+                        // 将来可用于 dependency graph / incremental compilation
+                    }
                 }
             }
         }
@@ -1525,85 +1533,9 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_macro_arg(&mut self) -> Option<Result<Token, LexError>> {
-        let start = self.stream.pos();
-
-        let mut depth = 0; // 括号深度
-        let mut content = String::new();
-
-        loop {
-            match self.stream.peek_char() {
-                Some('(') => {
-                    depth += 1;
-                    content.push('(');
-                    self.stream.next_char();
-                }
-
-                Some(')') => {
-                    if depth == 0 {
-                        // 实参列表结束
-                        break;
-                    }
-                    depth -= 1;
-                    content.push(')');
-                    self.stream.next_char();
-                }
-
-                Some(',') => {
-                    if depth == 0 {
-                        // 实参分隔符
-                        break;
-                    }
-                    content.push(',');
-                    self.stream.next_char();
-                }
-
-                Some('"') => {
-                    // 字符串内部，不解析 , )
-                    content.push('"');
-                    self.stream.next_char();
-
-                    while let Some(c) = self.stream.peek_char() {
-                        if c == '\\' {
-                            content.push('\\');
-                            self.stream.next_char();
-                            if let Some(esc) = self.stream.peek_char() {
-                                content.push(esc);
-                                self.stream.next_char();
-                            }
-                            continue;
-                        }
-                        if c == '"' {
-                            content.push('"');
-                            self.stream.next_char();
-                            break;
-                        }
-                        content.push(c);
-                        self.stream.next_char();
-                    }
-                }
-
-                Some(c) => {
-                    content.push(c);
-                    self.stream.next_char();
-                }
-
-                None => {
-                    // EOF：宏实参未闭合
-                    return Some(Err(LexError::new(
-                        LexErrorKind::MacroArgUnclosed,
-                        self.current_span(start),
-                    )));
-                }
-            }
-        }
-
-        let span = self.current_span(start);
-        let string_id = self.symbols.strings().intern(&content);
-
-        Some(Ok(self.token_without_trivia(
-            TokenKind::MacroArg(string_id),
-            span,
-        )))
+        // DEPRECATED: Macro argument parsing is handled by Preprocessor.
+        // This stub exists only to satisfy the LexerState machine.
+        None
     }
 
     fn lex_bang(&mut self) -> Result<Token, LexError> {
