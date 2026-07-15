@@ -182,6 +182,11 @@ impl LexError {
                     .with_note("valid macro operators are: `\"`, `\\\"`, and `\\``")
                     .with_help("check the macro usage")
             }
+
+            LexErrorKind::NestedMacroNotSupported => {
+                Diagnostic::error("nested macro not supported")
+                    .with_note("check the macro")
+            }
         };
 
         // 添加 Span

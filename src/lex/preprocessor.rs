@@ -176,7 +176,12 @@ impl<'a> Preprocessor<'a> {
             "pragma" => self.handle_pragma(span),
             _ => {
                 // 可能是宏调用
-                self.handle_macro_call(&directive, span)
+                let args = if self.stream.peek_char() == Some('(') {
+                    self.read_macro_args()
+                } else {
+                    Vec::new()
+                };
+                self.handle_macro_call(&directive, args, span)
             }
         }
     }
@@ -472,25 +477,28 @@ impl<'a> Preprocessor<'a> {
     fn handle_macro_call(
         &mut self,
         name: &str,
+        args: Vec<MacroArg>,
         span: Span,
     ) -> Option<Vec<PreprocessToken>> {
         let sym = self.symbols.create_symbol(name, SymbolKind::Macro);
 
-        // 先获取宏定义的引用，避免借用冲突
+        // 先获取宏定义的引用
         let macro_def = self.macros.get(&sym).cloned();
 
         if let Some(macro_def) = macro_def {
-            // 展开宏
-            let args = self.expand_macro(&macro_def, span);
-            if args.is_empty() && !macro_def.params.is_empty() {
-                // 展开失败（已报过错），返回空
+            // 展开宏（只做参数校验 + 实参解析）
+            let parsed_args = self.expand_macro(&macro_def, args, span);
+
+            // 参数数量不匹配时，expand_macro 已经报过错
+            if macro_def.params.len() != parsed_args.len() {
                 return None;
             }
 
-            let expanded_body = self.expand_macro_body(&macro_def, &args);
+            let expanded_body = self.expand_macro_body(&macro_def, &parsed_args);
 
             Some(vec![PreprocessToken::Text(expanded_body, span)])
         } else {
+            // 未定义宏：原样保留
             let text = format!("`{}", name);
             Some(vec![PreprocessToken::Text(text, span)])
         }
@@ -503,64 +511,19 @@ impl<'a> Preprocessor<'a> {
     fn expand_macro(
         &mut self,
         macro_def: &MacroDef,
+        args: Vec<MacroArg>,
         span: Span,
     ) -> Vec<MacroArg> {
-        let mut args = Vec::new();
-
-        // 检查参数数量是否匹配
-        if !macro_def.params.is_empty() {
-            if self.stream.peek_char() != Some('(') {
-                self.errors.push(LexError::new(
-                    LexErrorKind::MacroArgCountMismatch {
-                        expected: macro_def.params.len(),
-                        found: 0,
-                    },
-                    span,
-                ));
-                return args;
-            }
-
-            self.stream.next_char(); // 跳过 '('
-
-            while let Some(ch) = self.stream.peek_char() {
-                if ch == ')' {
-                    self.stream.next_char();
-                    break;
-                }
-
-                let arg = self.read_macro_arg();
-                args.push(arg);
-
-                match self.stream.peek_char() {
-                    Some(',') => {
-                        self.stream.next_char();
-                    }
-                    Some(')') => {
-                        self.stream.next_char();
-                        break;
-                    }
-                    _ => {
-                        // 格式错误
-                        self.errors.push(LexError::new(
-                            LexErrorKind::InvalidMacroArgument,
-                            span,
-                        ));
-                        return vec![];
-                    }
-                }
-            }
-        } else {
-            // 无参宏，不应该有 '('
-            if self.stream.peek_char() == Some('(') {
+        if macro_def.params.is_empty() {
+            if !args.is_empty() {
                 self.errors.push(LexError::new(
                     LexErrorKind::UnexpectedMacroArguments,
                     span,
                 ));
-                return vec![];
             }
+            return vec![];
         }
 
-        // 参数数量校验
         if macro_def.params.len() != args.len() {
             self.errors.push(LexError::new(
                 LexErrorKind::MacroArgCountMismatch {
@@ -569,65 +532,155 @@ impl<'a> Preprocessor<'a> {
                 },
                 span,
             ));
+            return args;
         }
 
-        args
+        args.into_iter()
+            .map(|arg| match arg {
+                MacroArg::Text(text) => self.parse_macro_arg(&text, span),
+                MacroArg::String(s) => MacroArg::Text(s),
+                MacroArg::MacroCall(_) => {
+                    self.errors.push(LexError::new(
+                        LexErrorKind::NestedMacroNotSupported,
+                        span,
+                    ));
+                    MacroArg::Text(String::new())
+                }
+            })
+            .collect()
     }
 
-    fn read_macro_arg(&mut self) -> MacroArg {
-        let start = self.stream.pos();
+    fn parse_macro_arg(&mut self, arg_text: &str, span: Span) -> MacroArg {
         let mut depth = 0;
-        let mut arg = String::new();
+        let mut result = String::new();
 
-        while let Some(ch) = self.stream.peek_char() {
-            match ch {
+        let chars: Vec<char> = arg_text.chars().collect();
+        let mut i = 0;
+
+        while i < chars.len() {
+            let c = chars[i];
+            i += 1;
+
+            match c {
                 '(' => {
                     depth += 1;
-                    arg.push(ch);
-                    self.stream.next_char();
+                    result.push(c);
                 }
                 ')' => {
                     if depth == 0 {
                         break;
                     }
                     depth -= 1;
-                    arg.push(ch);
-                    self.stream.next_char();
+                    result.push(c);
                 }
                 ',' => {
                     if depth == 0 {
                         break;
                     }
-                    arg.push(ch);
-                    self.stream.next_char();
+                    result.push(c);
                 }
                 '"' => {
-                    // 字符串内部，不解析逗号/括号
-                    arg.push(ch);
-                    self.stream.next_char();
-                    while let Some(c) = self.stream.peek_char() {
-                        arg.push(c);
-                        self.stream.next_char();
-                        if c == '"' {
+                    result.push(c);
+                    while i < chars.len() {
+                        let ch = chars[i];
+                        i += 1;
+                        result.push(ch);
+                        if ch == '\\' && i < chars.len() {
+                            result.push(chars[i]);
+                            i += 1;
+                        } else if ch == '"' {
                             break;
-                        }
-                        if c == '\\' {
-                            // 跳过转义字符
-                            if let Some(esc) = self.stream.peek_char() {
-                                arg.push(esc);
-                                self.stream.next_char();
-                            }
                         }
                     }
                 }
                 _ => {
-                    arg.push(ch);
-                    self.stream.next_char();
+                    result.push(c);
                 }
             }
         }
 
-        MacroArg::Text(arg.trim().to_string())
+        if depth != 0 {
+            self.errors.push(LexError::new(
+                LexErrorKind::MacroArgUnclosed,
+                span,
+            ));
+        }
+
+        MacroArg::Text(result.trim().to_string())
+    }
+
+    fn read_macro_args(&mut self) -> Vec<MacroArg> {
+        let mut args = Vec::new();
+
+        // 已经知道当前字符是 '('
+        self.stream.next_char();
+
+        while let Some(ch) = self.stream.peek_char() {
+            if ch == ')' {
+                self.stream.next_char();
+                break;
+            }
+
+            // 跳过空白
+            if ch.is_whitespace() {
+                self.stream.next_char();
+                continue;
+            }
+
+            // 读取一个实参（交给 Lexer 的逻辑，这里用字符串近似）
+            let start = self.stream.pos();
+            let mut depth = 0;
+            while let Some(c) = self.stream.peek_char() {
+                match c {
+                    '(' => {
+                        depth += 1;
+                        self.stream.next_char();
+                    }
+                    ')' => {
+                        if depth == 0 {
+                            break;
+                        }
+                        depth -= 1;
+                        self.stream.next_char();
+                    }
+                    ',' => {
+                        if depth == 0 {
+                            break;
+                        }
+                        self.stream.next_char();
+                    }
+                    '"' => {
+                        self.stream.next_char();
+                        while let Some(cc) = self.stream.peek_char() {
+                            if cc == '\\' {
+                                self.stream.next_char();
+                                self.stream.next_char();
+                            } else if cc == '"' {
+                                self.stream.next_char();
+                                break;
+                            } else {
+                                self.stream.next_char();
+                            }
+                        }
+                    }
+                    _ => {
+                        self.stream.next_char();
+                    }
+                }
+            }
+            let end = self.stream.pos();
+            let text = self.stream.get_content()
+                .map(|s| s[start..end].trim().to_string())
+                .unwrap_or_default();
+
+            args.push(MacroArg::Text(text));
+
+            if self.stream.peek_char() == Some(',') {
+                self.stream.next_char();
+            }
+        }
+
+        args
     }
 
     /// 执行宏体展开
@@ -748,6 +801,7 @@ impl<'a> Preprocessor<'a> {
     // 辅助方法
     // ========================================================================
 
+    #[allow(dead_code)]
     fn read_identifier(&mut self) -> String {
         let start = self.stream.pos();
         while let Some(ch) = self.stream.peek_char() {

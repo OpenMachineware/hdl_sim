@@ -143,6 +143,7 @@ pub enum LexErrorKind {
     InvalidMacroOperator {
         operator: String,
     },
+    NestedMacroNotSupported,
 }
 
 // ============================================================================
@@ -307,6 +308,9 @@ impl LexError {
             }
             LexErrorKind::InvalidMacroOperator { operator } => {
                 format!("invalid macro operator: {}", operator)
+            }
+            LexErrorKind::NestedMacroNotSupported => {
+                "nested macro not supported".to_string()
             }
         }
     }
