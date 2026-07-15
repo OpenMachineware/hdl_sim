@@ -43,6 +43,12 @@ impl LexError {
                     .with_help(format!("add closing '{}'", expected))
             }
 
+            LexErrorKind::InvalidOperator { operator } => {
+                Diagnostic::error(format!("invalid operator: {}", operator))
+                    .with_note("check your operator")
+                    .with_help(format!("operator '{}' is not supported", operator))
+            }
+
             LexErrorKind::NumberParseError(kind) => match kind {
                 NumberErrorKind::InvalidBaseCharacter => {
                     Diagnostic::error("invalid character in number literal")

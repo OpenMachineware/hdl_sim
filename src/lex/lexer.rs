@@ -1331,19 +1331,92 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_bang(&mut self) -> Result<Token, LexError> {
-        todo!("!")
+        let start = self.stream.pos();
+        self.stream.next_char();
+
+        match self.stream.peek_char() {
+            Some('=') => {
+                self.stream.next_char();
+                // !=
+                Ok(self.token_without_trivia(
+                    TokenKind::OpNeq,
+                    self.current_span(start),
+                ))
+            }
+            Some('~') => {
+                self.stream.next_char();
+                // !~
+                Ok(self.token_without_trivia(
+                    TokenKind::OpNeq,
+                    self.current_span(start),
+                ))
+            }
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpLogicalNot,
+                self.current_span(start),
+            )),
+        }
     }
 
     fn lex_caret(&mut self) -> Result<Token, LexError> {
-        todo!("^")
+        let start = self.stream.pos();
+        self.stream.next_char();
+
+        match self.stream.peek_char() {
+            Some('^') => {
+                self.stream.next_char();
+                // ^^
+                Err(LexError::new(
+                    LexErrorKind::InvalidOperator {
+                        operator: "^^".to_string(),
+                    },
+                    self.current_span(start),
+                ))
+            }
+            Some('=') => {
+                self.stream.next_char();
+                // ^=
+                Ok(self.token_without_trivia(
+                    TokenKind::OpXorAssign,
+                    self.current_span(start),
+                ))
+            }
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpBitXor,
+                self.current_span(start),
+            )),
+        }
     }
 
     fn lex_tilde(&mut self) -> Result<Token, LexError> {
-        todo!("~")
+        let start = self.stream.pos();
+        self.stream.next_char();
+
+        // ~ 只有按位取反，没有组合运算符
+        Ok(self.token_without_trivia(
+            TokenKind::OpBitNot,
+            self.current_span(start),
+        ))
     }
 
     fn lex_percent(&mut self) -> Result<Token, LexError> {
-        todo!("%")
+        let start = self.stream.pos();
+        self.stream.next_char();
+
+        match self.stream.peek_char() {
+            Some('=') => {
+                self.stream.next_char();
+                // %=
+                Ok(self.token_without_trivia(
+                    TokenKind::OpPercentAssign,
+                    self.current_span(start),
+                ))
+            }
+            _ => Ok(self.token_without_trivia(
+                TokenKind::OpPercent,
+                self.current_span(start),
+            )),
+        }
     }
 
     // ========================================================================

@@ -59,6 +59,14 @@ pub enum LexErrorKind {
     },
 
     // ========================================================================
+    // 操作符相关
+    // ========================================================================
+    /// 无效操作符 (^^)
+    InvalidOperator {
+        operator: String,
+    },
+
+    // ========================================================================
     // 数字相关
     // ========================================================================
     NumberParseError(NumberErrorKind),
@@ -211,6 +219,9 @@ impl LexError {
             }
             LexErrorKind::UnclosedGroup { expected } => {
                 format!("unclosed group, expected '{}'", expected)
+            }
+            LexErrorKind::InvalidOperator { operator } => {
+                format!("invalid operator: {}", operator)
             }
             LexErrorKind::NumberParseError(kind) => match kind {
                 NumberErrorKind::InvalidBaseCharacter => {

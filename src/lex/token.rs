@@ -244,7 +244,7 @@ pub enum TokenKind {
 
     // ----- 关系运算符 -----
     OpEq,              // ==
-    OpNeq,             // !=
+    OpNeq,             // !=  !~
     OpWildcardEq,      // ==?
     OpWildcardNeq,     // !=?
     OpLt,              // <
