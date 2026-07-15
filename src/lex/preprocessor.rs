@@ -7,6 +7,7 @@ use crate::lex::error::LexErrorCollector;
 use crate::lex::char_stream::CharStream;
 use crate::lex::token::Token;
 use crate::lex::token::TokenKind;
+use crate::lex::lexer::Lexer;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 
@@ -694,6 +695,10 @@ impl<'a> Preprocessor<'a> {
         }
 
         args
+    }
+
+    fn lex_macro_arg_text(&mut self, text: &str, lexer: &mut Lexer<'a>) -> Vec<Token> {
+        lexer.lex_slice(text)
     }
 
     /// 执行宏体展开

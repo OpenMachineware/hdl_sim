@@ -144,6 +144,15 @@ impl<'a> CharStream<'a> {
         self.pos
     }
 
+    /// Set the current position in the stream.
+    ///
+    /// # Safety
+    /// This is intended for use by Lexer only (e.g. macro expansion).
+    /// It must not be used to rewind across file boundaries.
+    pub(crate) fn set_pos(&mut self, pos: usize) {
+        self.pos = pos;
+    }
+
     /// 获取当前行号
     pub fn line(&self) -> usize {
         self.line

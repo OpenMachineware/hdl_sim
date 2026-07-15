@@ -1654,6 +1654,46 @@ impl<'a> Lexer<'a> {
     pub fn take_errors(&mut self) -> LexErrorCollector {
         std::mem::take(&mut self.errors)
     }
+
+    /// Lex a string as macro argument text.
+    ///
+    /// This does NOT affect the main character stream position.
+    /// All tokens produced here have spans relative to the temporary text.
+    pub fn lex_slice(&mut self, text: &str) -> Vec<Token> {
+        // 保存主流状态
+        let saved_pos = self.stream.pos();
+        let saved_buffer = std::mem::take(&mut self.token_buffer);
+
+        // 注入预处理栈
+        self.preprocessor_text_stack.push((
+            text.chars().collect(),
+            0,
+        ));
+
+        let mut tokens = Vec::new();
+
+        // 消费预处理栈
+        while let Some(Ok(token)) = self.next_token_from_preprocessor_text(Vec::new()) {
+            if token.kind == TokenKind::Eof {
+                break;
+            }
+            tokens.push(token);
+        }
+
+        // 恢复主流状态
+        self.stream.set_pos(saved_pos);
+        self.token_buffer = saved_buffer;
+
+        // 清理：pop 我们刚 push 的那一层
+        // （next_token_from_preprocessor_text 已经消费完了）
+        if let Some((_, pos)) = self.preprocessor_text_stack.last() {
+            if *pos >= text.chars().count() {
+                self.preprocessor_text_stack.pop();
+            }
+        }
+
+        tokens
+    }
 }
 
 // ============================================================================
