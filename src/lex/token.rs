@@ -352,6 +352,7 @@ pub enum TokenKind {
 
     // 宏调用 (e.g., `WIDTH)
     MacroCall(SymbolId),
+    MacroArg(StringId),
 
     // ========================================================================
     // 特殊 token
