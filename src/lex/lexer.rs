@@ -1228,6 +1228,36 @@ impl<'a> Lexer<'a> {
         content[idx..].chars().next()
     }
 
+    fn read_hex_escape(&mut self, digits: usize) -> char {
+        let mut value = 0u32;
+        for _ in 0..digits {
+            if let Some(c) = self.stream.peek_char() {
+                if let Some(d) = c.to_digit(16) {
+                    value = (value << 4) | d;
+                    self.stream.next_char();
+                    continue;
+                }
+            }
+            break;
+        }
+        char::from_u32(value).unwrap_or('\u{FFFD}')
+    }
+
+    fn read_oct_escape(&mut self) -> char {
+        let mut value = 0u32;
+        for _ in 0..3 {
+            if let Some(c) = self.stream.peek_char() {
+                if let Some(d) = c.to_digit(8) {
+                    value = (value << 3) | d;
+                    self.stream.next_char();
+                    continue;
+                }
+            }
+            break;
+        }
+        char::from_u32(value).unwrap_or('\u{FFFD}')
+    }
+
     // ========================================================================
     // 错误处理
     // ========================================================================
@@ -1240,7 +1270,7 @@ impl<'a> Lexer<'a> {
     }
 
     // ========================================================================
-    // 未实现的函数（占位符）
+    // 特殊字符
     // ========================================================================
 
     fn lex_escaped_identifier_start(&mut self) -> Result<Token, LexError> {
@@ -1393,7 +1423,105 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_string(&mut self) -> Option<Result<Token, LexError>> {
-        todo!("string state")
+        let start = self.stream.pos();
+        self.stream.next_char(); // 跳过开头的 '"'
+
+        let mut content = String::new();
+
+        loop {
+            match self.stream.peek_char() {
+                Some('"') => {
+                    // 字符串正常结束
+                    self.stream.next_char();
+                    let span = self.current_span(start);
+                    let string_id = self.symbols.strings().intern(&content);
+                    return Some(Ok(self.token_without_trivia(
+                        TokenKind::StringLiteral(string_id),
+                        span,
+                    )));
+                }
+
+                Some('\\') => {
+                    // 转义序列
+                    self.stream.next_char();
+                    match self.stream.peek_char() {
+                        Some('n') => {
+                            content.push('\n');
+                            self.stream.next_char();
+                        }
+                        Some('t') => {
+                            content.push('\t');
+                            self.stream.next_char();
+                        }
+                        Some('r') => {
+                            content.push('\r');
+                            self.stream.next_char();
+                        }
+                        Some('\\') => {
+                            content.push('\\');
+                            self.stream.next_char();
+                        }
+                        Some('"') => {
+                            content.push('"');
+                            self.stream.next_char();
+                        }
+                        Some('\'') => {
+                            content.push('\'');
+                            self.stream.next_char();
+                        }
+                        Some('x') => {
+                            // \xAB
+                            self.stream.next_char();
+                            let esc = self.read_hex_escape(2);
+                            content.push(esc);
+                        }
+                        //
+                        Some(c) if (c as char).is_digit(8) => {
+                            // \123
+                            let esc = self.read_oct_escape();
+                            content.push(esc);
+                        }
+                        Some(c) => {
+                            let seq_start = self.stream.pos();
+                            self.stream.next_char();
+                            return Some(Err(LexError::new(
+                                LexErrorKind::InvalidEscapeSequence {
+                                    sequence: format!("\\{}", c),
+                                },
+                                self.current_span(seq_start),
+                            )));
+                        }
+                        None => {
+                            return Some(Err(LexError::new(
+                                LexErrorKind::UnclosedString,
+                                self.current_span(start),
+                            )));
+                        }
+                    }
+                }
+
+                Some('\n') => {
+                    // 未闭合字符串遇到换行
+                    return Some(Err(LexError::new(
+                        LexErrorKind::UnclosedString,
+                        self.current_span(start),
+                    )));
+                }
+
+                Some(c) => {
+                    content.push(c);
+                    self.stream.next_char();
+                }
+
+                None => {
+                    // EOF
+                    return Some(Err(LexError::new(
+                        LexErrorKind::UnclosedString,
+                        self.current_span(start),
+                    )));
+                }
+            }
+        }
     }
 
     fn lex_macro_arg(&mut self) -> Option<Result<Token, LexError>> {
