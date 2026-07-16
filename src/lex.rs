@@ -2,12 +2,15 @@
 
 pub mod char_stream;
 pub mod error;
+pub mod lex_token;
 pub mod lexer;
 pub mod preprocessor;
 pub mod token;
 
 pub use char_stream::CharStream;
 pub use error::{LexError, LexErrorCollector, LexErrorKind, NumberErrorKind};
-pub use lexer::{Lexer, LexerState};
-pub use preprocessor::Preprocessor;
+pub use lex_token::LexToken;
+pub use lexer::Lexer;
+pub use preprocessor::MacroCall;
+pub use preprocessor::{MacroDef, PreprocessResult, Preprocessor};
 pub use token::{IntegerBase, IntegerValue, Token, TokenKind, Trivia};

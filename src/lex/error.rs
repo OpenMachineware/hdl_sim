@@ -105,6 +105,7 @@ pub enum LexErrorKind {
     PreprocessorDirectiveInMacro {
         directive: String,
     },
+    UndefinedMacro { name: String },
 
     // ========================================================================
     // 一般错误
@@ -276,6 +277,12 @@ impl LexError {
                 format!(
                     "preprocessor directive `{}` inside macro expansion",
                     directive
+                )
+            }
+            LexErrorKind::UndefinedMacro { name } => {
+                format!(
+                    "undefined macro directive `{}` inside macro expansion",
+                    name
                 )
             }
             LexErrorKind::UnexpectedToken { expected, found } => {

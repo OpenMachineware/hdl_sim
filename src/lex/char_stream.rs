@@ -58,8 +58,6 @@ impl<'a> CharStream<'a> {
     pub fn next_char(&mut self) -> Option<char> {
         let content = self.file_mgr.get_content(self.current_file)?;
         let ch = content[self.pos..].chars().next()?;
-
-        // 更新位置
         if ch == '\n' {
             self.line += 1;
             self.col = 0;
@@ -67,7 +65,6 @@ impl<'a> CharStream<'a> {
             self.col += 1;
         }
         self.pos += ch.len_utf8();
-
         Some(ch)
     }
 
@@ -82,6 +79,17 @@ impl<'a> CharStream<'a> {
         content[idx..].chars().next()
     }
 
+    /// 查看当前偏移后的字符（不消耗）
+    pub fn peek_char_at(&self, offset: usize) -> Option<char> {
+        let content = self.file_mgr.get_content(self.current_file)?;
+        let mut idx = self.pos;
+        for _ in 0..offset {
+            let ch = content[idx..].chars().next()?;
+            idx += ch.len_utf8();
+        }
+        content[idx..].chars().next()
+    }
+
     /// 获取当前位置的 Span
     pub fn current_span(&self, len: usize) -> Span {
         Span::new(self.current_file, self.pos, self.pos + len)
@@ -89,12 +97,8 @@ impl<'a> CharStream<'a> {
 
     /// 获取当前位置的原始 Span (处理宏展开)
     pub fn original_span(&self, span: Span) -> Span {
-        // 检查是否有宏展开映射
         for entry in &self.expansion_map {
-            if entry.expanded_range.start <= span.start
-                && span.end <= entry.expanded_range.end
-            {
-                // 计算偏移量
+            if entry.expanded_range.start <= span.start && span.end <= entry.expanded_range.end {
                 let offset = span.start - entry.expanded_range.start;
                 return Span::new(
                     entry.original_span.file,
@@ -106,9 +110,7 @@ impl<'a> CharStream<'a> {
         span
     }
 
-    /// ⚠️ 仅由 Preprocessor/Macro 展开调用
-    /// Lexer 不得直接修改 expansion_map
-    /// 记录宏展开映射
+    /// 记录宏展开映射（仅由 Preprocessor 调用）
     pub fn record_expansion(
         &mut self,
         expanded_range: Range<usize>,
@@ -132,11 +134,7 @@ impl<'a> CharStream<'a> {
 
     /// 检查是否到达文件末尾
     pub fn is_eof(&self) -> bool {
-        self.pos
-            >= self
-                .file_mgr
-                .get_content(self.current_file)
-                .map_or(0, |c| c.len())
+        self.pos >= self.file_mgr.get_content(self.current_file).map_or(0, |c| c.len())
     }
 
     /// 获取当前位置 (字节偏移)
@@ -144,11 +142,7 @@ impl<'a> CharStream<'a> {
         self.pos
     }
 
-    /// Set the current position in the stream.
-    ///
-    /// # Safety
-    /// This is intended for use by Lexer only (e.g. macro expansion).
-    /// It must not be used to rewind across file boundaries.
+    /// 设置当前位置（仅 Preprocessor 内部使用）
     pub(crate) fn set_pos(&mut self, pos: usize) {
         self.pos = pos;
     }
