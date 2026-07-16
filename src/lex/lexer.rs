@@ -4,7 +4,9 @@
 //! 不依赖 Preprocessor
 
 use crate::base::{Span, SymbolKind, SymbolPool};
-use crate::lex::token::{IntegerBase, IntegerValue, Token, TokenKind};
+use crate::lex::token::{
+    IntegerBase, IntegerValue, TimeUnit, TimeValue, Token, TokenKind,
+};
 use rustc_hash::FxHashMap;
 
 pub struct Lexer {
@@ -13,9 +15,7 @@ pub struct Lexer {
 
 impl Lexer {
     pub fn new() -> Self {
-        Lexer {
-            keyword_map: Self::build_keyword_map(),
-        }
+        Lexer { keyword_map: Self::build_keyword_map() }
     }
 
     // ========================================================================
@@ -218,7 +218,11 @@ impl Lexer {
     // 主入口
     // ========================================================================
 
-    pub fn tokenize(&mut self, text: &str, symbols: &mut SymbolPool) -> Vec<Token> {
+    pub fn tokenize(
+        &mut self,
+        text: &str,
+        symbols: &mut SymbolPool,
+    ) -> Vec<Token> {
         let mut tokens = Vec::new();
         let chars: Vec<char> = text.chars().collect();
         let mut pos = 0;
@@ -231,7 +235,9 @@ impl Lexer {
                 break;
             }
 
-            if let Some((token, consumed)) = self.tokenize_single_token(&chars, pos, symbols) {
+            if let Some((token, consumed)) =
+                self.tokenize_single_token(&chars, pos, symbols)
+            {
                 tokens.push(token);
                 pos += consumed;
             } else {
@@ -254,10 +260,49 @@ impl Lexer {
 
         let ch = chars[start];
 
-        if ch.is_alphabetic() || ch == '_' {
+        if ch.is_alphabetic() || ch == '_' || ch == '\\' {
             return self.tokenize_identifier(chars, start, symbols);
         }
         if ch.is_ascii_digit() {
+            // 先尝试解析数字
+            if let Some((token, len)) = self.tokenize_number(chars, start) {
+                // 检查后面是否跟随时间单位
+                if start + len < chars.len() {
+                    let unit_str: String = chars[start + len..]
+                        .iter()
+                        .take_while(|c| c.is_ascii_alphabetic())
+                        .collect();
+                    if let Some(unit) = TimeUnit::from_str(&unit_str) {
+                        // 获取数字值
+                        if let TokenKind::IntegerLiteral(int_val) = token.kind {
+                            let time_val =
+                                TimeValue { value: int_val.bits as f64, unit };
+                            return Some((
+                                Token::new(
+                                    TokenKind::TimeLiteral(time_val),
+                                    Span::new(
+                                        crate::base::FileId::INVALID,
+                                        0,
+                                        0,
+                                    ),
+                                ),
+                                len + unit_str.len(),
+                            ));
+                        }
+                    }
+                }
+                return Some((token, len));
+            }
+        }
+        if ch.is_ascii_digit()
+            || (ch == '.'
+                && start + 1 < chars.len()
+                && chars[start + 1].is_ascii_digit())
+        {
+            // 先检查是否为实数
+            if self.is_real_number(chars, start) {
+                return self.tokenize_real(chars, start);
+            }
             return self.tokenize_number(chars, start);
         }
         if ch == '"' {
@@ -270,6 +315,94 @@ impl Lexer {
         self.tokenize_operator(chars, start, symbols)
     }
 
+    fn is_real_number(&self, chars: &[char], start: usize) -> bool {
+        // 检查是否包含 . 或 e/E
+        let mut has_dot = false;
+        let mut has_exp = false;
+        let mut i = start;
+
+        // 跳过可选的符号
+        if i < chars.len() && (chars[i] == '+' || chars[i] == '-') {
+            i += 1;
+        }
+
+        while i < chars.len() {
+            let c = chars[i];
+            if c == '.' {
+                if has_dot {
+                    return false;
+                }
+                has_dot = true;
+            } else if c == 'e' || c == 'E' {
+                if has_exp {
+                    return false;
+                }
+                has_exp = true;
+                // 指数后面可以有符号
+                if i + 1 < chars.len()
+                    && (chars[i + 1] == '+' || chars[i + 1] == '-')
+                {
+                    i += 1;
+                }
+            } else if !c.is_ascii_digit() && c != '_' {
+                break;
+            }
+            i += 1;
+        }
+
+        has_dot || has_exp
+    }
+
+    fn tokenize_real(
+        &mut self,
+        chars: &[char],
+        start: usize,
+    ) -> Option<(Token, usize)> {
+        let mut pos = start;
+
+        // 读取完整的实数
+        let mut has_dot = false;
+        let mut has_exp = false;
+
+        while pos < chars.len() {
+            let c = chars[pos];
+            if c == '.' {
+                if has_dot {
+                    break;
+                }
+                has_dot = true;
+            } else if c == 'e' || c == 'E' {
+                if has_exp {
+                    break;
+                }
+                has_exp = true;
+                // 指数后面可以跟符号
+                if pos + 1 < chars.len()
+                    && (chars[pos + 1] == '+' || chars[pos + 1] == '-')
+                {
+                    pos += 1;
+                }
+            } else if !c.is_ascii_digit() && c != '_' {
+                break;
+            }
+            pos += 1;
+        }
+
+        let num_str: String =
+            chars[start..pos].iter().filter(|&&c| c != '_').collect();
+
+        match num_str.parse::<f64>() {
+            Ok(v) => Some((
+                Token::new(
+                    TokenKind::RealLiteral(v),
+                    Span::new(crate::base::FileId::INVALID, 0, 0),
+                ),
+                pos - start,
+            )),
+            Err(_) => None,
+        }
+    }
+
     // ========================================================================
     // 标识符
     // ========================================================================
@@ -280,6 +413,11 @@ impl Lexer {
         start: usize,
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
+        // 检查是否为转义标识符
+        if chars[start] == '\\' {
+            return self.tokenize_escaped_identifier(chars, start, symbols);
+        }
+
         let mut len = 1;
         while start + len < chars.len() {
             let c = chars[start + len];
@@ -292,61 +430,235 @@ impl Lexer {
         let name: String = chars[start..start + len].iter().collect();
 
         if let Some(&keyword) = self.keyword_map.get(&name) {
-            return Some((Token::new(keyword, Span::new(crate::base::FileId::INVALID, 0, 0)), len));
+            return Some((
+                Token::new(
+                    keyword,
+                    Span::new(crate::base::FileId::INVALID, 0, 0),
+                ),
+                len,
+            ));
         }
 
         let sym = symbols.create_symbol(&name, SymbolKind::Variable);
-        Some((Token::new(TokenKind::Identifier(sym), Span::new(crate::base::FileId::INVALID, 0, 0)), len))
+        Some((
+            Token::new(
+                TokenKind::Identifier(sym),
+                Span::new(crate::base::FileId::INVALID, 0, 0),
+            ),
+            len,
+        ))
+    }
+
+    fn tokenize_escaped_identifier(
+        &mut self,
+        chars: &[char],
+        start: usize,
+        symbols: &mut SymbolPool,
+    ) -> Option<(Token, usize)> {
+        // 转义标识符: \ 开头，空格结尾
+        let mut len = 1; // 跳过 '\'
+        while start + len < chars.len() && chars[start + len] != ' ' {
+            len += 1;
+        }
+        if start + len >= chars.len() {
+            // 未闭合的转义标识符，报错
+            return None;
+        }
+        len += 1; // 包含结束空格
+
+        // 转义标识符内容（不含 \ 和结尾空格）
+        let name: String = chars[start + 1..start + len - 1].iter().collect();
+        let sym = symbols.create_symbol(&name, SymbolKind::Variable);
+        Some((
+            Token::new(
+                TokenKind::EscapedIdentifier(sym),
+                Span::new(crate::base::FileId::INVALID, 0, 0),
+            ),
+            len,
+        ))
     }
 
     // ========================================================================
     // 数字
     // ========================================================================
 
-    fn tokenize_number(&mut self, chars: &[char], start: usize) -> Option<(Token, usize)> {
-        let mut len = 1;
-        while start + len < chars.len() && chars[start + len].is_ascii_digit() {
-            len += 1;
+    fn tokenize_number(
+        &mut self,
+        chars: &[char],
+        start: usize,
+    ) -> Option<(Token, usize)> {
+        let mut pos = start;
+        let mut width: Option<u64> = None;
+        let mut signed = false;
+        let mut base = IntegerBase::Decimal;
+        let mut has_base = false;
+
+        // 检查是否有位宽
+        let mut width_len = 0;
+        while pos + width_len < chars.len()
+            && chars[pos + width_len].is_ascii_digit()
+        {
+            width_len += 1;
+        }
+        if width_len > 0
+            && pos + width_len < chars.len()
+            && chars[pos + width_len] == '\''
+        {
+            if let Ok(w) = chars[pos..pos + width_len]
+                .iter()
+                .collect::<String>()
+                .parse::<u64>()
+            {
+                width = Some(w);
+            }
+            pos += width_len;
         }
 
         // 检查基
-        if start + len < chars.len() && chars[start + len] == '\'' {
-            let num_str: String = chars[start..start + len].iter().collect();
-            if let Ok(val) = num_str.parse::<u64>() {
-                let token = Token::new(
-                    TokenKind::IntegerLiteral(IntegerValue {
-                        bits: val,
-                        width: None,
-                        signed: false,
-                        base: IntegerBase::Decimal,
-                    }),
-                    Span::new(crate::base::FileId::INVALID, 0, 0),
-                );
-                return Some((token, len + 1));
+        if pos < chars.len() && chars[pos] == '\'' {
+            pos += 1;
+            has_base = true;
+
+            // 检查是否有 s 前缀（有符号）
+            if pos < chars.len() && (chars[pos] == 's' || chars[pos] == 'S') {
+                signed = true;
+                pos += 1;
             }
+
+            // 基字符
+            if pos < chars.len() {
+                match chars[pos] {
+                    'b' | 'B' => {
+                        base = IntegerBase::Binary;
+                        pos += 1;
+                    }
+                    'o' | 'O' => {
+                        base = IntegerBase::Octal;
+                        pos += 1;
+                    }
+                    'd' | 'D' => {
+                        base = IntegerBase::Decimal;
+                        pos += 1;
+                    }
+                    'h' | 'H' => {
+                        base = IntegerBase::Hex;
+                        pos += 1;
+                    }
+                    _ => {
+                        // 无效基，返回错误
+                        return None;
+                    }
+                }
+            } else {
+                return None; // ' 后无字符
+            }
+        }
+
+        // 读取数字体（允许下划线）
+        let mut num_len = 0;
+        while pos + num_len < chars.len() {
+            let c = chars[pos + num_len];
+            // 如果没有基，只允许数字和下划线
+            // 如果有基，允许该基对应的字符
+            let valid = if has_base {
+                match base {
+                    IntegerBase::Binary => {
+                        c == '0'
+                            || c == '1'
+                            || c == '_'
+                            || c == 'x'
+                            || c == 'X'
+                            || c == 'z'
+                            || c == 'Z'
+                    }
+                    IntegerBase::Octal => {
+                        ('0'..='7').contains(&c)
+                            || c == '_'
+                            || c == 'x'
+                            || c == 'X'
+                            || c == 'z'
+                            || c == 'Z'
+                    }
+                    IntegerBase::Decimal => {
+                        c.is_ascii_digit()
+                            || c == '_'
+                            || c == 'x'
+                            || c == 'X'
+                            || c == 'z'
+                            || c == 'Z'
+                    }
+                    IntegerBase::Hex => {
+                        c.is_ascii_hexdigit()
+                            || c == '_'
+                            || c == 'x'
+                            || c == 'X'
+                            || c == 'z'
+                            || c == 'Z'
+                    }
+                    IntegerBase::Unbased => c.is_ascii_digit() || c == '_',
+                }
+            } else {
+                // 没有基，只允许数字和下划线
+                c.is_ascii_digit() || c == '_'
+            };
+            if !valid {
+                break;
+            }
+            num_len += 1;
+        }
+
+        // 检查是否为空数字
+        if num_len == 0 {
             return None;
         }
 
-        let num_str: String = chars[start..start + len].iter().collect();
-        if let Ok(val) = num_str.parse::<u64>() {
+        // 清除下划线并解析
+        let num_str: String =
+            chars[pos..pos + num_len].iter().filter(|&&c| c != '_').collect();
+
+        // 特殊情况：x/z 填充
+        if num_str.chars().all(|c| c == 'x' || c == 'X' || c == 'z' || c == 'Z')
+        {
+            // 对于 x/z 填充，直接用宽度计算
+            let bits = 0; // 实际值在语义层处理
+            let total_len = (pos + num_len) - start;
             let token = Token::new(
                 TokenKind::IntegerLiteral(IntegerValue {
-                    bits: val,
-                    width: None,
-                    signed: false,
-                    base: IntegerBase::Decimal,
+                    bits,
+                    width,
+                    signed,
+                    base,
                 }),
                 Span::new(crate::base::FileId::INVALID, 0, 0),
             );
-            return Some((token, len));
+            return Some((token, total_len));
         }
 
-        // 实数
-        if len > 0 && chars[start] != '.' {
-            // 处理 . 开头的实数
-        }
+        // 正常解析
+        let value = match base {
+            IntegerBase::Binary => u64::from_str_radix(&num_str, 2),
+            IntegerBase::Octal => u64::from_str_radix(&num_str, 8),
+            IntegerBase::Decimal => u64::from_str_radix(&num_str, 10),
+            IntegerBase::Hex => u64::from_str_radix(&num_str, 16),
+            IntegerBase::Unbased => u64::from_str_radix(&num_str, 10),
+        };
 
-        None
+        match value {
+            Ok(v) => {
+                let total_len = (pos + num_len) - start;
+                let token = Token::new(
+                    TokenKind::IntegerLiteral(IntegerValue {
+                        bits: v,
+                        width,
+                        signed,
+                        base,
+                    }),
+                    Span::new(crate::base::FileId::INVALID, 0, 0),
+                );
+                Some((token, total_len))
+            }
+            Err(_) => None,
+        }
     }
 
     // ========================================================================
@@ -360,36 +672,73 @@ impl Lexer {
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
         let mut len = 1;
-        while start + len < chars.len() && chars[start + len] != '"' {
-            len += 1;
-        }
-        if start + len >= chars.len() {
-            return None;
-        }
-        len += 1;
+        let mut content = String::new();
 
-        let content: String = chars[start + 1..start + len - 1].iter().collect();
-        let string_id = symbols.strings().intern(&content);
-        Some((Token::new(TokenKind::StringLiteral(string_id), Span::new(crate::base::FileId::INVALID, 0, 0)), len))
+        while start + len < chars.len() {
+            let c = chars[start + len];
+            if c == '"' {
+                len += 1;
+                let string_id = symbols.strings().intern(&content);
+                return Some((
+                    Token::new(
+                        TokenKind::StringLiteral(string_id),
+                        Span::new(crate::base::FileId::INVALID, 0, 0),
+                    ),
+                    len,
+                ));
+            }
+            if c == '\\' {
+                // 转义序列
+                if start + len + 1 < chars.len() {
+                    let next = chars[start + len + 1];
+                    let escaped = match next {
+                        'n' => '\n',
+                        't' => '\t',
+                        'r' => '\r',
+                        '\\' => '\\',
+                        '"' => '"',
+                        '\'' => '\'',
+                        '0' => '\0',
+                        _ => next,
+                    };
+                    content.push(escaped);
+                    len += 2;
+                } else {
+                    // 未完成的转义序列
+                    return None;
+                }
+            } else {
+                content.push(c);
+                len += 1;
+            }
+        }
+
+        // 未闭合的字符串
+        None
     }
 
     // ========================================================================
     // 单引号
     // ========================================================================
-    
-    fn tokenize_quote(&mut self, chars: &[char], start: usize) -> Option<(Token, usize)> {
+
+    fn tokenize_quote(
+        &mut self,
+        chars: &[char],
+        start: usize,
+    ) -> Option<(Token, usize)> {
         // ' 在 SV 中主要有两种用途：
         // 1. 类型转换 / 填充常量: '0, '1, 'z, 'x
         // 2. 数字基指示符: 'b, 'o, 'd, 'h (在数字内部，由 tokenize_number 处理)
         //    或者单独出现时当作基指示符 (如 `'b1010`)
 
         // 检查下一个字符
-        let next = if start + 1 < chars.len() { Some(chars[start + 1]) } else { None };
+        let next =
+            if start + 1 < chars.len() { Some(chars[start + 1]) } else { None };
 
         match next {
             // 基指示符: 'b, 'B, 'o, 'O, 'd, 'D, 'h, 'H
-            Some('b') | Some('B') | Some('o') | Some('O') |
-            Some('d') | Some('D') | Some('h') | Some('H') => {
+            Some('b') | Some('B') | Some('o') | Some('O') | Some('d')
+            | Some('D') | Some('h') | Some('H') => {
                 // 读取基指示符
                 let base_char = chars[start + 1];
                 // 读后续数字
@@ -409,7 +758,8 @@ impl Lexer {
                 }
 
                 // 如果数字还没结束，继续读取
-                let num_str: String = chars[start + 2..start + len].iter().collect();
+                let num_str: String =
+                    chars[start + 2..start + len].iter().collect();
 
                 // 解析数字
                 let value = match base_char {
@@ -441,21 +791,28 @@ impl Lexer {
                     }
                     Err(_) => {
                         // 解析失败，返回 Quote token
-                        Some((Token::new(TokenKind::Quote, Span::new(crate::base::FileId::INVALID, 0, 0)), 1))
+                        Some((
+                            Token::new(
+                                TokenKind::Quote,
+                                Span::new(crate::base::FileId::INVALID, 0, 0),
+                            ),
+                            1,
+                        ))
                     }
                 }
             }
 
             // 类型转换/填充常量: '0, '1, 'z, 'x
-            Some('0') | Some('1') | Some('z') | Some('Z') | Some('x') | Some('X') => {
+            Some('0') | Some('1') | Some('z') | Some('Z') | Some('x')
+            | Some('X') => {
                 let val = chars[start + 1];
                 let token = Token::new(
                     TokenKind::IntegerLiteral(IntegerValue {
                         bits: match val {
                             '0' => 0,
                             '1' => 1,
-                            'z' | 'Z' => 0,  // 实际需要四值逻辑
-                            'x' | 'X' => 0,  // 实际需要四值逻辑
+                            'z' | 'Z' => 0, // 实际需要四值逻辑
+                            'x' | 'X' => 0, // 实际需要四值逻辑
                             _ => 0,
                         },
                         width: None,
@@ -468,7 +825,13 @@ impl Lexer {
             }
 
             // 空基指示符: ' 后无字符 (错误，但返回 Quote)
-            _ => Some((Token::new(TokenKind::Quote, Span::new(crate::base::FileId::INVALID, 0, 0)), 1)),
+            _ => Some((
+                Token::new(
+                    TokenKind::Quote,
+                    Span::new(crate::base::FileId::INVALID, 0, 0),
+                ),
+                1,
+            )),
         }
     }
 
@@ -483,8 +846,10 @@ impl Lexer {
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
         let ch = chars[start];
-        let next = if start + 1 < chars.len() { Some(chars[start + 1]) } else { None };
-        let next2 = if start + 2 < chars.len() { Some(chars[start + 2]) } else { None };
+        let next =
+            if start + 1 < chars.len() { Some(chars[start + 1]) } else { None };
+        let next2 =
+            if start + 2 < chars.len() { Some(chars[start + 2]) } else { None };
 
         // 三字符运算符（极少）
         let (kind, len) = match (ch, next, next2) {
@@ -543,14 +908,24 @@ impl Lexer {
                     ('/', Some('/')) => {
                         // 行注释
                         let mut len = 2;
-                        while start + len < chars.len() && chars[start + len] != '\n' {
+                        while start + len < chars.len()
+                            && chars[start + len] != '\n'
+                        {
                             len += 1;
                         }
                         if start + len < chars.len() {
                             len += 1;
                         }
                         let comment = String::new();
-                        return Some((Token::new(TokenKind::Comment(symbols.strings().intern(&comment)), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
+                        return Some((
+                            Token::new(
+                                TokenKind::Comment(
+                                    symbols.strings().intern(&comment),
+                                ),
+                                Span::new(crate::base::FileId::INVALID, 0, 0),
+                            ),
+                            len,
+                        ));
                     }
                     ('/', Some('*')) => {
                         // 块注释
@@ -574,7 +949,15 @@ impl Lexer {
                             }
                         }
                         let comment = String::new();
-                        return Some((Token::new(TokenKind::Comment(symbols.strings().intern(&comment)), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
+                        return Some((
+                            Token::new(
+                                TokenKind::Comment(
+                                    symbols.strings().intern(&comment),
+                                ),
+                                Span::new(crate::base::FileId::INVALID, 0, 0),
+                            ),
+                            len,
+                        ));
                     }
                     _ => {
                         // 单字符运算符
@@ -610,14 +993,26 @@ impl Lexer {
                                 let mut len = 1;
                                 while start + len < chars.len()
                                     && (chars[start + len].is_alphanumeric()
-                                    || chars[start + len] == '_'
-                                    || chars[start + len] == '.')
+                                        || chars[start + len] == '_'
+                                        || chars[start + len] == '.')
                                 {
                                     len += 1;
                                 }
-                                let name: String = chars[start..start + len].iter().collect();
-                                let sym = symbols.create_symbol(&name, SymbolKind::Variable);
-                                return Some((Token::new(TokenKind::SystemName(sym), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
+                                let name: String =
+                                    chars[start..start + len].iter().collect();
+                                let sym = symbols
+                                    .create_symbol(&name, SymbolKind::Variable);
+                                return Some((
+                                    Token::new(
+                                        TokenKind::SystemName(sym),
+                                        Span::new(
+                                            crate::base::FileId::INVALID,
+                                            0,
+                                            0,
+                                        ),
+                                    ),
+                                    len,
+                                ));
                             }
                             _ => return None,
                         }
@@ -626,7 +1021,8 @@ impl Lexer {
             }
         };
 
-        let token = Token::new(kind, Span::new(crate::base::FileId::INVALID, 0, 0));
+        let token =
+            Token::new(kind, Span::new(crate::base::FileId::INVALID, 0, 0));
         Some((token, len))
     }
 }

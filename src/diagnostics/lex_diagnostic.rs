@@ -1,8 +1,8 @@
 //! Lex 阶段错误到诊断的转换
 
+use crate::base::string_pool::StringPool;
 use crate::base::{Diagnostic, SpanLabel};
 use crate::lex::error::{LexError, LexErrorKind, NumberErrorKind};
-use crate::base::string_pool::StringPool;
 
 impl LexError {
     /// 将 LexError 转换为诊断信息
@@ -224,8 +224,5 @@ pub fn convert_errors(
     errors: Vec<LexError>,
     strings: &StringPool,
 ) -> Vec<Diagnostic> {
-    errors
-        .into_iter()
-        .map(|e| e.to_diagnostic(strings))
-        .collect()
+    errors.into_iter().map(|e| e.to_diagnostic(strings)).collect()
 }

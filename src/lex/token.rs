@@ -369,7 +369,7 @@ pub enum TokenKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IntegerValue {
     pub bits: u64,
-    pub width: Option<u64>,  // None 表示未指定位宽
+    pub width: Option<u64>, // None 表示未指定位宽
     pub signed: bool,
     pub base: IntegerBase,
 }
@@ -661,5 +661,20 @@ impl Token {
                 | OpStreamRsh
                 | OpConditional
         )
+    }
+}
+
+impl TimeUnit {
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_lowercase().as_str() {
+            "fs" => Some(TimeUnit::Fs),
+            "ps" => Some(TimeUnit::Ps),
+            "ns" => Some(TimeUnit::Ns),
+            "us" => Some(TimeUnit::Us),
+            "ms" => Some(TimeUnit::Ms),
+            "s" => Some(TimeUnit::S),
+            "step" => Some(TimeUnit::Step),
+            _ => None,
+        }
     }
 }

@@ -181,10 +181,14 @@ impl Preprocessor {
             "celldefine" => self.handle_celldefine(stream, span),
             "endcelldefine" => self.handle_endcelldefine(stream, span),
             "unconnected_drive" => self.handle_unconnected_drive(stream, span),
-            "nounconnected_drive" => self.handle_nounconnected_drive(stream, span),
+            "nounconnected_drive" => {
+                self.handle_nounconnected_drive(stream, span)
+            }
             "pragma" => self.handle_pragma(stream, span),
             "line" => self.handle_line(stream, span),
-            "begin_keywords" | "end_keywords" => self.handle_keywords(stream, span),
+            "begin_keywords" | "end_keywords" => {
+                self.handle_keywords(stream, span)
+            }
 
             _ => self.handle_unknown_or_macro(stream, symbols, &name, span),
         }
@@ -216,7 +220,8 @@ impl Preprocessor {
                     break;
                 }
                 let param = self.read_identifier(stream);
-                params.push(symbols.create_symbol(&param, SymbolKind::Variable));
+                params
+                    .push(symbols.create_symbol(&param, SymbolKind::Variable));
                 if stream.peek_char() == Some(',') {
                     stream.next_char();
                 }
@@ -228,12 +233,7 @@ impl Preprocessor {
 
         let body = self.read_to_line_end(stream);
 
-        self.macros.insert(sym, MacroDef {
-            name: sym,
-            body,
-            params,
-            span,
-        });
+        self.macros.insert(sym, MacroDef { name: sym, body, params, span });
 
         self.skip_to_line_end(stream);
         PreprocessResult::MacroDef
@@ -269,7 +269,8 @@ impl Preprocessor {
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
         let exists = self.macros.contains_key(&sym);
-        let new_state = if exists { IfdefState::Active } else { IfdefState::Inactive };
+        let new_state =
+            if exists { IfdefState::Active } else { IfdefState::Inactive };
 
         self.ifdef_stack.push(IfdefStackEntry { state: new_state, span });
         self.active = new_state == IfdefState::Active;
@@ -287,7 +288,8 @@ impl Preprocessor {
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
         let exists = self.macros.contains_key(&sym);
-        let new_state = if !exists { IfdefState::Active } else { IfdefState::Inactive };
+        let new_state =
+            if !exists { IfdefState::Active } else { IfdefState::Inactive };
 
         self.ifdef_stack.push(IfdefStackEntry { state: new_state, span });
         self.active = new_state == IfdefState::Active;
@@ -321,7 +323,11 @@ impl Preprocessor {
         PreprocessResult::Text(String::new(), span)
     }
 
-    fn handle_else(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+    fn handle_else(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
         if let Some(last) = self.ifdef_stack.last_mut() {
             if last.state == IfdefState::BranchTaken {
                 self.active = false;
@@ -336,9 +342,15 @@ impl Preprocessor {
     }
 
     #[allow(unused_variables)]
-    fn handle_endif(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+    fn handle_endif(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
         self.ifdef_stack.pop();
-        self.active = self.ifdef_stack.last()
+        self.active = self
+            .ifdef_stack
+            .last()
             .map_or(true, |e| e.state == IfdefState::Active);
 
         self.skip_to_line_end(stream);
@@ -381,7 +393,9 @@ impl Preprocessor {
             PreprocessResult::Include(path, span)
         } else {
             PreprocessResult::Error(LexError::new(
-                crate::lex::error::LexErrorKind::IncludeFileNotFound { path: filename },
+                crate::lex::error::LexErrorKind::IncludeFileNotFound {
+                    path: filename,
+                },
                 span,
             ))
         }
@@ -405,11 +419,8 @@ impl Preprocessor {
         if stream.peek_char() == Some('/') {
             stream.next_char();
             let precision = self.read_identifier(stream);
-            self.current_timescale = Some(TimescaleInfo {
-                unit,
-                precision,
-                span,
-            });
+            self.current_timescale =
+                Some(TimescaleInfo { unit, precision, span });
         }
 
         self.skip_to_line_end(stream);
@@ -433,7 +444,11 @@ impl Preprocessor {
         PreprocessResult::Text(String::new(), span)
     }
 
-    fn handle_resetall(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+    fn handle_resetall(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
         if !self.active {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
@@ -450,13 +465,21 @@ impl Preprocessor {
         PreprocessResult::Text(String::new(), span)
     }
 
-    fn handle_celldefine(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+    fn handle_celldefine(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
         self.in_celldefine = true;
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
     }
 
-    fn handle_endcelldefine(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+    fn handle_endcelldefine(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
         self.in_celldefine = false;
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
@@ -481,13 +504,21 @@ impl Preprocessor {
         PreprocessResult::Text(String::new(), span)
     }
 
-    fn handle_nounconnected_drive(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+    fn handle_nounconnected_drive(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
         self.unconnected_drive = None;
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
     }
 
-    fn handle_pragma(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+    fn handle_pragma(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
         // 工具特定指令，忽略内容
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
@@ -508,7 +539,11 @@ impl Preprocessor {
         PreprocessResult::Text(String::new(), span)
     }
 
-    fn handle_keywords(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+    fn handle_keywords(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
         // `begin_keywords "1800-2012"
         // `end_keywords
         // 忽略版本切换指令
@@ -548,11 +583,7 @@ impl Preprocessor {
         }
 
         if self.macros.contains_key(&sym) {
-            PreprocessResult::MacroCall(MacroCall {
-                name: sym,
-                args,
-                span,
-            })
+            PreprocessResult::MacroCall(MacroCall { name: sym, args, span })
         } else {
             let text = format!("`{}", name);
             PreprocessResult::Text(text, span)
@@ -563,7 +594,11 @@ impl Preprocessor {
     // 宏展开（核心）
     // ========================================================================
 
-    pub fn expand_macro(&self, call: &MacroCall, symbols: &mut SymbolPool) -> String {
+    pub fn expand_macro(
+        &self,
+        call: &MacroCall,
+        symbols: &mut SymbolPool,
+    ) -> String {
         let def = match self.macros.get(&call.name) {
             Some(d) => d,
             None => return format!("`{}", symbols.get_name(call.name)),
@@ -574,18 +609,19 @@ impl Preprocessor {
         for (i, param) in def.params.iter().enumerate() {
             if i < call.args.len() {
                 let param_name = symbols.get_name(*param);
-                replacements.insert(param_name.to_string(), call.args[i].clone());
+                replacements
+                    .insert(param_name.to_string(), call.args[i].clone());
             }
         }
 
         let mut result = def.body.clone();
 
-        // 1. 参数替换
+        // 参数替换
         for (param, value) in &replacements {
             result = result.replace(&format!("`{}", param), value);
         }
 
-        // 2. 处理特殊宏操作符
+        // 处理特殊宏操作符
         // `` `"param `` → 字符串化
         for (param, _) in &replacements {
             let pattern = format!("`\"{}", param);
@@ -596,19 +632,24 @@ impl Preprocessor {
             }
         }
 
-        // 3. 递归展开嵌套宏（带深度限制）
+        // 递归展开嵌套宏（带深度限制）
         let mut depth = 0;
         while depth < self.max_expand_depth {
             if let Some(nested_name) = self.find_macro_in_text(&result) {
-                let nested_sym = symbols.create_symbol(&nested_name, SymbolKind::Macro);
+                let nested_sym =
+                    symbols.create_symbol(&nested_name, SymbolKind::Macro);
                 if self.macros.contains_key(&nested_sym) {
                     let nested_call = MacroCall {
                         name: nested_sym,
                         args: Vec::new(),
                         span: call.span,
                     };
-                    let nested_expanded = self.expand_macro(&nested_call, symbols);
-                    result = result.replace(&format!("`{}", nested_name), &nested_expanded);
+                    let nested_expanded =
+                        self.expand_macro(&nested_call, symbols);
+                    result = result.replace(
+                        &format!("`{}", nested_name),
+                        &nested_expanded,
+                    );
                     depth += 1;
                     continue;
                 }
@@ -625,11 +666,15 @@ impl Preprocessor {
         for i in 0..bytes.len() {
             if bytes[i] == b'`' {
                 let mut j = i + 1;
-                while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                while j < bytes.len()
+                    && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_')
+                {
                     j += 1;
                 }
                 if j > i + 1 {
-                    return Some(String::from_utf8_lossy(&bytes[i + 1..j]).to_string());
+                    return Some(
+                        String::from_utf8_lossy(&bytes[i + 1..j]).to_string(),
+                    );
                 }
             }
         }
@@ -714,7 +759,12 @@ impl Preprocessor {
         }
     }
 
-    fn get_text(&self, stream: &CharStream, start: usize, end: usize) -> String {
+    fn get_text(
+        &self,
+        stream: &CharStream,
+        start: usize,
+        end: usize,
+    ) -> String {
         if let Some(content) = stream.get_content() {
             if start < content.len() && end <= content.len() {
                 return content[start..end].to_string();

@@ -11,5 +11,9 @@ pub use char_stream::CharStream;
 pub use error::{LexError, LexErrorCollector, LexErrorKind, NumberErrorKind};
 pub use lex_token::LexToken;
 pub use lexer::Lexer;
-pub use preprocessor::{MacroDef, MacroCall, PreprocessResult, Preprocessor, TimescaleInfo};
-pub use token::{IntegerBase, IntegerValue, Token, TokenKind, Trivia, TimeUnit, TimeValue};
+pub use preprocessor::{
+    MacroCall, MacroDef, PreprocessResult, Preprocessor, TimescaleInfo,
+};
+pub use token::{
+    IntegerBase, IntegerValue, TimeUnit, TimeValue, Token, TokenKind, Trivia,
+};

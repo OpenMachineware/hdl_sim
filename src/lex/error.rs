@@ -105,7 +105,9 @@ pub enum LexErrorKind {
     PreprocessorDirectiveInMacro {
         directive: String,
     },
-    UndefinedMacro { name: String },
+    UndefinedMacro {
+        name: String,
+    },
 
     // ========================================================================
     // 一般错误

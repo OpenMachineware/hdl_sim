@@ -98,7 +98,9 @@ impl<'a> CharStream<'a> {
     /// 获取当前位置的原始 Span (处理宏展开)
     pub fn original_span(&self, span: Span) -> Span {
         for entry in &self.expansion_map {
-            if entry.expanded_range.start <= span.start && span.end <= entry.expanded_range.end {
+            if entry.expanded_range.start <= span.start
+                && span.end <= entry.expanded_range.end
+            {
                 let offset = span.start - entry.expanded_range.start;
                 return Span::new(
                     entry.original_span.file,
@@ -134,7 +136,11 @@ impl<'a> CharStream<'a> {
 
     /// 检查是否到达文件末尾
     pub fn is_eof(&self) -> bool {
-        self.pos >= self.file_mgr.get_content(self.current_file).map_or(0, |c| c.len())
+        self.pos
+            >= self
+                .file_mgr
+                .get_content(self.current_file)
+                .map_or(0, |c| c.len())
     }
 
     /// 获取当前位置 (字节偏移)

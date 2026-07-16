@@ -4,7 +4,7 @@ use crate::base::{FileId, FileMgr, Span, SymbolPool};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::LexError;
 use crate::lex::lexer::Lexer;
-use crate::lex::preprocessor::{MacroCall, Preprocessor, PreprocessResult};
+use crate::lex::preprocessor::{MacroCall, PreprocessResult, Preprocessor};
 use crate::lex::token::{Token, TokenKind};
 
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ pub struct LexToken<'a> {
     stream: CharStream<'a>,
     preprocessor: Preprocessor,
     lexer: Lexer,
-    symbols: &'a mut SymbolPool<'a>,  // 唯一持有者
+    symbols: &'a mut SymbolPool<'a>, // 唯一持有者
 
     text_buffer: Vec<String>,
     current_text: String,
@@ -74,7 +74,9 @@ impl<'a> LexToken<'a> {
             }
 
             // 传入 &mut self.symbols
-            if let Some((token, consumed)) = self.lexer.tokenize_single_token(&chars, 0, self.symbols) {
+            if let Some((token, consumed)) =
+                self.lexer.tokenize_single_token(&chars, 0, self.symbols)
+            {
                 self.current_pos += consumed;
                 return Some(Ok(token));
             } else {
@@ -99,15 +101,9 @@ impl<'a> LexToken<'a> {
                 self.current_pos = 0;
                 self.next_token()
             }
-            PreprocessResult::MacroDef => {
-                self.load_next_text()
-            }
-            PreprocessResult::IfdefStart => {
-                self.load_next_text()
-            }
-            PreprocessResult::IfdefEnd => {
-                self.load_next_text()
-            }
+            PreprocessResult::MacroDef => self.load_next_text(),
+            PreprocessResult::IfdefStart => self.load_next_text(),
+            PreprocessResult::IfdefEnd => self.load_next_text(),
             PreprocessResult::Include(path, _span) => {
                 self.handle_include(path);
                 self.load_next_text()
@@ -130,7 +126,9 @@ impl<'a> LexToken<'a> {
     fn handle_macro_call(&mut self, call: MacroCall) {
         // 传入 &mut self.symbols
         let expanded = self.preprocessor.expand_macro(&call, self.symbols);
-        if !self.current_text.is_empty() && self.current_pos < self.current_text.len() {
+        if !self.current_text.is_empty()
+            && self.current_pos < self.current_text.len()
+        {
             let remaining = self.current_text[self.current_pos..].to_string();
             self.text_buffer.push(remaining);
         }
@@ -162,6 +160,9 @@ impl<'a> LexToken<'a> {
 
 impl Token {
     pub fn eof() -> Self {
-        Token::new(TokenKind::Eof, Span::new(crate::base::FileId::INVALID, 0, 0))
+        Token::new(
+            TokenKind::Eof,
+            Span::new(crate::base::FileId::INVALID, 0, 0),
+        )
     }
 }
