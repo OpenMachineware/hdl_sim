@@ -205,6 +205,11 @@ pub enum TokenKind {
     KwClockBlock,
     KwDefault,
     KwEndclocktime,
+    KwTimeUnit,
+    KwTimePrecision,
+    KwShow,
+    KwTable,
+    KwUdp,
     KwDistribution,
     KwSet,
     KwTypeOption,
@@ -217,11 +222,6 @@ pub enum TokenKind {
     KwVpi,
     KwTf,
     KwContext,
-
-    // ----- 其他 -----
-    KwShow,
-    KwUdp,
-    KwTable,
 
     // ========================================================================
     // 运算符 (全部)
@@ -352,7 +352,6 @@ pub enum TokenKind {
 
     // 宏调用 (e.g., `WIDTH)
     MacroCall(SymbolId),
-    MacroArg(StringId),
 
     // ========================================================================
     // 特殊 token
@@ -361,27 +360,6 @@ pub enum TokenKind {
     Eof,
     /// 错误 token (无法识别的字符)
     Error,
-    /// 无效 Token（词法错误）
-    Invalid,
-}
-
-// ============================================================================
-// Token — 带位置信息的 Token
-// ============================================================================
-
-#[derive(Debug, Clone)]
-pub struct Token {
-    pub kind: TokenKind,
-    pub span: Span,
-    pub leading_trivia: Vec<Trivia>,
-    pub trailing_trivia: Vec<Trivia>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trivia {
-    Whitespace,
-    LineComment(StringId),
-    BlockComment(StringId),
 }
 
 // ============================================================================
@@ -391,7 +369,7 @@ pub enum Trivia {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IntegerValue {
     pub bits: u64,
-    pub width: Option<u64>, // None 表示未指定位宽
+    pub width: Option<u64>,  // None 表示未指定位宽
     pub signed: bool,
     pub base: IntegerBase,
 }
@@ -420,6 +398,25 @@ pub enum TimeUnit {
     Ms,   // millisecond
     S,    // second
     Step, // simulation step
+}
+
+// ============================================================================
+// Token — 带位置信息的 Token
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub struct Token {
+    pub kind: TokenKind,
+    pub span: Span,
+    pub leading_trivia: Vec<Trivia>,
+    pub trailing_trivia: Vec<Trivia>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trivia {
+    Whitespace,
+    LineComment(Span),
+    BlockComment(Span),
 }
 
 // ============================================================================
@@ -577,6 +574,16 @@ impl Token {
                 | KwClockBlock
                 | KwDefault
                 | KwEndclocktime
+                | KwTimeUnit
+                | KwTimePrecision
+                | KwAlias
+                | KwLets
+                | KwMatches
+                | KwFirstMatch
+                | KwNettype
+                | KwShow
+                | KwTable
+                | KwUdp
                 | KwDistribution
                 | KwSet
                 | KwTypeOption
@@ -591,11 +598,9 @@ impl Token {
                 | KwEndconfig
                 | KwPrimitive
                 | KwEndprimitive
-                | KwAlias
-                | KwLets
-                | KwMatches
-                | KwFirstMatch
-                | KwNettype
+                | KwPulldown
+                | KwPullup
+                | KwDefparam
         )
     }
 

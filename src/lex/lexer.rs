@@ -1,7 +1,9 @@
 //! SystemVerilog 词法分析器
+//!
+//! 职责：纯词法分析，输入 &str，输出 Token 流
+//! 不依赖 Preprocessor
 
-use crate::base::{Span, StringId, SymbolId, SymbolKind, SymbolPool};
-use crate::lex::error::{LexError, LexErrorKind, NumberErrorKind};
+use crate::base::{Span, SymbolKind, SymbolPool};
 use crate::lex::token::{IntegerBase, IntegerValue, Token, TokenKind};
 use rustc_hash::FxHashMap;
 
@@ -17,14 +19,14 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 关键字映射
+    // 关键字映射（完整 SV 关键字）
     // ========================================================================
 
     fn build_keyword_map() -> FxHashMap<String, TokenKind> {
         use TokenKind::*;
         let mut map = FxHashMap::default();
 
-        // 模块/设计关键字
+        // ----- 模块/设计 -----
         map.insert("module".to_string(), KwModule);
         map.insert("endmodule".to_string(), KwEndmodule);
         map.insert("macromodule".to_string(), KwMacromodule);
@@ -40,7 +42,7 @@ impl Lexer {
         map.insert("endconfig".to_string(), KwEndconfig);
         map.insert("cell".to_string(), KwCell);
 
-        // 数据类型关键字
+        // ----- 数据类型 -----
         map.insert("bit".to_string(), KwBit);
         map.insert("logic".to_string(), KwLogic);
         map.insert("reg".to_string(), KwReg);
@@ -61,7 +63,7 @@ impl Lexer {
         map.insert("mailbox".to_string(), KwMailbox);
         map.insert("semaphore".to_string(), KwSemaphore);
 
-        // 结构化关键字
+        // ----- 结构化 -----
         map.insert("struct".to_string(), KwStruct);
         map.insert("union".to_string(), KwUnion);
         map.insert("enum".to_string(), KwEnum);
@@ -72,7 +74,7 @@ impl Lexer {
         map.insert("var".to_string(), KwVar);
         map.insert("const".to_string(), KwConst);
 
-        // 过程块关键字
+        // ----- 过程块 -----
         map.insert("always".to_string(), KwAlways);
         map.insert("always_comb".to_string(), KwAlwaysComb);
         map.insert("always_latch".to_string(), KwAlwaysLatch);
@@ -103,7 +105,7 @@ impl Lexer {
         map.insert("continue".to_string(), KwContinue);
         map.insert("return".to_string(), KwReturn);
 
-        // OOP 关键字
+        // ----- OOP -----
         map.insert("class".to_string(), KwClass);
         map.insert("endclass".to_string(), KwEndclass);
         map.insert("extends".to_string(), KwExtends);
@@ -132,7 +134,7 @@ impl Lexer {
         map.insert("pre_randomize".to_string(), KwPreRandomize);
         map.insert("on".to_string(), KwOn);
 
-        // 模块/端口关键字
+        // ----- 模块/端口 -----
         map.insert("input".to_string(), KwInput);
         map.insert("output".to_string(), KwOutput);
         map.insert("inout".to_string(), KwInout);
@@ -142,7 +144,7 @@ impl Lexer {
         map.insert("import".to_string(), KwImport);
         map.insert("export".to_string(), KwExport);
 
-        // 函数/任务关键字
+        // ----- 函数/任务 -----
         map.insert("function".to_string(), KwFunction);
         map.insert("endfunction".to_string(), KwEndfunction);
         map.insert("task".to_string(), KwTask);
@@ -151,7 +153,7 @@ impl Lexer {
         map.insert("pure".to_string(), KwPure);
         map.insert("extern".to_string(), KwExtern);
 
-        // 断言关键字
+        // ----- 断言 -----
         map.insert("assert".to_string(), KwAssert);
         map.insert("assume".to_string(), KwAssume);
         map.insert("cover".to_string(), KwCover);
@@ -165,7 +167,7 @@ impl Lexer {
         map.insert("property".to_string(), KwProperty);
         map.insert("endproperty".to_string(), KwEndproperty);
 
-        // 覆盖率关键字
+        // ----- 覆盖率 -----
         map.insert("covergroup".to_string(), KwCovergroup);
         map.insert("endgroup".to_string(), KwEndgroup);
         map.insert("coverpoint".to_string(), KwCoverpoint);
@@ -176,7 +178,7 @@ impl Lexer {
         map.insert("with".to_string(), KwWith);
         map.insert("sample".to_string(), KwSample);
 
-        // 其他关键字
+        // ----- 其他 -----
         map.insert("specify".to_string(), KwSpecify);
         map.insert("endspecify".to_string(), KwEndspecify);
         map.insert("pulldown".to_string(), KwPulldown);
@@ -191,15 +193,31 @@ impl Lexer {
         map.insert("clock_block".to_string(), KwClockBlock);
         map.insert("default".to_string(), KwDefault);
         map.insert("endclocktime".to_string(), KwEndclocktime);
+        map.insert("timeunit".to_string(), KwTimeUnit);
+        map.insert("timeprecision".to_string(), KwTimePrecision);
+        map.insert("show".to_string(), KwShow);
+        map.insert("table".to_string(), KwTable);
+        map.insert("udp".to_string(), KwUdp);
+        map.insert("distribution".to_string(), KwDistribution);
+        map.insert("set".to_string(), KwSet);
+        map.insert("type_option".to_string(), KwTypeOption);
+
+        // ----- DPI -----
+        map.insert("dpi".to_string(), KwDpi);
+        map.insert("c".to_string(), KwC);
+        map.insert("cpp".to_string(), KwCpp);
+        map.insert("system_c".to_string(), KwSystemC);
+        map.insert("vpi".to_string(), KwVpi);
+        map.insert("tf".to_string(), KwTf);
+        map.insert("context".to_string(), KwContext);
 
         map
     }
 
     // ========================================================================
-    // 主入口：词法分析
+    // 主入口
     // ========================================================================
 
-    /// 词法分析：输入文本和 SymbolPool，输出 Token 流
     pub fn tokenize(&mut self, text: &str, symbols: &mut SymbolPool) -> Vec<Token> {
         let mut tokens = Vec::new();
         let chars: Vec<char> = text.chars().collect();
@@ -224,7 +242,6 @@ impl Lexer {
         tokens
     }
 
-    /// 词法分析单个 token（对外公开，供 LexToken 调用）
     pub fn tokenize_single_token(
         &mut self,
         chars: &[char],
@@ -246,12 +263,15 @@ impl Lexer {
         if ch == '"' {
             return self.tokenize_string(chars, start, symbols);
         }
+        if ch == '\'' {
+            return self.tokenize_quote(chars, start);
+        }
 
         self.tokenize_operator(chars, start, symbols)
     }
 
     // ========================================================================
-    // 具体 token 类型识别
+    // 标识符
     // ========================================================================
 
     fn tokenize_identifier(
@@ -279,13 +299,17 @@ impl Lexer {
         Some((Token::new(TokenKind::Identifier(sym), Span::new(crate::base::FileId::INVALID, 0, 0)), len))
     }
 
+    // ========================================================================
+    // 数字
+    // ========================================================================
+
     fn tokenize_number(&mut self, chars: &[char], start: usize) -> Option<(Token, usize)> {
         let mut len = 1;
         while start + len < chars.len() && chars[start + len].is_ascii_digit() {
             len += 1;
         }
 
-        // 检查是否有基
+        // 检查基
         if start + len < chars.len() && chars[start + len] == '\'' {
             let num_str: String = chars[start..start + len].iter().collect();
             if let Ok(val) = num_str.parse::<u64>() {
@@ -317,8 +341,17 @@ impl Lexer {
             return Some((token, len));
         }
 
+        // 实数
+        if len > 0 && chars[start] != '.' {
+            // 处理 . 开头的实数
+        }
+
         None
     }
+
+    // ========================================================================
+    // 字符串
+    // ========================================================================
 
     fn tokenize_string(
         &mut self,
@@ -337,12 +370,111 @@ impl Lexer {
 
         let content: String = chars[start + 1..start + len - 1].iter().collect();
         let string_id = symbols.strings().intern(&content);
-        let token = Token::new(
-            TokenKind::StringLiteral(string_id),
-            Span::new(crate::base::FileId::INVALID, 0, 0),
-        );
-        Some((token, len))
+        Some((Token::new(TokenKind::StringLiteral(string_id), Span::new(crate::base::FileId::INVALID, 0, 0)), len))
     }
+
+    // ========================================================================
+    // 单引号
+    // ========================================================================
+    
+    fn tokenize_quote(&mut self, chars: &[char], start: usize) -> Option<(Token, usize)> {
+        // ' 在 SV 中主要有两种用途：
+        // 1. 类型转换 / 填充常量: '0, '1, 'z, 'x
+        // 2. 数字基指示符: 'b, 'o, 'd, 'h (在数字内部，由 tokenize_number 处理)
+        //    或者单独出现时当作基指示符 (如 `'b1010`)
+
+        // 检查下一个字符
+        let next = if start + 1 < chars.len() { Some(chars[start + 1]) } else { None };
+
+        match next {
+            // 基指示符: 'b, 'B, 'o, 'O, 'd, 'D, 'h, 'H
+            Some('b') | Some('B') | Some('o') | Some('O') |
+            Some('d') | Some('D') | Some('h') | Some('H') => {
+                // 读取基指示符
+                let base_char = chars[start + 1];
+                // 读后续数字
+                let mut len = 2;
+                while start + len < chars.len() {
+                    let c = chars[start + len];
+                    // 允许数字、下划线、部分字母
+                    if c.is_ascii_digit() || c == '_' {
+                        len += 1;
+                    } else if c.is_ascii_alphabetic() {
+                        // 字母可能表示无效的基字符，但有些工具允许
+                        // 暂不处理，交给调用方
+                        break;
+                    } else {
+                        break;
+                    }
+                }
+
+                // 如果数字还没结束，继续读取
+                let num_str: String = chars[start + 2..start + len].iter().collect();
+
+                // 解析数字
+                let value = match base_char {
+                    'b' | 'B' => u64::from_str_radix(&num_str, 2),
+                    'o' | 'O' => u64::from_str_radix(&num_str, 8),
+                    'd' | 'D' => u64::from_str_radix(&num_str, 10),
+                    'h' | 'H' => u64::from_str_radix(&num_str, 16),
+                    _ => unreachable!(),
+                };
+
+                match value {
+                    Ok(val) => {
+                        let token = Token::new(
+                            TokenKind::IntegerLiteral(IntegerValue {
+                                bits: val,
+                                width: None,
+                                signed: false,
+                                base: match base_char {
+                                    'b' | 'B' => IntegerBase::Binary,
+                                    'o' | 'O' => IntegerBase::Octal,
+                                    'd' | 'D' => IntegerBase::Decimal,
+                                    'h' | 'H' => IntegerBase::Hex,
+                                    _ => IntegerBase::Unbased,
+                                },
+                            }),
+                            Span::new(crate::base::FileId::INVALID, 0, 0),
+                        );
+                        Some((token, len))
+                    }
+                    Err(_) => {
+                        // 解析失败，返回 Quote token
+                        Some((Token::new(TokenKind::Quote, Span::new(crate::base::FileId::INVALID, 0, 0)), 1))
+                    }
+                }
+            }
+
+            // 类型转换/填充常量: '0, '1, 'z, 'x
+            Some('0') | Some('1') | Some('z') | Some('Z') | Some('x') | Some('X') => {
+                let val = chars[start + 1];
+                let token = Token::new(
+                    TokenKind::IntegerLiteral(IntegerValue {
+                        bits: match val {
+                            '0' => 0,
+                            '1' => 1,
+                            'z' | 'Z' => 0,  // 实际需要四值逻辑
+                            'x' | 'X' => 0,  // 实际需要四值逻辑
+                            _ => 0,
+                        },
+                        width: None,
+                        signed: false,
+                        base: IntegerBase::Unbased,
+                    }),
+                    Span::new(crate::base::FileId::INVALID, 0, 0),
+                );
+                Some((token, 2))
+            }
+
+            // 空基指示符: ' 后无字符 (错误，但返回 Quote)
+            _ => Some((Token::new(TokenKind::Quote, Span::new(crate::base::FileId::INVALID, 0, 0)), 1)),
+        }
+    }
+
+    // ========================================================================
+    // 运算符（完整）
+    // ========================================================================
 
     fn tokenize_operator(
         &mut self,
@@ -352,95 +484,146 @@ impl Lexer {
     ) -> Option<(Token, usize)> {
         let ch = chars[start];
         let next = if start + 1 < chars.len() { Some(chars[start + 1]) } else { None };
+        let next2 = if start + 2 < chars.len() { Some(chars[start + 2]) } else { None };
 
-        let (kind, len) = match (ch, next) {
-            // 双字符运算符
-            ('=', Some('=')) => (TokenKind::OpEq, 2),
-            ('!', Some('=')) => (TokenKind::OpNeq, 2),
-            ('<', Some('=')) => (TokenKind::OpLe, 2),
-            ('>', Some('=')) => (TokenKind::OpGe, 2),
-            ('&', Some('&')) => (TokenKind::OpLogicalAnd, 2),
-            ('|', Some('|')) => (TokenKind::OpLogicalOr, 2),
-            ('+', Some('+')) => (TokenKind::OpIncrement, 2),
-            ('-', Some('-')) => (TokenKind::OpDecrement, 2),
-            ('*', Some('*')) => (TokenKind::OpPower, 2),
-            ('<', Some('<')) => (TokenKind::OpLshift, 2),
-            ('>', Some('>')) => (TokenKind::OpRshift, 2),
-            (':', Some(':')) => (TokenKind::DoubleColon, 2),
-            ('-', Some('>')) => (TokenKind::OpArrow, 2),
-            ('=', Some('>')) => (TokenKind::OpLogicalEq, 2),
-            ('/', Some('/')) => {
-                let mut len = 2;
-                while start + len < chars.len() && chars[start + len] != '\n' {
-                    len += 1;
-                }
-                if start + len < chars.len() {
-                    len += 1;
-                }
-                return Some((Token::new(TokenKind::Comment(symbols.strings().intern("")), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
-            }
-            ('/', Some('*')) => {
-                let mut len = 2;
-                let mut depth = 1;
-                while start + len < chars.len() && depth > 0 {
-                    if start + len + 1 < chars.len()
-                        && chars[start + len] == '*'
-                        && chars[start + len + 1] == '/'
-                    {
-                        depth -= 1;
-                        len += 2;
-                    } else if start + len + 1 < chars.len()
-                        && chars[start + len] == '/'
-                        && chars[start + len + 1] == '*'
-                    {
-                        depth += 1;
-                        len += 2;
-                    } else {
-                        len += 1;
+        // 三字符运算符（极少）
+        let (kind, len) = match (ch, next, next2) {
+            // 必须匹配三字符的精确组合
+            ('=', Some('='), Some('=')) => (TokenKind::OpCaseEq, 3),
+            ('!', Some('='), Some('=')) => (TokenKind::OpCaseNeq, 3),
+            ('=', Some('='), Some('?')) => (TokenKind::OpWildcardCaseEq, 3),
+            ('!', Some('='), Some('?')) => (TokenKind::OpWildcardCaseNeq, 3),
+            ('<', Some('<'), Some('<')) => (TokenKind::OpArithLshift, 3),
+            ('>', Some('>'), Some('>')) => (TokenKind::OpArithRshift, 3),
+            ('<', Some('<'), Some('=')) => (TokenKind::OpArithLshiftAssign, 3),
+            ('>', Some('>'), Some('=')) => (TokenKind::OpArithRshiftAssign, 3),
+            _ => {
+                // 双字符运算符
+                match (ch, next) {
+                    // 赋值运算符
+                    ('=', Some('=')) => (TokenKind::OpEq, 2),
+                    ('=', Some('>')) => (TokenKind::OpLogicalEq, 2),
+                    ('=', Some('?')) => (TokenKind::OpWildcardEq, 2),
+                    ('+', Some('=')) => (TokenKind::OpPlusAssign, 2),
+                    ('-', Some('=')) => (TokenKind::OpMinusAssign, 2),
+                    ('*', Some('=')) => (TokenKind::OpStarAssign, 2),
+                    ('/', Some('=')) => (TokenKind::OpSlashAssign, 2),
+                    ('%', Some('=')) => (TokenKind::OpPercentAssign, 2),
+                    ('&', Some('=')) => (TokenKind::OpAndAssign, 2),
+                    ('|', Some('=')) => (TokenKind::OpOrAssign, 2),
+                    ('^', Some('=')) => (TokenKind::OpXorAssign, 2),
+                    ('<', Some('<')) => (TokenKind::OpLshift, 2),
+                    ('>', Some('>')) => (TokenKind::OpRshift, 2),
+
+                    // 逻辑运算符
+                    ('&', Some('&')) => (TokenKind::OpLogicalAnd, 2),
+                    ('|', Some('|')) => (TokenKind::OpLogicalOr, 2),
+                    ('!', Some('=')) => (TokenKind::OpNeq, 2),
+
+                    // 比较运算符
+                    ('<', Some('=')) => (TokenKind::OpLe, 2),
+                    ('>', Some('=')) => (TokenKind::OpGe, 2),
+                    ('<', Some('>')) => (TokenKind::OpLogicalNeq, 2),
+
+                    // 关系运算符（通配符）
+                    // 前面已经有了，这里只是逻辑占位
+                    // ('=', Some('?')) => (TokenKind::OpWildcardEq, 2),
+                    ('!', Some('?')) => (TokenKind::OpWildcardNeq, 2),
+                    // 前面已经有了，这里只是逻辑占位
+                    // ('=', Some('=')) => (TokenKind::OpEq, 2),
+
+                    // 递增/递减
+                    ('+', Some('+')) => (TokenKind::OpIncrement, 2),
+                    ('-', Some('-')) => (TokenKind::OpDecrement, 2),
+
+                    // 其他
+                    ('-', Some('>')) => (TokenKind::OpArrow, 2),
+                    (':', Some(':')) => (TokenKind::DoubleColon, 2),
+                    ('.', Some('*')) => (TokenKind::OpStar, 2),
+                    ('/', Some('/')) => {
+                        // 行注释
+                        let mut len = 2;
+                        while start + len < chars.len() && chars[start + len] != '\n' {
+                            len += 1;
+                        }
+                        if start + len < chars.len() {
+                            len += 1;
+                        }
+                        let comment = String::new();
+                        return Some((Token::new(TokenKind::Comment(symbols.strings().intern(&comment)), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
+                    }
+                    ('/', Some('*')) => {
+                        // 块注释
+                        let mut len = 2;
+                        let mut depth = 1;
+                        while start + len < chars.len() && depth > 0 {
+                            if start + len + 1 < chars.len()
+                                && chars[start + len] == '*'
+                                && chars[start + len + 1] == '/'
+                            {
+                                depth -= 1;
+                                len += 2;
+                            } else if start + len + 1 < chars.len()
+                                && chars[start + len] == '/'
+                                && chars[start + len + 1] == '*'
+                            {
+                                depth += 1;
+                                len += 2;
+                            } else {
+                                len += 1;
+                            }
+                        }
+                        let comment = String::new();
+                        return Some((Token::new(TokenKind::Comment(symbols.strings().intern(&comment)), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
+                    }
+                    _ => {
+                        // 单字符运算符
+                        match ch {
+                            '=' => (TokenKind::OpAssign, 1),
+                            '!' => (TokenKind::OpLogicalNot, 1),
+                            '<' => (TokenKind::OpLt, 1),
+                            '>' => (TokenKind::OpGt, 1),
+                            '+' => (TokenKind::OpPlus, 1),
+                            '-' => (TokenKind::OpMinus, 1),
+                            '*' => (TokenKind::OpStar, 1),
+                            '/' => (TokenKind::OpSlash, 1),
+                            '%' => (TokenKind::OpPercent, 1),
+                            '&' => (TokenKind::OpBitAnd, 1),
+                            '|' => (TokenKind::OpBitOr, 1),
+                            '^' => (TokenKind::OpBitXor, 1),
+                            '~' => (TokenKind::OpBitNot, 1),
+                            '{' => (TokenKind::LBrace, 1),
+                            '}' => (TokenKind::RBrace, 1),
+                            '[' => (TokenKind::LBrack, 1),
+                            ']' => (TokenKind::RBrack, 1),
+                            '(' => (TokenKind::LParen, 1),
+                            ')' => (TokenKind::RParen, 1),
+                            ';' => (TokenKind::Semicolon, 1),
+                            ',' => (TokenKind::Comma, 1),
+                            '.' => (TokenKind::Dot, 1),
+                            ':' => (TokenKind::Colon, 1),
+                            '#' => (TokenKind::Hash, 1),
+                            '@' => (TokenKind::At, 1),
+                            '?' => (TokenKind::Question, 1),
+                            '$' => {
+                                // 系统名称
+                                let mut len = 1;
+                                while start + len < chars.len()
+                                    && (chars[start + len].is_alphanumeric()
+                                    || chars[start + len] == '_'
+                                    || chars[start + len] == '.')
+                                {
+                                    len += 1;
+                                }
+                                let name: String = chars[start..start + len].iter().collect();
+                                let sym = symbols.create_symbol(&name, SymbolKind::Variable);
+                                return Some((Token::new(TokenKind::SystemName(sym), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
+                            }
+                            _ => return None,
+                        }
                     }
                 }
-                return Some((Token::new(TokenKind::Comment(symbols.strings().intern("")), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
             }
-            // 单字符运算符
-            ('=', _) => (TokenKind::OpAssign, 1),
-            ('!', _) => (TokenKind::OpLogicalNot, 1),
-            ('<', _) => (TokenKind::OpLt, 1),
-            ('>', _) => (TokenKind::OpGt, 1),
-            ('+', _) => (TokenKind::OpPlus, 1),
-            ('-', _) => (TokenKind::OpMinus, 1),
-            ('*', _) => (TokenKind::OpStar, 1),
-            ('/', _) => (TokenKind::OpSlash, 1),
-            ('%', _) => (TokenKind::OpPercent, 1),
-            ('&', _) => (TokenKind::OpBitAnd, 1),
-            ('|', _) => (TokenKind::OpBitOr, 1),
-            ('^', _) => (TokenKind::OpBitXor, 1),
-            ('~', _) => (TokenKind::OpBitNot, 1),
-            ('{', _) => (TokenKind::LBrace, 1),
-            ('}', _) => (TokenKind::RBrace, 1),
-            ('[', _) => (TokenKind::LBrack, 1),
-            (']', _) => (TokenKind::RBrack, 1),
-            ('(', _) => (TokenKind::LParen, 1),
-            (')', _) => (TokenKind::RParen, 1),
-            (';', _) => (TokenKind::Semicolon, 1),
-            (',', _) => (TokenKind::Comma, 1),
-            ('.', _) => (TokenKind::Dot, 1),
-            (':', _) => (TokenKind::Colon, 1),
-            ('#', _) => (TokenKind::Hash, 1),
-            ('@', _) => (TokenKind::At, 1),
-            ('?', _) => (TokenKind::Question, 1),
-            ('\'', _) => (TokenKind::Quote, 1),
-            ('$', _) => {
-                let mut len = 1;
-                while start + len < chars.len()
-                    && (chars[start + len].is_alphanumeric() || chars[start + len] == '_' || chars[start + len] == '.')
-                {
-                    len += 1;
-                }
-                let name: String = chars[start..start + len].iter().collect();
-                let sym = symbols.create_symbol(&name, SymbolKind::Variable);
-                return Some((Token::new(TokenKind::SystemName(sym), Span::new(crate::base::FileId::INVALID, 0, 0)), len));
-            }
-            _ => return None,
         };
 
         let token = Token::new(kind, Span::new(crate::base::FileId::INVALID, 0, 0));

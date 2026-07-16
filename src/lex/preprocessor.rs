@@ -1,5 +1,13 @@
 //! SystemVerilog 预处理器
 //!
+//! 职责：纯文本处理，不涉及词法分析
+//! 支持所有 SV 预处理指令：
+//! - 宏定义: `define, `undef
+//! - 条件编译: `ifdef, `ifndef, `elsif, `else, `endif
+//! - 包含文件: `include
+//! - 编译器指令: `timescale, `default_nettype, `resetall
+//! - 其他: `celldefine, `endcelldefine, `unconnected_drive, `nounconnected_drive, `pragma, `line
+//! - 宏展开: 完整参数替换 + 嵌套宏递归展开
 
 use crate::base::{Span, SymbolId, SymbolKind, SymbolPool};
 use crate::lex::char_stream::CharStream;
@@ -44,26 +52,29 @@ pub struct IfdefStackEntry {
 }
 
 // ============================================================================
+// Timescale 信息
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub struct TimescaleInfo {
+    pub unit: String,
+    pub precision: String,
+    pub span: Span,
+}
+
+// ============================================================================
 // 预处理结果
 // ============================================================================
 
 #[derive(Debug, Clone)]
 pub enum PreprocessResult {
-    /// 普通文本（需要继续词法分析）
     Text(String, Span),
-    /// 宏定义（已记录）
     MacroDef,
-    /// 条件编译开始
     IfdefStart,
-    /// 条件编译结束
     IfdefEnd,
-    /// 包含文件
     Include(PathBuf, Span),
-    /// 宏调用（需要 LexToken 协调展开）
     MacroCall(MacroCall),
-    /// 文件结束
     Eof,
-    /// 错误
     Error(LexError),
 }
 
@@ -77,6 +88,12 @@ pub struct Preprocessor {
     include_paths: Vec<PathBuf>,
     active: bool,
     max_expand_depth: usize,
+
+    // 编译器指令状态
+    pub current_timescale: Option<TimescaleInfo>,
+    pub default_nettype: Option<String>,
+    pub in_celldefine: bool,
+    pub unconnected_drive: Option<String>,
 }
 
 impl Preprocessor {
@@ -87,11 +104,15 @@ impl Preprocessor {
             include_paths,
             active: true,
             max_expand_depth: 64,
+            current_timescale: None,
+            default_nettype: None,
+            in_celldefine: false,
+            unconnected_drive: None,
         }
     }
 
     // ========================================================================
-    // 主入口：所有操作都需要传入 &mut CharStream 和 &mut SymbolPool
+    // 主入口
     // ========================================================================
 
     pub fn next(
@@ -123,7 +144,7 @@ impl Preprocessor {
     }
 
     // ========================================================================
-    // 指令处理（所有方法都接收 &mut CharStream 和 &mut SymbolPool）
+    // 指令处理
     // ========================================================================
 
     fn handle_directive(
@@ -132,22 +153,46 @@ impl Preprocessor {
         symbols: &mut SymbolPool,
     ) -> PreprocessResult {
         let span = stream.current_span(1);
-        stream.next_char(); // 跳过 '`'
+        stream.next_char();
 
         let name = self.read_identifier(stream);
 
         match name.as_str() {
+            // 宏定义
             "define" => self.handle_define(stream, symbols, span),
             "undef" => self.handle_undef(stream, symbols, span),
+
+            // 条件编译
             "ifdef" => self.handle_ifdef(stream, symbols, span),
             "ifndef" => self.handle_ifndef(stream, symbols, span),
             "elsif" => self.handle_elsif(stream, symbols, span),
             "else" => self.handle_else(stream, span),
             "endif" => self.handle_endif(stream, span),
+
+            // 包含文件
             "include" => self.handle_include(stream, span),
+
+            // 编译器指令
+            "timescale" => self.handle_timescale(stream, span),
+            "default_nettype" => self.handle_default_nettype(stream, span),
+            "resetall" => self.handle_resetall(stream, span),
+
+            // 其他
+            "celldefine" => self.handle_celldefine(stream, span),
+            "endcelldefine" => self.handle_endcelldefine(stream, span),
+            "unconnected_drive" => self.handle_unconnected_drive(stream, span),
+            "nounconnected_drive" => self.handle_nounconnected_drive(stream, span),
+            "pragma" => self.handle_pragma(stream, span),
+            "line" => self.handle_line(stream, span),
+            "begin_keywords" | "end_keywords" => self.handle_keywords(stream, span),
+
             _ => self.handle_unknown_or_macro(stream, symbols, &name, span),
         }
     }
+
+    // ========================================================================
+    // 宏定义
+    // ========================================================================
 
     fn handle_define(
         &mut self,
@@ -210,6 +255,10 @@ impl Preprocessor {
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
     }
+
+    // ========================================================================
+    // 条件编译
+    // ========================================================================
 
     fn handle_ifdef(
         &mut self,
@@ -286,6 +335,7 @@ impl Preprocessor {
         PreprocessResult::Text(String::new(), span)
     }
 
+    #[allow(unused_variables)]
     fn handle_endif(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
         self.ifdef_stack.pop();
         self.active = self.ifdef_stack.last()
@@ -294,6 +344,10 @@ impl Preprocessor {
         self.skip_to_line_end(stream);
         PreprocessResult::IfdefEnd
     }
+
+    // ========================================================================
+    // 包含文件
+    // ========================================================================
 
     fn handle_include(
         &mut self,
@@ -332,6 +386,139 @@ impl Preprocessor {
             ))
         }
     }
+
+    // ========================================================================
+    // 编译器指令
+    // ========================================================================
+
+    fn handle_timescale(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
+        if !self.active {
+            self.skip_to_line_end(stream);
+            return PreprocessResult::Text(String::new(), span);
+        }
+
+        let unit = self.read_identifier(stream);
+        if stream.peek_char() == Some('/') {
+            stream.next_char();
+            let precision = self.read_identifier(stream);
+            self.current_timescale = Some(TimescaleInfo {
+                unit,
+                precision,
+                span,
+            });
+        }
+
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_default_nettype(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
+        if !self.active {
+            self.skip_to_line_end(stream);
+            return PreprocessResult::Text(String::new(), span);
+        }
+
+        let nettype = self.read_identifier(stream);
+        self.default_nettype = Some(nettype);
+
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_resetall(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+        if !self.active {
+            self.skip_to_line_end(stream);
+            return PreprocessResult::Text(String::new(), span);
+        }
+
+        // 重置所有编译器指令状态
+        self.current_timescale = None;
+        self.default_nettype = None;
+        self.in_celldefine = false;
+        self.unconnected_drive = None;
+        // 注意：不重置宏定义！
+
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_celldefine(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+        self.in_celldefine = true;
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_endcelldefine(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+        self.in_celldefine = false;
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_unconnected_drive(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
+        if !self.active {
+            self.skip_to_line_end(stream);
+            return PreprocessResult::Text(String::new(), span);
+        }
+
+        let drive = self.read_identifier(stream);
+        if drive == "pull0" || drive == "pull1" {
+            self.unconnected_drive = Some(drive);
+        }
+
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_nounconnected_drive(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+        self.unconnected_drive = None;
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_pragma(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+        // 工具特定指令，忽略内容
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_line(
+        &mut self,
+        stream: &mut CharStream,
+        span: Span,
+    ) -> PreprocessResult {
+        // `line <line_number> "<filename>"
+        let _line_num = self.read_identifier(stream);
+        if let Some(_filename) = self.read_string(stream) {
+            // 更新行号和文件名信息
+            // 这里可以通知 CharStream 更新行号映射
+        }
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    fn handle_keywords(&mut self, stream: &mut CharStream, span: Span) -> PreprocessResult {
+        // `begin_keywords "1800-2012"
+        // `end_keywords
+        // 忽略版本切换指令
+        self.skip_to_line_end(stream);
+        PreprocessResult::Text(String::new(), span)
+    }
+
+    // ========================================================================
+    // 宏调用处理
+    // ========================================================================
 
     fn handle_unknown_or_macro(
         &mut self,
@@ -373,16 +560,16 @@ impl Preprocessor {
     }
 
     // ========================================================================
-    // 宏展开
+    // 宏展开（核心）
     // ========================================================================
 
-    /// 展开宏 - 需要 &mut SymbolPool 用于创建嵌套宏的 SymbolId
     pub fn expand_macro(&self, call: &MacroCall, symbols: &mut SymbolPool) -> String {
         let def = match self.macros.get(&call.name) {
             Some(d) => d,
             None => return format!("`{}", symbols.get_name(call.name)),
         };
 
+        // 构建参数替换表
         let mut replacements = FxHashMap::default();
         for (i, param) in def.params.iter().enumerate() {
             if i < call.args.len() {
@@ -393,11 +580,23 @@ impl Preprocessor {
 
         let mut result = def.body.clone();
 
+        // 1. 参数替换
         for (param, value) in &replacements {
             result = result.replace(&format!("`{}", param), value);
         }
 
-        // 递归展开嵌套宏
+        // 2. 处理特殊宏操作符
+        // `` `"param `` → 字符串化
+        for (param, _) in &replacements {
+            let pattern = format!("`\"{}", param);
+            if result.contains(&pattern) {
+                // 将参数值字符串化（实际实现需要更复杂）
+                let value = replacements.get(param).unwrap();
+                result = result.replace(&pattern, &format!("\"{}\"", value));
+            }
+        }
+
+        // 3. 递归展开嵌套宏（带深度限制）
         let mut depth = 0;
         while depth < self.max_expand_depth {
             if let Some(nested_name) = self.find_macro_in_text(&result) {
@@ -420,6 +619,7 @@ impl Preprocessor {
         result
     }
 
+    /// 在文本中查找宏调用（纯文本搜索）
     fn find_macro_in_text(&self, text: &str) -> Option<String> {
         let bytes = text.as_bytes();
         for i in 0..bytes.len() {
@@ -450,6 +650,24 @@ impl Preprocessor {
         }
         let end = stream.pos();
         self.get_text(stream, start, end)
+    }
+
+    fn read_string(&self, stream: &mut CharStream) -> Option<String> {
+        if stream.peek_char() == Some('"') {
+            stream.next_char();
+            let start = stream.pos();
+            while let Some(ch) = stream.peek_char() {
+                if ch == '"' {
+                    break;
+                }
+                stream.next_char();
+            }
+            let end = stream.pos();
+            stream.next_char();
+            Some(self.get_text(stream, start, end))
+        } else {
+            None
+        }
     }
 
     fn read_macro_arg(&self, stream: &mut CharStream) -> String {
@@ -521,5 +739,13 @@ impl Preprocessor {
 
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    pub fn get_macro(&self, name: SymbolId) -> Option<&MacroDef> {
+        self.macros.get(&name)
+    }
+
+    pub fn get_macro_cloned(&self, name: SymbolId) -> Option<MacroDef> {
+        self.macros.get(&name).cloned()
     }
 }

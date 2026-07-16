@@ -142,6 +142,7 @@ impl<'a> CharStream<'a> {
         self.pos
     }
 
+    #[allow(dead_code)]
     /// 设置当前位置（仅 Preprocessor 内部使用）
     pub(crate) fn set_pos(&mut self, pos: usize) {
         self.pos = pos;
