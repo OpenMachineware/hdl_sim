@@ -1261,6 +1261,24 @@ impl Lexer {
                     .take(consumed_chars)
                     .map(|c| c.len_utf8())
                     .sum::<usize>();
+
+                #[cfg(debug_assertions)]
+                {
+                    // 确保 Span 的起点和我们传入的 byte_offset 完全一致
+                    debug_assert_eq!(
+                        tok.span.start, byte_offset,
+                        "Span start mismatch: expected {}, got {}",
+                        byte_offset, tok.span.start
+                    );
+                    // 确保 Span 终点不超出我们承诺的范围
+                    debug_assert!(
+                        tok.span.end <= byte_offset + text.len(),
+                        "Span end out of range: span={:?}, limit={}",
+                        tok.span,
+                        byte_offset + text.len()
+                    );
+                }
+
                 (tok, consumed_bytes)
             })
     }

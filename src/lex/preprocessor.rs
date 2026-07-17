@@ -1,6 +1,7 @@
 //! SystemVerilog 预处理器
 //!
 //! 职责：纯文本处理，不涉及词法分析
+//! 注意：所有 directive handler 负责 consume 行尾（skip_to_line_end）
 //! 支持所有 SV 预处理指令：
 //! - 宏定义: `define, `undef
 //! - 条件编译: `ifdef, `ifndef, `elsif, `else, `endif
@@ -12,7 +13,8 @@
 use crate::base::{Span, SymbolId, SymbolKind, SymbolPool};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::LexError;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 // ============================================================================
@@ -94,6 +96,8 @@ pub struct Preprocessor {
     pub default_nettype: Option<String>,
     pub in_celldefine: bool,
     pub unconnected_drive: Option<String>,
+    /// 正在展开的宏（防止递归展开）
+    expanding: RefCell<FxHashSet<SymbolId>>,
 }
 
 impl Preprocessor {
@@ -103,6 +107,7 @@ impl Preprocessor {
             ifdef_stack: Vec::new(),
             include_paths,
             active: true,
+            expanding: RefCell::new(FxHashSet::default()),
             max_expand_depth: 64,
             current_timescale: None,
             default_nettype: None,
@@ -126,6 +131,8 @@ impl Preprocessor {
         }
 
         if stream.peek_char() == Some('`') {
+            // Directive handlers are responsible for consuming the line end.
+            // After they return, stream.pos() is already at the next line.
             return self.handle_directive(stream, symbols);
         }
 
@@ -205,6 +212,9 @@ impl Preprocessor {
         span: Span,
     ) -> PreprocessResult {
         if !self.active {
+            // Still need to consume the directive so we don't re-process it
+            stream.next_char(); // consume '`'
+            self.read_identifier(stream); // consume name
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
@@ -224,6 +234,7 @@ impl Preprocessor {
                     .push(symbols.create_symbol(&param, SymbolKind::Variable));
                 if stream.peek_char() == Some(',') {
                     stream.next_char();
+                    // Allow trailing comma? SV spec says no, but be lenient
                 }
             }
             if stream.peek_char() == Some(')') {
@@ -236,7 +247,7 @@ impl Preprocessor {
         self.macros.insert(sym, MacroDef { name: sym, body, params, span });
 
         self.skip_to_line_end(stream);
-        PreprocessResult::MacroDef
+        PreprocessResult::MacroDef // directive handler consumed line end
     }
 
     fn handle_undef(
@@ -253,6 +264,7 @@ impl Preprocessor {
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
         self.macros.remove(&sym);
         self.skip_to_line_end(stream);
+        // directive handler consumed line end
         PreprocessResult::Text(String::new(), span)
     }
 
@@ -548,6 +560,10 @@ impl Preprocessor {
         // `end_keywords
         // 忽略版本切换指令
         self.skip_to_line_end(stream);
+        // Note: `line directive changes diagnostic location.
+        // The actual line number update should be communicated to CharStream.
+        // For now, we just consume the directive.
+
         PreprocessResult::Text(String::new(), span)
     }
 
@@ -599,6 +615,13 @@ impl Preprocessor {
         call: &MacroCall,
         symbols: &mut SymbolPool,
     ) -> String {
+        let mut expanding = self.expanding.borrow_mut();
+
+        // Prevent recursive expansion
+        if expanding.contains(&call.name) {
+            return format!("`{}", symbols.get_name(call.name));
+        }
+
         let def = match self.macros.get(&call.name) {
             Some(d) => d,
             None => return format!("`{}", symbols.get_name(call.name)),
@@ -632,6 +655,8 @@ impl Preprocessor {
             }
         }
 
+        expanding.insert(call.name);
+
         // 递归展开嵌套宏（带深度限制）
         let mut depth = 0;
         while depth < self.max_expand_depth {
@@ -657,6 +682,7 @@ impl Preprocessor {
             break;
         }
 
+        expanding.remove(&call.name);
         result
     }
 
