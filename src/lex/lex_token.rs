@@ -86,10 +86,18 @@ impl<'a> LexToken<'a> {
                     self.symbols,
                 )
             {
-                self.current_pos += consumed;
+                // consumed 是 char 数，必须转成 UTF-8 字节数
+                let consumed_bytes = remaining
+                    .chars()
+                    .take(consumed)
+                    .map(|c| c.len_utf8())
+                    .sum::<usize>();
+                self.current_pos += consumed_bytes;
                 return Some(Ok(token));
             } else {
-                self.current_pos += 1;
+                // 非法字符：吞掉一个 UTF‑8 字符
+                let c = remaining.chars().next().unwrap();
+                self.current_pos += c.len_utf8();
             }
         }
 
@@ -139,13 +147,13 @@ impl<'a> LexToken<'a> {
                     }
                     self.eof = true;
                     return Some(Ok(Token::eof(
-                        self.stream.current_file(),
+                        self.stream.file_id(),
                         self.stream.pos(),
                     )));
                 }
                 PreprocessResult::Error(err) => {
                     self.errors.push(err.clone());
-                    return Some(Err(err));
+                    continue;
                 }
             }
         }
@@ -235,7 +243,7 @@ impl<'a> LexToken<'a> {
         self.current_pos = 0;
         self.current_text.clear();
         self.token_buffer.clear();
-        // self.text_queue.clear();
+        self.text_queue.clear();
     }
 
     /// 检查并恢复 include 文件
