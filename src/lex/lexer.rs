@@ -3,7 +3,7 @@
 //! 职责：纯词法分析，输入 &str，输出 Token 流
 //! 不依赖 Preprocessor
 
-use crate::base::{Span, SymbolKind, SymbolPool};
+use crate::base::{FileId, Span, SymbolKind, SymbolPool};
 use crate::lex::token::{
     IntegerBase, IntegerValue, TimeUnit, TimeValue, Token, TokenKind,
 };
@@ -221,6 +221,8 @@ impl Lexer {
     pub fn tokenize(
         &mut self,
         text: &str,
+        file_id: FileId,
+        byte_offset: usize,
         symbols: &mut SymbolPool,
     ) -> Vec<Token> {
         let mut tokens = Vec::new();
@@ -235,9 +237,15 @@ impl Lexer {
                 break;
             }
 
-            if let Some((token, consumed)) =
-                self.tokenize_single_token(&chars, pos, symbols)
-            {
+            let token_start = byte_offset
+                + chars[..pos].iter().map(|c| c.len_utf8()).sum::<usize>();
+            if let Some((token, consumed)) = self.tokenize_single_token(
+                &chars,
+                pos,
+                file_id,
+                token_start,
+                symbols,
+            ) {
                 tokens.push(token);
                 pos += consumed;
             } else {
@@ -252,6 +260,8 @@ impl Lexer {
         &mut self,
         chars: &[char],
         start: usize,
+        file_id: FileId,
+        byte_offset: usize,
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
         if start >= chars.len() {
@@ -261,11 +271,19 @@ impl Lexer {
         let ch = chars[start];
 
         if ch.is_alphabetic() || ch == '_' || ch == '\\' {
-            return self.tokenize_identifier(chars, start, symbols);
+            return self.tokenize_identifier(
+                chars,
+                start,
+                file_id,
+                byte_offset,
+                symbols,
+            );
         }
         if ch.is_ascii_digit() {
             // 先尝试解析数字
-            if let Some((token, len)) = self.tokenize_number(chars, start) {
+            if let Some((token, len)) =
+                self.tokenize_number(chars, start, file_id, byte_offset)
+            {
                 // 检查后面是否跟随时间单位
                 if start + len < chars.len() {
                     let unit_str: String = chars[start + len..]
@@ -277,14 +295,21 @@ impl Lexer {
                         if let TokenKind::IntegerLiteral(int_val) = token.kind {
                             let time_val =
                                 TimeValue { value: int_val.bits as f64, unit };
+                            let token_start = byte_offset
+                                + chars[..start]
+                                    .iter()
+                                    .map(|c| c.len_utf8())
+                                    .sum::<usize>();
+                            let end = token_start
+                                + chars[start..start + len]
+                                    .iter()
+                                    .map(|c| c.len_utf8())
+                                    .sum::<usize>()
+                                + unit_str.len();
                             return Some((
                                 Token::new(
                                     TokenKind::TimeLiteral(time_val),
-                                    Span::new(
-                                        crate::base::FileId::INVALID,
-                                        0,
-                                        0,
-                                    ),
+                                    Span::new(file_id, token_start, end),
                                 ),
                                 len + unit_str.len(),
                             ));
@@ -301,18 +326,24 @@ impl Lexer {
         {
             // 先检查是否为实数
             if self.is_real_number(chars, start) {
-                return self.tokenize_real(chars, start);
+                return self.tokenize_real(chars, start, file_id, byte_offset);
             }
-            return self.tokenize_number(chars, start);
+            return self.tokenize_number(chars, start, file_id, byte_offset);
         }
         if ch == '"' {
-            return self.tokenize_string(chars, start, symbols);
+            return self.tokenize_string(
+                chars,
+                start,
+                file_id,
+                byte_offset,
+                symbols,
+            );
         }
         if ch == '\'' {
-            return self.tokenize_quote(chars, start);
+            return self.tokenize_quote(chars, start, file_id, byte_offset);
         }
 
-        self.tokenize_operator(chars, start, symbols)
+        self.tokenize_operator(chars, start, file_id, byte_offset, symbols)
     }
 
     fn is_real_number(&self, chars: &[char], start: usize) -> bool {
@@ -357,6 +388,8 @@ impl Lexer {
         &mut self,
         chars: &[char],
         start: usize,
+        file_id: FileId,
+        byte_offset: usize,
     ) -> Option<(Token, usize)> {
         let mut pos = start;
 
@@ -392,13 +425,25 @@ impl Lexer {
             chars[start..pos].iter().filter(|&&c| c != '_').collect();
 
         match num_str.parse::<f64>() {
-            Ok(v) => Some((
-                Token::new(
-                    TokenKind::RealLiteral(v),
-                    Span::new(crate::base::FileId::INVALID, 0, 0),
-                ),
-                pos - start,
-            )),
+            Ok(v) => {
+                let token_start = byte_offset
+                    + chars[..start]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
+                let end = token_start
+                    + chars[start..pos]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
+                Some((
+                    Token::new(
+                        TokenKind::RealLiteral(v),
+                        Span::new(file_id, token_start, end),
+                    ),
+                    pos - start,
+                ))
+            }
             Err(_) => None,
         }
     }
@@ -411,11 +456,19 @@ impl Lexer {
         &mut self,
         chars: &[char],
         start: usize,
+        file_id: FileId,
+        byte_offset: usize,
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
         // 检查是否为转义标识符
         if chars[start] == '\\' {
-            return self.tokenize_escaped_identifier(chars, start, symbols);
+            return self.tokenize_escaped_identifier(
+                chars,
+                start,
+                file_id,
+                byte_offset,
+                symbols,
+            );
         }
 
         let mut len = 1;
@@ -430,20 +483,31 @@ impl Lexer {
         let name: String = chars[start..start + len].iter().collect();
 
         if let Some(&keyword) = self.keyword_map.get(&name) {
+            let token_start = byte_offset
+                + chars[..start].iter().map(|c| c.len_utf8()).sum::<usize>();
+            let end = byte_offset
+                + chars[start..start + len]
+                    .iter()
+                    .map(|c| c.len_utf8())
+                    .sum::<usize>();
             return Some((
-                Token::new(
-                    keyword,
-                    Span::new(crate::base::FileId::INVALID, 0, 0),
-                ),
+                Token::new(keyword, Span::new(file_id, token_start, end)),
                 len,
             ));
         }
 
         let sym = symbols.create_symbol(&name, SymbolKind::Variable);
+        let token_start = byte_offset
+            + chars[..start].iter().map(|c| c.len_utf8()).sum::<usize>();
+        let end = byte_offset
+            + chars[start..start + len]
+                .iter()
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
         Some((
             Token::new(
                 TokenKind::Identifier(sym),
-                Span::new(crate::base::FileId::INVALID, 0, 0),
+                Span::new(file_id, token_start, end),
             ),
             len,
         ))
@@ -453,11 +517,17 @@ impl Lexer {
         &mut self,
         chars: &[char],
         start: usize,
+        file_id: FileId,
+        byte_offset: usize,
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
         // 转义标识符: \ 开头，空格结尾
         let mut len = 1; // 跳过 '\'
-        while start + len < chars.len() && chars[start + len] != ' ' {
+        while start + len < chars.len() {
+            let c = chars[start + len];
+            if c.is_whitespace() {
+                break;
+            }
             len += 1;
         }
         if start + len >= chars.len() {
@@ -469,10 +539,17 @@ impl Lexer {
         // 转义标识符内容（不含 \ 和结尾空格）
         let name: String = chars[start + 1..start + len - 1].iter().collect();
         let sym = symbols.create_symbol(&name, SymbolKind::Variable);
+        let token_start = byte_offset
+            + chars[..start].iter().map(|c| c.len_utf8()).sum::<usize>();
+        let end = token_start
+            + chars[start..start + len]
+                .iter()
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
         Some((
             Token::new(
                 TokenKind::EscapedIdentifier(sym),
-                Span::new(crate::base::FileId::INVALID, 0, 0),
+                Span::new(file_id, token_start, end),
             ),
             len,
         ))
@@ -486,6 +563,8 @@ impl Lexer {
         &mut self,
         chars: &[char],
         start: usize,
+        file_id: FileId,
+        byte_offset: usize,
     ) -> Option<(Token, usize)> {
         let mut pos = start;
         let mut width: Option<u64> = None;
@@ -620,8 +699,15 @@ impl Lexer {
         if num_str.chars().all(|c| c == 'x' || c == 'X' || c == 'z' || c == 'Z')
         {
             // 对于 x/z 填充，直接用宽度计算
-            let bits = 0; // 实际值在语义层处理
+            let bits = !0u64; // 全 1，表示未知/高阻
             let total_len = (pos + num_len) - start;
+            let token_start = byte_offset
+                + chars[..start].iter().map(|c| c.len_utf8()).sum::<usize>();
+            let end = token_start
+                + chars[start..start + total_len]
+                    .iter()
+                    .map(|c| c.len_utf8())
+                    .sum::<usize>();
             let token = Token::new(
                 TokenKind::IntegerLiteral(IntegerValue {
                     bits,
@@ -629,7 +715,7 @@ impl Lexer {
                     signed,
                     base,
                 }),
-                Span::new(crate::base::FileId::INVALID, 0, 0),
+                Span::new(file_id, token_start, end),
             );
             return Some((token, total_len));
         }
@@ -646,6 +732,16 @@ impl Lexer {
         match value {
             Ok(v) => {
                 let total_len = (pos + num_len) - start;
+                let token_start = byte_offset
+                    + chars[..start]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
+                let end = token_start
+                    + chars[start..start + total_len]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
                 let token = Token::new(
                     TokenKind::IntegerLiteral(IntegerValue {
                         bits: v,
@@ -653,7 +749,7 @@ impl Lexer {
                         signed,
                         base,
                     }),
-                    Span::new(crate::base::FileId::INVALID, 0, 0),
+                    Span::new(file_id, token_start, end),
                 );
                 Some((token, total_len))
             }
@@ -669,6 +765,8 @@ impl Lexer {
         &mut self,
         chars: &[char],
         start: usize,
+        file_id: FileId,
+        byte_offset: usize,
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
         let mut len = 1;
@@ -679,10 +777,20 @@ impl Lexer {
             if c == '"' {
                 len += 1;
                 let string_id = symbols.strings().intern(&content);
+                let token_start = byte_offset
+                    + chars[..start]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
+                let end = token_start
+                    + chars[start..start + len]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
                 return Some((
                     Token::new(
                         TokenKind::StringLiteral(string_id),
-                        Span::new(crate::base::FileId::INVALID, 0, 0),
+                        Span::new(file_id, token_start, end),
                     ),
                     len,
                 ));
@@ -725,6 +833,8 @@ impl Lexer {
         &mut self,
         chars: &[char],
         start: usize,
+        file_id: FileId,
+        byte_offset: usize,
     ) -> Option<(Token, usize)> {
         // ' 在 SV 中主要有两种用途：
         // 1. 类型转换 / 填充常量: '0, '1, 'z, 'x
@@ -772,6 +882,16 @@ impl Lexer {
 
                 match value {
                     Ok(val) => {
+                        let token_start = byte_offset
+                            + chars[..start]
+                                .iter()
+                                .map(|c| c.len_utf8())
+                                .sum::<usize>();
+                        let end = token_start
+                            + chars[start..start + len]
+                                .iter()
+                                .map(|c| c.len_utf8())
+                                .sum::<usize>();
                         let token = Token::new(
                             TokenKind::IntegerLiteral(IntegerValue {
                                 bits: val,
@@ -785,16 +905,26 @@ impl Lexer {
                                     _ => IntegerBase::Unbased,
                                 },
                             }),
-                            Span::new(crate::base::FileId::INVALID, 0, 0),
+                            Span::new(file_id, token_start, end),
                         );
                         Some((token, len))
                     }
                     Err(_) => {
+                        let token_start = byte_offset
+                            + chars[..start]
+                                .iter()
+                                .map(|c| c.len_utf8())
+                                .sum::<usize>();
+                        let end = token_start
+                            + chars[start..start + len]
+                                .iter()
+                                .map(|c| c.len_utf8())
+                                .sum::<usize>();
                         // 解析失败，返回 Quote token
                         Some((
                             Token::new(
                                 TokenKind::Quote,
-                                Span::new(crate::base::FileId::INVALID, 0, 0),
+                                Span::new(file_id, token_start, end),
                             ),
                             1,
                         ))
@@ -806,6 +936,16 @@ impl Lexer {
             Some('0') | Some('1') | Some('z') | Some('Z') | Some('x')
             | Some('X') => {
                 let val = chars[start + 1];
+                let token_start = byte_offset
+                    + chars[..start]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
+                let end = token_start
+                    + chars[start..start + 2]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
                 let token = Token::new(
                     TokenKind::IntegerLiteral(IntegerValue {
                         bits: match val {
@@ -819,19 +959,31 @@ impl Lexer {
                         signed: false,
                         base: IntegerBase::Unbased,
                     }),
-                    Span::new(crate::base::FileId::INVALID, 0, 0),
+                    Span::new(file_id, token_start, end),
                 );
                 Some((token, 2))
             }
 
             // 空基指示符: ' 后无字符 (错误，但返回 Quote)
-            _ => Some((
-                Token::new(
-                    TokenKind::Quote,
-                    Span::new(crate::base::FileId::INVALID, 0, 0),
-                ),
-                1,
-            )),
+            _ => {
+                let token_start = byte_offset
+                    + chars[..start]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
+                let end = token_start
+                    + chars[start..start + 1]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
+                Some((
+                    Token::new(
+                        TokenKind::Quote,
+                        Span::new(file_id, token_start, end),
+                    ),
+                    1,
+                ))
+            }
         }
     }
 
@@ -843,6 +995,8 @@ impl Lexer {
         &mut self,
         chars: &[char],
         start: usize,
+        file_id: FileId,
+        byte_offset: usize,
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
         let ch = chars[start];
@@ -917,12 +1071,22 @@ impl Lexer {
                             len += 1;
                         }
                         let comment = String::new();
+                        let token_start = byte_offset
+                            + chars[..start]
+                                .iter()
+                                .map(|c| c.len_utf8())
+                                .sum::<usize>();
+                        let end = token_start
+                            + chars[start..start + len]
+                                .iter()
+                                .map(|c| c.len_utf8())
+                                .sum::<usize>();
                         return Some((
                             Token::new(
                                 TokenKind::Comment(
                                     symbols.strings().intern(&comment),
                                 ),
-                                Span::new(crate::base::FileId::INVALID, 0, 0),
+                                Span::new(file_id, token_start, end),
                             ),
                             len,
                         ));
@@ -949,12 +1113,22 @@ impl Lexer {
                             }
                         }
                         let comment = String::new();
+                        let token_start = byte_offset
+                            + chars[..start]
+                                .iter()
+                                .map(|c| c.len_utf8())
+                                .sum::<usize>();
+                        let end = token_start
+                            + chars[start..start + len]
+                                .iter()
+                                .map(|c| c.len_utf8())
+                                .sum::<usize>();
                         return Some((
                             Token::new(
                                 TokenKind::Comment(
                                     symbols.strings().intern(&comment),
                                 ),
-                                Span::new(crate::base::FileId::INVALID, 0, 0),
+                                Span::new(file_id, token_start, end),
                             ),
                             len,
                         ));
@@ -1002,14 +1176,20 @@ impl Lexer {
                                     chars[start..start + len].iter().collect();
                                 let sym = symbols
                                     .create_symbol(&name, SymbolKind::Variable);
+                                let token_start = byte_offset
+                                    + chars[..start]
+                                        .iter()
+                                        .map(|c| c.len_utf8())
+                                        .sum::<usize>();
+                                let end = token_start
+                                    + chars[start..start + len]
+                                        .iter()
+                                        .map(|c| c.len_utf8())
+                                        .sum::<usize>();
                                 return Some((
                                     Token::new(
                                         TokenKind::SystemName(sym),
-                                        Span::new(
-                                            crate::base::FileId::INVALID,
-                                            0,
-                                            0,
-                                        ),
+                                        Span::new(file_id, token_start, end),
                                     ),
                                     len,
                                 ));
@@ -1021,8 +1201,67 @@ impl Lexer {
             }
         };
 
-        let token =
-            Token::new(kind, Span::new(crate::base::FileId::INVALID, 0, 0));
+        let token_start = byte_offset
+            + chars[..start].iter().map(|c| c.len_utf8()).sum::<usize>();
+        let end = token_start
+            + chars[start..start + len]
+                .iter()
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
+        let token = Token::new(kind, Span::new(file_id, token_start, end));
         Some((token, len))
+    }
+
+    /// 从 &str 的起始位置解析单个 token
+    ///
+    /// 语义完全等价于：
+    /// ```ignore
+    /// let chars: Vec<char> = text.chars().collect();
+    /// self.tokenize_single_token(&chars, 0, symbols)
+    /// ```
+    /// 但不分配 Vec<char>
+    pub fn tokenize_single_token_from_str(
+        &mut self,
+        text: &str,
+        file_id: FileId,
+        byte_offset: usize,
+        symbols: &mut SymbolPool,
+    ) -> Option<(Token, usize)> {
+        if text.is_empty() {
+            return None;
+        }
+
+        let mut iter = text.chars();
+        let start_len = text.len();
+
+        // 跳过空白
+        while let Some(c) = iter.clone().next() {
+            if !c.is_whitespace() {
+                break;
+            }
+            iter.next();
+        }
+
+        // 现在 iter 停在第一个非空白字符
+        let remaining_len = iter.as_str().len();
+        let consumed_bytes = start_len - remaining_len;
+
+        if consumed_bytes == text.len() {
+            return None; // 全是空白
+        }
+
+        // 把剩余部分再转成 Vec<char>（只转一次）
+        let chars: Vec<char> = iter.as_str().chars().collect();
+        self.tokenize_single_token(&chars, 0, file_id, byte_offset, symbols)
+            .map(|(tok, consumed_chars)| {
+                // consumed_chars 是 char 数，转成字节数
+                let consumed_bytes = iter
+                    .as_str()
+                    .chars()
+                    .take(consumed_chars)
+                    .map(|c| c.len_utf8())
+                    .sum::<usize>();
+                (tok, consumed_bytes)
+            })
     }
 }

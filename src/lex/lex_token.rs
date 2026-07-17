@@ -4,10 +4,10 @@ use crate::base::{FileId, FileMgr, Span, SymbolPool};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::LexError;
 use crate::lex::lexer::Lexer;
-use crate::lex::preprocessor::{MacroCall, Preprocessor, PreprocessResult};
+use crate::lex::preprocessor::{MacroCall, PreprocessResult, Preprocessor};
 use crate::lex::token::{Token, TokenKind};
 use std::collections::VecDeque;
-use std::path::{PathBuf};
+use std::path::PathBuf;
 
 // ========================================================================
 // LexToken
@@ -78,25 +78,14 @@ impl<'a> LexToken<'a> {
 
         while self.current_pos < self.current_text.len() {
             let remaining = &self.current_text[self.current_pos..];
-            let chars: Vec<char> = remaining.chars().collect();
-
-            if chars.is_empty() {
-                break;
-            }
-
-            let mut skip = 0;
-            while skip < chars.len() && chars[skip].is_whitespace() {
-                skip += 1;
-            }
-            if skip > 0 {
-                self.current_pos += skip;
-                if self.current_pos >= self.current_text.len() {
-                    break;
-                }
-                continue;
-            }
-
-            if let Some((token, consumed)) = self.lexer.tokenize_single_token(&chars, 0, self.symbols) {
+            if let Some((token, consumed)) =
+                self.lexer.tokenize_single_token_from_str(
+                    remaining,
+                    self.stream.file_id(),
+                    self.stream.pos(),
+                    self.symbols,
+                )
+            {
                 self.current_pos += consumed;
                 return Some(Ok(token));
             } else {
@@ -124,37 +113,40 @@ impl<'a> LexToken<'a> {
         }
 
         // 队列空了，从 Preprocessor 拉下一段
-        match self.preprocessor.next(&mut self.stream, self.symbols) {
-            PreprocessResult::Text(text, _span) => {
-                self.current_text = text;
-                self.current_pos = 0;
-                self.next_token()
-            }
-            PreprocessResult::MacroCall(call) => {
-                self.handle_macro_call(call);
-                self.load_next_text()
-            }
-            PreprocessResult::Include(path, span) => {
-                self.handle_include(path, span);
-                self.load_next_text()
-            }
-            PreprocessResult::MacroDef
-            | PreprocessResult::IfdefStart
-            | PreprocessResult::IfdefEnd => {
-                // 不产生 token，继续
-                self.load_next_text()
-            },
-            PreprocessResult::Eof => {
-                // 尝试恢复 include 文件
-                if self.check_include_eof() {
-                    return self.load_next_text();
+        loop {
+            match self.preprocessor.next(&mut self.stream, self.symbols) {
+                PreprocessResult::Text(text, _span) => {
+                    self.current_text = text;
+                    self.current_pos = 0;
+                    return self.next_token();
                 }
-                self.eof = true;
-                Some(Ok(Token::eof()))
-            }
-            PreprocessResult::Error(err) => {
-                self.errors.push(err.clone());
-                Some(Err(err))
+                PreprocessResult::MacroCall(call) => {
+                    self.handle_macro_call(call);
+                    continue;
+                }
+                PreprocessResult::Include(path, span) => {
+                    self.handle_include(path, span);
+                    continue;
+                }
+                PreprocessResult::MacroDef
+                | PreprocessResult::IfdefStart
+                | PreprocessResult::IfdefEnd => {
+                    continue;
+                }
+                PreprocessResult::Eof => {
+                    if self.check_include_eof() {
+                        continue;
+                    }
+                    self.eof = true;
+                    return Some(Ok(Token::eof(
+                        self.stream.current_file(),
+                        self.stream.pos(),
+                    )));
+                }
+                PreprocessResult::Error(err) => {
+                    self.errors.push(err.clone());
+                    return Some(Err(err));
+                }
             }
         }
     }
@@ -164,9 +156,8 @@ impl<'a> LexToken<'a> {
 
         // 先把“当前文本剩余部分”入队
         if self.current_pos < self.current_text.len() {
-            let remaining = self.current_text[self.current_pos..]
-                .trim()
-                .to_string();
+            let remaining =
+                self.current_text[self.current_pos..].trim().to_string();
             if !remaining.is_empty() {
                 self.text_queue.push_back(remaining);
             }
@@ -192,7 +183,8 @@ impl<'a> LexToken<'a> {
         // 解析路径
         let resolved_path = if path.is_absolute() {
             path
-        } else if let Some(current_dir) = current_path.and_then(|p| p.parent()) {
+        } else if let Some(current_dir) = current_path.and_then(|p| p.parent())
+        {
             current_dir.join(&path)
         } else {
             path
@@ -242,23 +234,25 @@ impl<'a> LexToken<'a> {
         self.stream.switch_file(self.file_mgr, new_file_id);
         self.current_pos = 0;
         self.current_text.clear();
-        self.text_queue.clear();
+        self.token_buffer.clear();
+        // self.text_queue.clear();
     }
 
     /// 检查并恢复 include 文件
     fn check_include_eof(&mut self) -> bool {
-        if self.stream.is_eof() {
-            // 恢复之前的文件
-            if let Some(entry) = self.file_stack.pop() {
-                self.stream.switch_file(self.file_mgr, entry.file_id);
-                self.stream.set_pos(entry.pos);
-                self.stream.set_line(entry.line);
-                self.stream.set_col(entry.col);
-                self.text_queue = entry.text_queue;
-                self.current_text = entry.current_text;
-                self.current_pos = entry.current_pos;
-                return true; // 恢复了文件，继续处理
-            }
+        if !self.stream.is_eof() {
+            return false;
+        }
+        // 恢复之前的文件
+        if let Some(entry) = self.file_stack.pop() {
+            self.stream.switch_file(self.file_mgr, entry.file_id);
+            self.stream.set_pos(entry.pos);
+            self.stream.set_line(entry.line);
+            self.stream.set_col(entry.col);
+            self.text_queue = entry.text_queue;
+            self.current_text = entry.current_text;
+            self.current_pos = entry.current_pos;
+            return true; // 恢复了文件，继续处理
         }
         false
     }
@@ -281,10 +275,7 @@ impl<'a> LexToken<'a> {
 // ============================================================================
 
 impl Token {
-    pub fn eof() -> Self {
-        Token::new(
-            TokenKind::Eof,
-            Span::new(crate::base::FileId::INVALID, 0, 0),
-        )
+    pub fn eof(file_id: FileId, pos: usize) -> Self {
+        Token::new(TokenKind::Eof, Span::new(file_id, pos, pos))
     }
 }

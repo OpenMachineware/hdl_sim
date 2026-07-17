@@ -425,6 +425,18 @@ pub enum Trivia {
 
 impl Token {
     pub fn new(kind: TokenKind, span: Span) -> Self {
+        #[cfg(debug_assertions)]
+        {
+            let start = span.start;
+            let end = span.end;
+            debug_assert!(
+                start < end,
+                "Token Span invalid: start({}) >= end({}), kind = {:?}",
+                start,
+                end,
+                kind
+            );
+        }
         Token {
             kind,
             span,
