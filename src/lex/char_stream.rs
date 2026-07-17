@@ -8,8 +8,7 @@ use std::ops::Range;
 // ============================================================================
 
 /// 字符流 - 提供对源文件的零拷贝字符访问
-pub struct CharStream<'a> {
-    file_mgr: &'a FileMgr,
+pub struct CharStream {
     current_file: FileId,
     /// 当前读取位置 (字节偏移)
     pos: usize,
@@ -17,6 +16,7 @@ pub struct CharStream<'a> {
     line: usize,
     /// 当前列号 (0-based)
     col: usize,
+    content: String, // 直接持有文件内容
     /// 宏展开映射: 展开后位置 → 原始位置
     expansion_map: Vec<ExpansionEntry>,
 }
@@ -32,32 +32,64 @@ pub struct ExpansionEntry {
     pub macro_def_span: Span,
 }
 
-impl<'a> CharStream<'a> {
-    pub fn new(file_mgr: &'a FileMgr, file_id: FileId) -> Self {
+impl CharStream {
+    pub fn new(file_mgr: &FileMgr, file_id: FileId) -> Self {
+        let content = file_mgr.get_content(file_id).unwrap_or("").to_string();
         CharStream {
-            file_mgr,
             current_file: file_id,
             pos: 0,
             line: 0,
             col: 0,
+            content,
             expansion_map: Vec::new(),
         }
     }
 
-    pub fn file_mgr(&self) -> &FileMgr {
-        self.file_mgr
+    pub fn file_id(&self) -> FileId {
+        self.current_file
+    }
+
+    pub fn current_file(&self) -> FileId {
+        self.current_file
+    }
+
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub fn set_pos(&mut self, pos: usize) {
+        self.pos = pos;
+    }
+
+    pub fn line(&self) -> usize {
+        self.line
+    }
+
+    pub fn set_line(&mut self, line: usize) {
+        self.line = line;
+    }
+
+    pub fn col(&self) -> usize {
+        self.col
+    }
+
+    pub fn set_col(&mut self, col: usize) {
+        self.col = col;
+    }
+
+    /// 获取当前文件内容
+    pub fn get_content(&self) -> Option<&str> {
+        Some(&self.content)
     }
 
     /// 获取当前字符 (不移动位置)
     pub fn peek_char(&self) -> Option<char> {
-        let content = self.file_mgr.get_content(self.current_file)?;
-        content[self.pos..].chars().next()
+        self.content[self.pos..].chars().next()
     }
 
     /// 获取当前字符并前进
     pub fn next_char(&mut self) -> Option<char> {
-        let content = self.file_mgr.get_content(self.current_file)?;
-        let ch = content[self.pos..].chars().next()?;
+        let ch = self.content[self.pos..].chars().next()?;
         if ch == '\n' {
             self.line += 1;
             self.col = 0;
@@ -70,24 +102,22 @@ impl<'a> CharStream<'a> {
 
     /// 向前看 N 个字符
     pub fn lookahead(&self, n: usize) -> Option<char> {
-        let content = self.file_mgr.get_content(self.current_file)?;
         let mut idx = self.pos;
         for _ in 0..n {
-            let ch = content[idx..].chars().next()?;
+            let ch = self.content[idx..].chars().next()?;
             idx += ch.len_utf8();
         }
-        content[idx..].chars().next()
+        self.content[idx..].chars().next()
     }
 
     /// 查看当前偏移后的字符（不消耗）
     pub fn peek_char_at(&self, offset: usize) -> Option<char> {
-        let content = self.file_mgr.get_content(self.current_file)?;
         let mut idx = self.pos;
         for _ in 0..offset {
-            let ch = content[idx..].chars().next()?;
+            let ch = self.content[idx..].chars().next()?;
             idx += ch.len_utf8();
         }
-        content[idx..].chars().next()
+        self.content[idx..].chars().next()
     }
 
     /// 获取当前位置的 Span
@@ -127,8 +157,9 @@ impl<'a> CharStream<'a> {
     }
 
     /// 切换文件 (处理 `include)
-    pub fn switch_file(&mut self, file_id: FileId) {
+    pub fn switch_file(&mut self, file_mgr: &FileMgr, file_id: FileId) {
         self.current_file = file_id;
+        self.content = file_mgr.get_content(file_id).unwrap_or("").to_string();
         self.pos = 0;
         self.line = 0;
         self.col = 0;
@@ -136,37 +167,7 @@ impl<'a> CharStream<'a> {
 
     /// 检查是否到达文件末尾
     pub fn is_eof(&self) -> bool {
-        self.pos
-            >= self
-                .file_mgr
-                .get_content(self.current_file)
-                .map_or(0, |c| c.len())
-    }
-
-    /// 获取当前位置 (字节偏移)
-    pub fn pos(&self) -> usize {
-        self.pos
-    }
-
-    #[allow(dead_code)]
-    /// 设置当前位置（仅 Preprocessor 内部使用）
-    pub(crate) fn set_pos(&mut self, pos: usize) {
-        self.pos = pos;
-    }
-
-    /// 获取当前行号
-    pub fn line(&self) -> usize {
-        self.line
-    }
-
-    /// 获取当前列号
-    pub fn col(&self) -> usize {
-        self.col
-    }
-
-    /// 获取当前文件 ID
-    pub fn file_id(&self) -> FileId {
-        self.current_file
+        self.pos >= self.content.len()
     }
 
     /// 跳过空格
@@ -178,11 +179,6 @@ impl<'a> CharStream<'a> {
                 break;
             }
         }
-    }
-
-    /// 获取当前文件内容
-    pub fn get_content(&self) -> Option<&str> {
-        self.file_mgr.get_content(self.current_file)
     }
 }
 
