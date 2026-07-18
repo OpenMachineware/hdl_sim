@@ -21,10 +21,8 @@ where
         path_to_id.insert(PathBuf::from(path), id);
     }
 
-    let file_id = fm.add_memory_file(
-        PathBuf::from("test.sv"),
-        source.to_string(),
-    );
+    let file_id =
+        fm.add_memory_file(PathBuf::from("test.sv"), source.to_string());
 
     let mut symbols = SymbolPool::new(&mut strings);
     let repo = fm.repo();
