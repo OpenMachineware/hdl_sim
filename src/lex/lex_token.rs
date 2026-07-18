@@ -48,7 +48,7 @@ impl<'a> LexToken<'a> {
     ) -> Self {
         // CharStream 只借用不可变的 file_mgr
         let stream = CharStream::new(file_mgr, file_id);
-        let preprocessor = Preprocessor::new(include_paths);
+        let preprocessor = Preprocessor::new(file_id, include_paths);
         let lexer = Lexer::new();
 
         LexToken {
@@ -72,6 +72,10 @@ impl<'a> LexToken<'a> {
     // ========================================================================
 
     pub fn next_token(&mut self) -> Option<Result<Token, LexError>> {
+        if self.eof {
+            return None;
+        }
+
         if let Some(token) = self.token_buffer.pop() {
             return Some(Ok(token));
         }
@@ -122,7 +126,11 @@ impl<'a> LexToken<'a> {
 
         // 队列空了，从 Preprocessor 拉下一段
         loop {
-            match self.preprocessor.next(&mut self.stream, self.symbols) {
+            match self.preprocessor.next(
+                &self.file_mgr,
+                &mut self.stream,
+                self.symbols,
+            ) {
                 PreprocessResult::Text(text, _span) => {
                     self.current_text = text;
                     self.current_pos = 0;

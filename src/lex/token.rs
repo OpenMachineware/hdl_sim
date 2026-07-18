@@ -430,7 +430,7 @@ impl Token {
             let start = span.start;
             let end = span.end;
             debug_assert!(
-                start < end,
+                start < end || kind == TokenKind::Eof,
                 "Token Span invalid: start({}) >= end({}), kind = {:?}",
                 start,
                 end,

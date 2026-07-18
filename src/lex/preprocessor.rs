@@ -10,6 +10,8 @@
 //! - 其他: `celldefine, `endcelldefine, `unconnected_drive, `nounconnected_drive, `pragma, `line
 //! - 宏展开: 完整参数替换 + 嵌套宏递归展开
 
+use crate::FileMgr;
+use crate::base::FileId;
 use crate::base::{Span, SymbolId, SymbolKind, SymbolPool};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::LexError;
@@ -98,10 +100,12 @@ pub struct Preprocessor {
     pub unconnected_drive: Option<String>,
     /// 正在展开的宏（防止递归展开）
     expanding: RefCell<FxHashSet<SymbolId>>,
+
+    current_file: FileId,
 }
 
 impl Preprocessor {
-    pub fn new(include_paths: Vec<PathBuf>) -> Self {
+    pub fn new(current_file: FileId, include_paths: Vec<PathBuf>) -> Self {
         Preprocessor {
             macros: FxHashMap::default(),
             ifdef_stack: Vec::new(),
@@ -113,6 +117,7 @@ impl Preprocessor {
             default_nettype: None,
             in_celldefine: false,
             unconnected_drive: None,
+            current_file,
         }
     }
 
@@ -122,6 +127,7 @@ impl Preprocessor {
 
     pub fn next(
         &mut self,
+        fm: &FileMgr,
         stream: &mut CharStream,
         symbols: &mut SymbolPool,
     ) -> PreprocessResult {
@@ -133,7 +139,7 @@ impl Preprocessor {
         if stream.peek_char() == Some('`') {
             // Directive handlers are responsible for consuming the line end.
             // After they return, stream.pos() is already at the next line.
-            return self.handle_directive(stream, symbols);
+            return self.handle_directive(fm, stream, symbols);
         }
 
         let start = stream.pos();
@@ -156,6 +162,7 @@ impl Preprocessor {
 
     fn handle_directive(
         &mut self,
+        fm: &FileMgr,
         stream: &mut CharStream,
         symbols: &mut SymbolPool,
     ) -> PreprocessResult {
@@ -177,7 +184,7 @@ impl Preprocessor {
             "endif" => self.handle_endif(stream, span),
 
             // 包含文件
-            "include" => self.handle_include(stream, span),
+            "include" => self.handle_include(fm, stream, span),
 
             // 编译器指令
             "timescale" => self.handle_timescale(stream, span),
@@ -375,16 +382,24 @@ impl Preprocessor {
 
     fn handle_include(
         &mut self,
+        fm: &FileMgr,
         stream: &mut CharStream,
         span: Span,
     ) -> PreprocessResult {
+        // 如果不在活跃分支（在 `ifdef 0 里），跳过整行，返回空
         if !self.active {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
 
-        let filename = if stream.peek_char() == Some('"') {
+        // 跳过 `include 后面的空白
+        while matches!(stream.peek_char(), Some(' ') | Some('\t')) {
             stream.next_char();
+        }
+
+        // ---- 提取文件名 ----
+        let filename = if stream.peek_char() == Some('"') {
+            stream.next_char(); // 跳过开头的 "
             let start = stream.pos();
             while let Some(ch) = stream.peek_char() {
                 if ch == '"' {
@@ -393,23 +408,31 @@ impl Preprocessor {
                 stream.next_char();
             }
             let end = stream.pos();
-            stream.next_char();
-            self.get_text(stream, start, end)
+            stream.next_char(); // 跳过结尾的 "
+            self.get_text(stream, start, end).trim().to_string()
         } else {
-            self.read_identifier(stream)
+            // `include <system_file> 形式或裸标识符
+            self.read_identifier(stream).trim().to_string()
         };
 
+        // ---- 跳过行尾（包括 \ 续行）----
         self.skip_to_line_end(stream);
 
-        if let Some(path) = self.find_include_file(&filename) {
-            PreprocessResult::Include(path, span)
-        } else {
-            PreprocessResult::Error(LexError::new(
+        // ---- 找文件 ----
+        let found_path = self.find_include_file(fm, &filename, stream);
+
+        match found_path {
+            Some(path) => PreprocessResult::Include(path, span),
+            None => PreprocessResult::Error(LexError::new(
                 crate::lex::error::LexErrorKind::IncludeFileNotFound {
-                    path: filename,
+                    path: format!(
+                        "{}: {}",
+                        filename,
+                        std::io::Error::last_os_error()
+                    ),
                 },
                 span,
-            ))
+            )),
         }
     }
 
@@ -799,17 +822,31 @@ impl Preprocessor {
         String::new()
     }
 
-    fn find_include_file(&self, filename: &str) -> Option<PathBuf> {
-        let path = Path::new(filename);
-        if path.is_absolute() && path.exists() {
-            return Some(path.to_path_buf());
+    fn find_include_file(
+        &self,
+        fm: &FileMgr,
+        filename: &str,
+        _stream: &CharStream,
+    ) -> Option<PathBuf> {
+        // 相对当前文件所在目录
+        let base = fm
+            .get_file(self.current_file)?
+            .full_path()
+            .parent()
+            .unwrap_or_else(|| Path::new("."));
+        let candidate = base.join(filename);
+        if candidate.is_file() {
+            return Some(candidate);
         }
-        for include_path in &self.include_paths {
-            let full_path = include_path.join(filename);
-            if full_path.exists() {
-                return Some(full_path);
+
+        // 遍历 include_paths（-I 指定的搜索路径）
+        for dir in &self.include_paths {
+            let candidate = dir.join(filename);
+            if candidate.is_file() {
+                return Some(candidate);
             }
         }
+
         None
     }
 
