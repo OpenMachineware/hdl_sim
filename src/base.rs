@@ -20,7 +20,6 @@ pub use diagnostics::{
 };
 pub use file_mgr::{FileId, FileMgr};
 pub use file_repo::{FileContent, FileRepo};
-pub use logger::{LogLevel, Logger};
 pub use span::{DUMMY_SPAN, Span, Spanned};
 pub use string_pool::{StringId, StringPool};
 pub use symbol_pool::{SymbolData, SymbolId, SymbolKind, SymbolPool};

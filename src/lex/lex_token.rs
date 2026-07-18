@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 // ========================================================================
-// LexToken —— file_mgr 删掉，repo 加上，pending_include 加上
+// LexToken
 // ========================================================================
 pub struct LexToken<'a> {
     stream: CharStream<'a>,
