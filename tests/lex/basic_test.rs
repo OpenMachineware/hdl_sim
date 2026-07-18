@@ -15,7 +15,7 @@ module top;
 endmodule
 "#;
 
-    with_lexer(src, vec![], |lt| {
+    with_lexer(src, &[], |lt| {
         let tokens = Tokens::collect(lt);
         tokens.assert_no_errors();
         tokens.assert_last_is_eof();

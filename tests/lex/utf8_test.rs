@@ -12,7 +12,7 @@ module 顶层;
     end
 endmodule
 "#;
-    with_lexer(src, vec![], |lt| {
+    with_lexer(src, &[], |lt| {
         let tokens = Tokens::collect(lt);
         tokens.assert_no_errors();
         tokens.assert_last_is_eof();
@@ -22,7 +22,7 @@ endmodule
 #[test]
 fn test_utf8_multibyte_boundary() {
     let src = "reg [7:0] 数据 = \"😄\";";
-    with_lexer(src, vec![], |lt| {
+    with_lexer(src, &[], |lt| {
         let tokens = Tokens::collect(lt);
         tokens.assert_no_errors();
         tokens.assert_last_is_eof();

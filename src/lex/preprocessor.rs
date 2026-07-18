@@ -81,6 +81,7 @@ pub enum PreprocessResult {
 pub struct Preprocessor<'a> {
     macros: FxHashMap<SymbolId, MacroDef>,
     ifdef_stack: Vec<IfdefStackEntry>,
+    #[allow(dead_code)]
     include_paths: Vec<PathBuf>,
     active: bool,
     max_expand_depth: usize,
@@ -91,7 +92,9 @@ pub struct Preprocessor<'a> {
     pub unconnected_drive: Option<String>,
     /// 正在展开的宏（防止递归展开）
     expanding: RefCell<FxHashSet<SymbolId>>,
+    #[allow(dead_code)]
     current_file: FileId,
+    #[allow(dead_code)]
     repo: &'a FileRepo, // 只读仓库
 }
 
@@ -125,6 +128,7 @@ impl<'a> Preprocessor<'a> {
         stream: &mut CharStream<'a>,
         symbols: &mut SymbolPool<'a>,
     ) -> PreprocessResult {
+        // log_info!("[PP_NEXT] ENTER pos={}", stream.pos());
         stream.skip_whitespace();
         if stream.is_eof() {
             return PreprocessResult::Eof;
@@ -364,20 +368,8 @@ impl<'a> Preprocessor<'a> {
         };
         self.skip_to_line_end(stream);
 
-        let found_path = self.find_include_file(&filename);
-        match found_path {
-            Some(path) => PreprocessResult::Include(path, span),
-            None => PreprocessResult::Error(LexError::new(
-                crate::lex::error::LexErrorKind::IncludeFileNotFound {
-                    path: format!(
-                        "{}: {}",
-                        filename,
-                        std::io::Error::last_os_error()
-                    ),
-                },
-                span,
-            )),
-        }
+        // 不再调 find_include_file，直接把文件名交给外面
+        PreprocessResult::Include(PathBuf::from(filename), span)
     }
 
     // ========================================================================
@@ -709,6 +701,7 @@ impl<'a> Preprocessor<'a> {
     // ========================================================================
     // find_include_file
     // ========================================================================
+    #[allow(dead_code)]
     fn find_include_file(&self, filename: &str) -> Option<PathBuf> {
         let base = self
             .repo

@@ -1,11 +1,10 @@
 //! LexToken - 词法分析主控制器
-use crate::base::{FileId, FileMgr, FileRepo, Span, SymbolPool};
+use crate::base::{FileId, FileRepo, Span, SymbolPool};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::LexError;
 use crate::lex::lexer::Lexer;
 use crate::lex::preprocessor::{MacroCall, PreprocessResult, Preprocessor};
 use crate::lex::token::{Token, TokenKind};
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
@@ -13,8 +12,6 @@ use std::path::PathBuf;
 // LexToken
 // ========================================================================
 pub struct LexToken<'a> {
-    #[allow(dead_code)]
-    file_mgr: &'a RefCell<FileMgr>,
     stream: CharStream<'a>,
     preprocessor: Preprocessor<'a>,
     lexer: Lexer,
@@ -43,8 +40,6 @@ struct FileStackEntry {
 
 impl<'a> LexToken<'a> {
     pub fn new(
-        // 存下来，给 push_include_file 里 borrow_mut 用
-        file_mgr: &'a RefCell<FileMgr>,
         repo: &'a FileRepo, // 给 CharStream 用
         file_id: FileId,
         symbols: &'a mut SymbolPool<'a>,
@@ -54,7 +49,6 @@ impl<'a> LexToken<'a> {
         let preprocessor = Preprocessor::new(repo, file_id, include_paths);
         let lexer = Lexer::new();
         LexToken {
-            file_mgr,
             stream,
             preprocessor,
             lexer,
@@ -119,10 +113,10 @@ impl<'a> LexToken<'a> {
         }
         loop {
             match self.preprocessor.next(&mut self.stream, self.symbols) {
+                #[allow(unused_variables)]
                 PreprocessResult::Text(text, span) => {
                     self.current_text = text;
                     self.current_pos = 0;
-                    self.stream.set_pos(span.start);
                     return self.next_token();
                 }
                 PreprocessResult::MacroCall(call) => {
@@ -131,7 +125,7 @@ impl<'a> LexToken<'a> {
                 }
                 PreprocessResult::Include(path, span) => {
                     self.pending_include = Some((path, span));
-                    continue;
+                    return None;
                 }
                 PreprocessResult::MacroDef
                 | PreprocessResult::IfdefStart
@@ -223,6 +217,14 @@ impl<'a> LexToken<'a> {
     }
     pub fn is_eof(&self) -> bool {
         self.eof
+    }
+
+    pub fn pending_include(&self) -> Option<&(PathBuf, Span)> {
+        self.pending_include.as_ref()
+    }
+
+    pub fn clear_pending_include(&mut self) {
+        self.pending_include = None;
     }
 }
 
