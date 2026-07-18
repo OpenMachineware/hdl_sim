@@ -5,6 +5,7 @@ use crate::lex::error::LexError;
 use crate::lex::lexer::Lexer;
 use crate::lex::preprocessor::{MacroCall, PreprocessResult, Preprocessor};
 use crate::lex::token::{Token, TokenKind};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
@@ -12,6 +13,8 @@ use std::path::PathBuf;
 // LexToken
 // ========================================================================
 pub struct LexToken<'a> {
+    #[allow(dead_code)]
+    file_mgr: &'a RefCell<FileMgr>,
     stream: CharStream<'a>,
     preprocessor: Preprocessor<'a>,
     lexer: Lexer,
@@ -40,7 +43,9 @@ struct FileStackEntry {
 
 impl<'a> LexToken<'a> {
     pub fn new(
-        repo: &'a FileRepo,
+        // 存下来，给 push_include_file 里 borrow_mut 用
+        file_mgr: &'a RefCell<FileMgr>,
+        repo: &'a FileRepo, // 给 CharStream 用
         file_id: FileId,
         symbols: &'a mut SymbolPool<'a>,
         include_paths: Vec<PathBuf>,
@@ -49,6 +54,7 @@ impl<'a> LexToken<'a> {
         let preprocessor = Preprocessor::new(repo, file_id, include_paths);
         let lexer = Lexer::new();
         LexToken {
+            file_mgr,
             stream,
             preprocessor,
             lexer,
@@ -113,9 +119,10 @@ impl<'a> LexToken<'a> {
         }
         loop {
             match self.preprocessor.next(&mut self.stream, self.symbols) {
-                PreprocessResult::Text(text, _span) => {
+                PreprocessResult::Text(text, span) => {
                     self.current_text = text;
                     self.current_pos = 0;
+                    self.stream.set_pos(span.start);
                     return self.next_token();
                 }
                 PreprocessResult::MacroCall(call) => {
@@ -169,13 +176,7 @@ impl<'a> LexToken<'a> {
     }
 
     /// 外层读完文件、注册到 FileMgr 后，调用这个切换 stream
-    pub fn push_include_file(
-        &mut self,
-        file_mgr: &mut FileMgr,
-        path: PathBuf,
-        content: String,
-    ) {
-        let new_file_id = file_mgr.add_memory_file(path, content);
+    pub fn push_include_file(&mut self, new_file_id: FileId) {
         let entry = FileStackEntry {
             file_id: self.stream.current_file(),
             pos: self.stream.pos(),
@@ -210,6 +211,10 @@ impl<'a> LexToken<'a> {
         false
     }
 
+    pub fn current_file_id(&self) -> FileId {
+        self.stream.current_file()
+    }
+
     pub fn errors(&self) -> &[LexError] {
         &self.errors
     }
@@ -224,5 +229,12 @@ impl<'a> LexToken<'a> {
 impl Token {
     pub fn eof(file_id: FileId, pos: usize) -> Self {
         Token::new(TokenKind::Eof, Span::new(file_id, pos, pos))
+    }
+
+    pub fn has_valid_span(&self) -> bool {
+        match self.kind {
+            TokenKind::Eof => true, // EOF 允许零长度
+            _ => self.span.start < self.span.end,
+        }
     }
 }

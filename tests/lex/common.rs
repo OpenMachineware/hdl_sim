@@ -4,25 +4,49 @@ use hdlsim::base::{DroplessArena, FileMgr, StringPool, SymbolPool};
 use hdlsim::lex::LexToken;
 use hdlsim::lex::error::LexError;
 use hdlsim::lex::token::{Token, TokenKind};
+use std::cell::RefCell;
 use std::path::PathBuf;
 
-/// 闭包模式：把所有东西创建在同一个作用域里，用完就扔
 pub fn with_lexer<F>(source: &str, include_paths: Vec<PathBuf>, mut f: F)
 where
     F: FnMut(&mut LexToken),
 {
     let arena = DroplessArena::new();
     let mut strings = StringPool::new(&arena);
-    let mut fm = FileMgr::new();
+    let fm = RefCell::new(FileMgr::new());
+
+    let file_id = fm
+        .borrow_mut()
+        .add_memory_file(PathBuf::from("test.sv"), source.to_string());
+
     let mut symbols = SymbolPool::new(&mut strings);
-    let file_id = fm.add_memory_file(
-        std::path::PathBuf::from("test.sv"),
-        source.to_string(),
-    );
-    let mut lt = LexToken::new(&mut fm, file_id, &mut symbols, include_paths);
-    f(&mut lt);
+    let fm_ref = fm.borrow();
+    let repo = fm_ref.repo();
+    let mut lt = LexToken::new(&fm, repo, file_id, &mut symbols, include_paths);
+
+    loop {
+        f(&mut lt);
+        if let Some((path, _span)) = lt.take_pending_include() {
+            let base = repo
+                .get_path(lt.current_file_id())
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let resolved =
+                if path.is_absolute() { path } else { base.join(&path) };
+            let content =
+                std::fs::read_to_string(&resolved).unwrap_or_else(|e| {
+                    panic!("include failed {:?}: {}", resolved, e)
+                });
+            let new_id = fm.borrow_mut().add_memory_file(resolved, content);
+            lt.push_include_file(new_id);
+        } else {
+            break;
+        }
+    }
 }
 
+// Tokens 部分完全不变
 #[derive(Debug)]
 pub struct Tokens {
     pub tokens: Vec<Result<Token, LexError>>,

@@ -27,11 +27,9 @@ fn test_utf8_multibyte_boundary() {
         tokens.assert_no_errors();
         tokens.assert_last_is_eof();
 
-        let spans_ok = tokens
-            .tokens
-            .iter()
+        let spans_ok = tokens.tokens.iter()
             .filter_map(|t| t.as_ref().ok())
-            .all(|t| t.span.start < t.span.end);
+            .all(|t| t.has_valid_span());
 
         assert!(spans_ok, "Span invariant broken with UTF-8");
     });
