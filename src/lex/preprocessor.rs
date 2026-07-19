@@ -15,7 +15,6 @@ use crate::lex::error::LexError;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-// use crate::log_info;
 
 // ============================================================================
 // 宏定义
@@ -202,26 +201,28 @@ impl<'a> Preprocessor<'a> {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
+
+        stream.skip_whitespace();
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
         let mut params = Vec::new();
+
         if stream.peek_char() == Some('(') {
-            stream.next_char();
+            stream.next_char(); // 吃掉 '('
             while let Some(ch) = stream.peek_char() {
                 if ch == ')' {
+                    stream.next_char();
                     break;
                 }
+                stream.skip_whitespace();
                 let param = self.read_identifier(stream);
-                params
-                    .push(symbols.create_symbol(&param, SymbolKind::Variable));
+                params.push(symbols.create_symbol(&param, SymbolKind::Variable));
                 if stream.peek_char() == Some(',') {
                     stream.next_char();
                 }
             }
-            if stream.peek_char() == Some(')') {
-                stream.next_char();
-            }
         }
+
         let name_id = symbols.get_name_id(sym).unwrap();
         let body = self.read_to_line_end(stream);
         self.macros.insert(name_id, MacroDef { name: sym, body, params, span });
@@ -556,15 +557,20 @@ impl<'a> Preprocessor<'a> {
         call: &MacroCall,
         symbols: &mut SymbolPool<'a>,
     ) -> String {
-        let mut expanding = self.expanding.borrow_mut();
-        if expanding.contains(&call.name) {
-            return format!("`{}", symbols.get_name(call.name));
+        // ── 检查递归（用完立即 drop）──
+        {
+            let expanding = self.expanding.borrow_mut();
+            if expanding.contains(&call.name) {
+                return format!("`{}", symbols.get_name(call.name));
+            }
         }
+
         let name_id = symbols.get_name_id(call.name).unwrap();
         let def = match self.macros.get(&name_id) {
             Some(d) => d,
             None => return format!("`{}", symbols.get_name(call.name)),
         };
+
         let mut replacements = FxHashMap::default();
         for (i, param) in def.params.iter().enumerate() {
             if i < call.args.len() {
@@ -573,6 +579,7 @@ impl<'a> Preprocessor<'a> {
                     .insert(param_name.to_string(), call.args[i].clone());
             }
         }
+
         let mut result = def.body.clone();
         for (param, value) in &replacements {
             result = result.replace(&format!("`{}", param), value);
@@ -584,7 +591,13 @@ impl<'a> Preprocessor<'a> {
                 result = result.replace(&pattern, &format!("\"{}\"", value));
             }
         }
-        expanding.insert(call.name);
+
+        // ── 标记正在展开（用完立即 drop）──
+        {
+            let mut expanding = self.expanding.borrow_mut();
+            expanding.insert(call.name);
+        }
+
         let mut depth = 0;
         while depth < self.max_expand_depth {
             if let Some(nested_name) = self.find_macro_in_text(&result) {
@@ -608,7 +621,13 @@ impl<'a> Preprocessor<'a> {
             }
             break;
         }
-        expanding.remove(&call.name);
+        // ── 清理标记 ──
+
+        {
+            let mut expanding = self.expanding.borrow_mut();
+            expanding.remove(&call.name);
+        }
+
         result
     }
 
@@ -666,6 +685,11 @@ impl<'a> Preprocessor<'a> {
     }
 
     fn read_macro_arg(&self, stream: &mut CharStream<'a>) -> String {
+        // 关键：如果第一个字符是反引号，必须吃掉
+        if stream.peek_char() == Some('`') {
+            stream.next_char();
+        }
+
         let start = stream.pos();
         let mut depth = 0;
         while let Some(ch) = stream.peek_char() {

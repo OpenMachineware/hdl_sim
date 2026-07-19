@@ -1,5 +1,6 @@
 extern crate hdlsim;
 
+use hdlsim::LexErrorKind;
 use super::common::{Tokens, with_lexer};
 
 #[test]
@@ -107,7 +108,16 @@ y = 2;
 
     with_lexer(src, &[("sub.sv", "z = 3;")], |lt, path_to_id| {
         let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
-        tokens.assert_no_errors();
         tokens.assert_last_is_eof();
+
+        // 验证 warning 被记录
+        assert!(
+            tokens.errors.iter().any(|e| matches!(
+                e.kind,
+                LexErrorKind::MacroExpandsToInclude { .. }
+            )),
+            "expected MacroExpandsToInclude warning, got errors: {:?}",
+            tokens.errors
+        );
     });
 }

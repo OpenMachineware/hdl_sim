@@ -7,7 +7,6 @@ use crate::lex::preprocessor::{MacroCall, PreprocessResult, Preprocessor};
 use crate::lex::token::{Token, TokenKind};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-// use crate::log_info;
 
 // ========================================================================
 // LexToken
