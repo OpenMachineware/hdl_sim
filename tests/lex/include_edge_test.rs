@@ -108,16 +108,18 @@ y = 2;
 
     with_lexer(src, &[("sub.sv", "z = 3;")], |lt, path_to_id| {
         let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
-        tokens.assert_last_is_eof();
 
-        // 验证 warning 被记录
+        // 用 Debug，不碰 Display
+        for e in &tokens.errors {
+            eprintln!("{:?}", e);
+        }
+
         assert!(
             tokens.errors.iter().any(|e| matches!(
                 e.kind,
                 LexErrorKind::MacroExpandsToInclude { .. }
             )),
-            "expected MacroExpandsToInclude warning, got errors: {:?}",
-            tokens.errors
+            "expected MacroExpandsToInclude fatal error"
         );
     });
 }

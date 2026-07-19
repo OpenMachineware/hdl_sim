@@ -120,7 +120,12 @@ impl<'a> LexToken<'a> {
                     return self.next_token();
                 }
                 PreprocessResult::MacroCall(call) => {
-                    self.handle_macro_call(call);
+                    if let Err(err) = self.handle_macro_call(call) {
+                        // 把错误存起来，让上层能拿到
+                        self.errors.push(err);
+                        // 立刻停止产生 token
+                        return None;
+                    }
                     continue;
                 }
                 PreprocessResult::Include(path, span) => {
@@ -148,30 +153,38 @@ impl<'a> LexToken<'a> {
         }
     }
 
-    fn handle_macro_call(&mut self, call: MacroCall) {
-        let mut expanded = self.preprocessor.expand_macro(&call, self.symbols);
+    // if expanded.contains("`include") {
+    //     let name = self.symbols.get_name(call.name).to_string();
+    //     let err = LexError::new(
+    //         LexErrorKind::MacroExpandsToInclude { macro_name: name },
+    //         call.span,
+    //     );
+    //     self.errors.push(err);
+    //
+    //     // 从展开结果中剥掉 `include "..." 或 `include <...> 部分
+    //     // 简单做法：按行找 `include，删掉从 `include 到行尾的内容
+    //     let mut cleaned = String::new();
+    //     for line in expanded.lines() {
+    //         if let Some(pos) = line.find("`include") {
+    //             // 保留 `include 之前的部分（如果有），丢弃 include 指令本身
+    //             cleaned.push_str(&line[..pos]);
+    //         } else {
+    //             cleaned.push_str(line);
+    //         }
+    //         cleaned.push('\n');
+    //     }
+    //     expanded = cleaned.trim_end().to_string();
+    // }
+    fn handle_macro_call(&mut self, call: MacroCall) -> Result<(), LexError> {
+        let expanded = self.preprocessor.expand_macro(&call, self.symbols);
+
         // 检测宏展开结果里是否包含 `include 指令
         if expanded.contains("`include") {
             let name = self.symbols.get_name(call.name).to_string();
-            let err = LexError::new(
+            return Err(LexError::new(
                 LexErrorKind::MacroExpandsToInclude { macro_name: name },
                 call.span,
-            );
-            self.errors.push(err);
-
-            // 从展开结果中剥掉 `include "..." 或 `include <...> 部分
-            // 简单做法：按行找 `include，删掉从 `include 到行尾的内容
-            let mut cleaned = String::new();
-            for line in expanded.lines() {
-                if let Some(pos) = line.find("`include") {
-                    // 保留 `include 之前的部分（如果有），丢弃 include 指令本身
-                    cleaned.push_str(&line[..pos]);
-                } else {
-                    cleaned.push_str(line);
-                }
-                cleaned.push('\n');
-            }
-            expanded = cleaned.trim_end().to_string();
+            ));
         }
 
         if self.current_pos < self.current_text.len() {
@@ -184,6 +197,8 @@ impl<'a> LexToken<'a> {
         self.text_queue.push_back(expanded);
         self.current_text.clear();
         self.current_pos = 0;
+
+        Ok(())
     }
 
     // ========================================================================

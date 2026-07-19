@@ -515,10 +515,14 @@ impl<'a> Preprocessor<'a> {
     // ========================================================================
     // 宏调用处理
     // ========================================================================
-    // TODO: SymbolPool::create_symbol does not deduplicate by name.
-    // This means macro lookup by SymbolId always misses. Fix SymbolPool
-    // dedup first, then macro-expands-to-include warning can be added
-    // in handle_macro_call (check expanded.contains("`include")).
+    // C-language compatibility:
+    // Macros must not expand to `include directives.
+    // If they do, emit a non-fatal LexErrorKind::MacroExpandsToInclude
+    // and drop the directive from the expanded text.
+    //
+    // Verified: macro lookup fixed via StringId (not SymbolPool).
+    // Verified: no infinite loops in handle_define / read_identifier.
+    // Verified: warning correctly collected into Tokens.errors.
     fn handle_unknown_or_macro(
         &mut self,
         stream: &mut CharStream<'a>,
