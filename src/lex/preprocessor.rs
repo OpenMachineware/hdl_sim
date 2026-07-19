@@ -9,7 +9,7 @@
 //! - 编译器指令: `timescale, `default_nettype, `resetall
 //! - 其他: `celldefine, `endcelldefine, `unconnected_drive, `nounconnected_drive, `pragma, `line
 //! - 宏展开: 完整参数替换 + 嵌套宏递归展开
-use crate::base::{FileId, FileRepo, Span, SymbolId, SymbolKind, SymbolPool};
+use crate::base::{FileId, FileRepo, Span, StringId, SymbolId, SymbolKind, SymbolPool};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::LexError;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -80,7 +80,7 @@ pub enum PreprocessResult {
 // Preprocessor
 // ============================================================================
 pub struct Preprocessor<'a> {
-    macros: FxHashMap<SymbolId, MacroDef>,
+    macros: FxHashMap<StringId, MacroDef>,
     ifdef_stack: Vec<IfdefStackEntry>,
     #[allow(dead_code)]
     include_paths: Vec<PathBuf>,
@@ -222,8 +222,9 @@ impl<'a> Preprocessor<'a> {
                 stream.next_char();
             }
         }
+        let name_id = symbols.get_name_id(sym).unwrap();
         let body = self.read_to_line_end(stream);
-        self.macros.insert(sym, MacroDef { name: sym, body, params, span });
+        self.macros.insert(name_id, MacroDef { name: sym, body, params, span });
         self.skip_to_line_end(stream);
         PreprocessResult::MacroDef
     }
@@ -240,7 +241,8 @@ impl<'a> Preprocessor<'a> {
         }
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        self.macros.remove(&sym);
+        let name_id = symbols.get_name_id(sym).unwrap();
+        self.macros.remove(&name_id);
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
     }
@@ -256,7 +258,8 @@ impl<'a> Preprocessor<'a> {
     ) -> PreprocessResult {
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        let exists = self.macros.contains_key(&sym);
+        let name_id = symbols.get_name_id(sym).unwrap();
+        let exists = self.macros.contains_key(&name_id);
         let new_state =
             if exists { IfdefState::Active } else { IfdefState::Inactive };
         self.ifdef_stack.push(IfdefStackEntry { state: new_state, span });
@@ -273,7 +276,8 @@ impl<'a> Preprocessor<'a> {
     ) -> PreprocessResult {
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        let exists = self.macros.contains_key(&sym);
+        let name_id = symbols.get_name_id(sym).unwrap();
+        let exists = self.macros.contains_key(&name_id);
         let new_state =
             if !exists { IfdefState::Active } else { IfdefState::Inactive };
         self.ifdef_stack.push(IfdefStackEntry { state: new_state, span });
@@ -290,7 +294,8 @@ impl<'a> Preprocessor<'a> {
     ) -> PreprocessResult {
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        let exists = self.macros.contains_key(&sym);
+        let name_id = symbols.get_name_id(sym).unwrap();
+        let exists = self.macros.contains_key(&name_id);
         if let Some(last) = self.ifdef_stack.last_mut() {
             if last.state == IfdefState::BranchTaken {
                 self.active = false;
@@ -518,6 +523,7 @@ impl<'a> Preprocessor<'a> {
         span: Span,
     ) -> PreprocessResult {
         let sym = symbols.create_symbol(name, SymbolKind::Macro);
+        let name_id = symbols.get_name_id(sym).unwrap();
         let mut args = Vec::new();
         if stream.peek_char() == Some('(') {
             stream.next_char();
@@ -535,7 +541,7 @@ impl<'a> Preprocessor<'a> {
                 stream.next_char();
             }
         }
-        if self.macros.contains_key(&sym) {
+        if self.macros.contains_key(&name_id) {
             PreprocessResult::MacroCall(MacroCall { name: sym, args, span })
         } else {
             PreprocessResult::Text(format!("`{}", name), span)
@@ -554,7 +560,8 @@ impl<'a> Preprocessor<'a> {
         if expanding.contains(&call.name) {
             return format!("`{}", symbols.get_name(call.name));
         }
-        let def = match self.macros.get(&call.name) {
+        let name_id = symbols.get_name_id(call.name).unwrap();
+        let def = match self.macros.get(&name_id) {
             Some(d) => d,
             None => return format!("`{}", symbols.get_name(call.name)),
         };
@@ -581,9 +588,9 @@ impl<'a> Preprocessor<'a> {
         let mut depth = 0;
         while depth < self.max_expand_depth {
             if let Some(nested_name) = self.find_macro_in_text(&result) {
-                let nested_sym =
-                    symbols.create_symbol(&nested_name, SymbolKind::Macro);
-                if self.macros.contains_key(&nested_sym) {
+                let nested_name_id = symbols.strings().intern(&nested_name);
+                if self.macros.contains_key(&nested_name_id) {
+                    let nested_sym = symbols.create_symbol(&nested_name, SymbolKind::Macro);
                     let nested_call = MacroCall {
                         name: nested_sym,
                         args: Vec::new(),
@@ -729,11 +736,15 @@ impl<'a> Preprocessor<'a> {
         self.active
     }
 
-    pub fn get_macro(&self, name: SymbolId) -> Option<&MacroDef> {
-        self.macros.get(&name)
+    pub fn get_macro(&self, name_id: StringId) -> Option<&MacroDef> {
+        self.macros.get(&name_id)
     }
 
-    pub fn get_macro_cloned(&self, name: SymbolId) -> Option<MacroDef> {
-        self.macros.get(&name).cloned()
+    pub fn get_macro_cloned(&self, name_id: StringId) -> Option<MacroDef> {
+        self.macros.get(&name_id).cloned()
+    }
+
+    pub fn macro_key(&self, sym: SymbolId, symbols: &SymbolPool<'a>) -> StringId {
+        symbols.get_name_id(sym).unwrap()
     }
 }
