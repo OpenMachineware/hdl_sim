@@ -351,34 +351,54 @@ impl<'a> Preprocessor<'a> {
     fn handle_include(
         &mut self,
         stream: &mut CharStream<'a>,
-        span: Span,
+        _old_span: Span, // 不再使用传进来的 span
     ) -> PreprocessResult {
         if !self.active {
             self.skip_to_line_end(stream);
-            return PreprocessResult::Text(String::new(), span);
+            return PreprocessResult::Text(String::new(), _old_span);
         }
+
+        let start = stream.pos(); // `` ` `` 的位置
+
+        // 跳过 `include
+        stream.next_char(); // `
         while matches!(stream.peek_char(), Some(' ') | Some('\t')) {
             stream.next_char();
         }
+        // 这里你已经在 read_identifier("include") 了
+        self.read_identifier(stream);
+
+        while matches!(stream.peek_char(), Some(' ') | Some('\t')) {
+            stream.next_char();
+        }
+
         let filename = if stream.peek_char() == Some('"') {
             stream.next_char();
-            let start = stream.pos();
+            let fname_start = stream.pos();
             while let Some(ch) = stream.peek_char() {
                 if ch == '"' {
                     break;
                 }
                 stream.next_char();
             }
-            let end = stream.pos();
-            stream.next_char();
-            stream.get_content_slice(start, end).trim().to_string()
+            let fname_end = stream.pos();
+            stream.next_char(); // 吃掉 "
+            stream.get_content_slice(fname_start, fname_end).trim().to_string()
         } else {
             self.read_identifier(stream).trim().to_string()
         };
+
         self.skip_to_line_end(stream);
 
-        // 不再调 find_include_file，直接把文件名交给外面
-        PreprocessResult::Include(PathBuf::from(filename), span)
+        let end = stream.pos(); // closing " 之后的位置
+
+        let correct_span = Span {
+            file: self.current_file,
+            start,
+            end,
+        };
+
+        PreprocessResult::Include(PathBuf::from(filename), correct_span)
     }
 
     // ========================================================================
