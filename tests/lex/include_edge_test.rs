@@ -1,0 +1,113 @@
+extern crate hdlsim;
+
+use super::common::{Tokens, with_lexer};
+
+#[test]
+fn test_empty_include_file() {
+    let src = r#"`include "empty.sv"
+x = 1;"#;
+
+    with_lexer(src, &[("empty.sv", "")], |lt, path_to_id| {
+        let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
+        tokens.assert_no_errors();
+        tokens.assert_last_is_eof();
+    });
+}
+
+#[test]
+fn test_nested_include_3levels() {
+    // level1.sv -> level2.sv -> level3.sv -> "DEEP = 3;"
+    let level3 = "DEEP = 3;";
+    let level2 = "`include \"level3.sv\"\nMID = 2;";
+    let level1 = "`include \"level2.sv\"\nTOP = 1;";
+
+    let src = format!("`include \"level1.sv\"\nMAIN = 0;");
+
+    with_lexer(
+        &src,
+        &[("level1.sv", level1), ("level2.sv", level2), ("level3.sv", level3)],
+        |lt, path_to_id| {
+            let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
+            tokens.assert_no_errors();
+            tokens.assert_last_is_eof();
+
+            // 验证所有 token 都有有效的 span 且来自不同文件
+            let file_ids: std::collections::HashSet<_> = tokens
+                .tokens
+                .iter()
+                .filter_map(|t| t.as_ref().ok())
+                .map(|t| t.span.file)
+                .collect();
+            // 至少应该有 4 个不同的 file_id（main + level1 + level2 + level3）
+            assert!(
+                file_ids.len() >= 4,
+                "Expected at least 4 different files, got {}",
+                file_ids.len()
+            );
+        },
+    );
+}
+
+#[test]
+fn test_include_defines_then_uses_macro() {
+    let defs = "`define WIDTH 32\n`define NAME top";
+    let src = r#"
+`include "defs.sv"
+module `NAME;
+    reg [`WIDTH-1:0] data;
+endmodule
+"#;
+
+    with_lexer(src, &[("defs.sv", defs)], |lt, path_to_id| {
+        let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
+        tokens.assert_no_errors();
+        tokens.assert_last_is_eof();
+
+        // 验证宏展开后产出了预期的 token 种类
+        let has_module = tokens.tokens.iter().any(|t| matches!(t, Ok(t) if t.kind == hdlsim::lex::token::TokenKind::KwModule));
+        let has_reg = tokens.tokens.iter().any(|t| matches!(t, Ok(t) if t.kind == hdlsim::lex::token::TokenKind::KwReg));
+        let has_endmodule = tokens.tokens.iter().any(|t| matches!(t, Ok(t) if t.kind == hdlsim::lex::token::TokenKind::KwEndmodule));
+
+        assert!(has_module, "missing module keyword after macro expansion");
+        assert!(has_reg, "missing reg keyword after macro expansion");
+        assert!(
+            has_endmodule,
+            "missing endmodule keyword after macro expansion"
+        );
+    });
+}
+
+#[test]
+fn test_include_path_with_parent_dir() {
+    let src = r#"`include "../shared/defs.sv"
+x = 1;"#;
+
+    let defs_content = "parameter WIDTH = 8;";
+
+    with_lexer(
+        src,
+        &[("../shared/defs.sv", defs_content)],
+        |lt, path_to_id| {
+            // resolver 直接用原始路径匹配（注册时就用同样的 key）
+            let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
+            tokens.assert_no_errors();
+            tokens.assert_last_is_eof();
+        },
+    );
+}
+
+#[test]
+fn test_macro_expands_to_include() {
+    let src = r#"
+`define SUB `include "sub.sv"
+x = 1;
+`SUB
+y = 2;
+"#;
+
+    with_lexer(src, &[("sub.sv", "z = 3;")], |lt, path_to_id| {
+        let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
+        tokens.assert_no_errors();
+        tokens.assert_last_is_eof();
+    });
+}

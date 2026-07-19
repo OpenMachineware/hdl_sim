@@ -1,12 +1,13 @@
 //! LexToken - 词法分析主控制器
 use crate::base::{FileId, FileRepo, Span, SymbolPool};
 use crate::lex::char_stream::CharStream;
-use crate::lex::error::LexError;
+use crate::lex::error::{LexError, LexErrorKind};
 use crate::lex::lexer::Lexer;
 use crate::lex::preprocessor::{MacroCall, PreprocessResult, Preprocessor};
 use crate::lex::token::{Token, TokenKind};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+// use crate::log_info;
 
 // ========================================================================
 // LexToken
@@ -68,7 +69,7 @@ impl<'a> LexToken<'a> {
     // ========================================================================
     // 主逻辑
     // ========================================================================
-    pub fn next_token(&mut self) -> Option<Result<Token, LexError>> {
+    pub(crate) fn next_token(&mut self) -> Option<Result<Token, LexError>> {
         if self.eof {
             return None;
         }
@@ -149,7 +150,31 @@ impl<'a> LexToken<'a> {
     }
 
     fn handle_macro_call(&mut self, call: MacroCall) {
-        let expanded = self.preprocessor.expand_macro(&call, self.symbols);
+        let mut expanded = self.preprocessor.expand_macro(&call, self.symbols);
+        // 检测宏展开结果里是否包含 `include 指令
+        if expanded.contains("`include") {
+            let name = self.symbols.get_name(call.name).to_string();
+            let err = LexError::new(
+                LexErrorKind::MacroExpandsToInclude { macro_name: name },
+                call.span,
+            );
+            self.errors.push(err);
+
+            // 从展开结果中剥掉 `include "..." 或 `include <...> 部分
+            // 简单做法：按行找 `include，删掉从 `include 到行尾的内容
+            let mut cleaned = String::new();
+            for line in expanded.lines() {
+                if let Some(pos) = line.find("`include") {
+                    // 保留 `include 之前的部分（如果有），丢弃 include 指令本身
+                    cleaned.push_str(&line[..pos]);
+                } else {
+                    cleaned.push_str(line);
+                }
+                cleaned.push('\n');
+            }
+            expanded = cleaned.trim_end().to_string();
+        }
+
         if self.current_pos < self.current_text.len() {
             let remaining =
                 self.current_text[self.current_pos..].trim().to_string();
@@ -165,12 +190,13 @@ impl<'a> LexToken<'a> {
     // ========================================================================
     // 公开方法：让外层处理 include
     // ========================================================================
-    pub fn take_pending_include(&mut self) -> Option<(PathBuf, Span)> {
+    #[allow(dead_code)]
+    pub(crate) fn take_pending_include(&mut self) -> Option<(PathBuf, Span)> {
         self.pending_include.take()
     }
 
     /// 外层读完文件、注册到 FileMgr 后，调用这个切换 stream
-    pub fn push_include_file(&mut self, new_file_id: FileId) {
+    pub(crate) fn push_include_file(&mut self, new_file_id: FileId) {
         let entry = FileStackEntry {
             file_id: self.stream.current_file(),
             pos: self.stream.pos(),
@@ -219,11 +245,11 @@ impl<'a> LexToken<'a> {
         self.eof
     }
 
-    pub fn pending_include(&self) -> Option<&(PathBuf, Span)> {
+    pub(crate) fn pending_include(&self) -> Option<&(PathBuf, Span)> {
         self.pending_include.as_ref()
     }
 
-    pub fn clear_pending_include(&mut self) {
+    pub(crate) fn clear_pending_include(&mut self) {
         self.pending_include = None;
     }
 }
@@ -237,6 +263,41 @@ impl Token {
         match self.kind {
             TokenKind::Eof => true, // EOF 允许零长度
             _ => self.span.start < self.span.end,
+        }
+    }
+}
+
+// ========================================================================
+// 对外唯一入口：自动处理 include 暂停/恢复
+// ========================================================================
+impl<'a> LexToken<'a> {
+    /// 驱动循环：内部处理 include 切换，调用者只管拿 token
+    ///
+    /// `resolve` 闭包负责把 include 路径解析为 `FileId`。
+    /// 返回 `None` 表示**真正结束**（所有文件都处理完 + EOF）。
+    pub fn next_token_drive<F>(
+        &mut self,
+        mut resolve: F,
+    ) -> Option<Result<Token, LexError>>
+    where
+        F: FnMut(&PathBuf) -> Option<FileId>,
+    {
+        loop {
+            if let Some(token) = self.next_token() {
+                return Some(token);
+            }
+            // next_token 返回 None，检查是否是 include 暂停
+            if let Some((path, _span)) = self.pending_include().cloned() {
+                if let Some(id) = resolve(&path) {
+                    self.clear_pending_include();
+                    self.push_include_file(id);
+                    continue;
+                }
+                // resolve 失败，留着 pending_include 让外层处理（或报错）
+                return None;
+            }
+            // 没有 pending_include，真的结束了
+            return None;
         }
     }
 }

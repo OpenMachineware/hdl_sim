@@ -15,8 +15,8 @@ module top;
 endmodule
 "#;
 
-    with_lexer(src, &[], |lt| {
-        let tokens = Tokens::collect(lt);
+    with_lexer(src, &[], |lt, _path_to_id| {
+        let tokens = Tokens::collect_simple(lt);
         tokens.assert_no_errors();
         tokens.assert_last_is_eof();
 

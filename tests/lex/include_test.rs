@@ -12,10 +12,15 @@ x = 1;"#;
     let sub_path = format!("{}/include_sub.sv", include_dir);
     let include_sub_content = std::fs::read_to_string(&sub_path).unwrap();
 
-    with_lexer(src, &[("include_sub.sv", &include_sub_content)], |lt| {
-        let tokens = Tokens::collect(lt);
-        tokens.assert_no_errors();
-    });
+    with_lexer(
+        src,
+        &[("include_sub.sv", &include_sub_content)],
+        |lt, path_to_id| {
+            let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
+            tokens.assert_no_errors();
+            tokens.assert_last_is_eof();
+        },
+    );
 }
 
 #[test]
@@ -23,10 +28,15 @@ fn test_include_after_eof_recovery_mem() {
     let src = r#"`include "include_sub.sv"
 x = 1;"#;
 
-    let include_sub_content = "y = 2;"; // 或者跟原来 test_data/include_sub.sv 里一样的内容
+    let include_sub_content = "y = 2;";
 
-    with_lexer(src, &[("include_sub.sv", include_sub_content)], |lt| {
-        let tokens = Tokens::collect(lt);
-        tokens.assert_no_errors();
-    });
+    with_lexer(
+        src,
+        &[("include_sub.sv", include_sub_content)],
+        |lt, path_to_id| {
+            let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
+            tokens.assert_no_errors();
+            tokens.assert_last_is_eof();
+        },
+    );
 }

@@ -140,6 +140,15 @@ impl LexError {
                     .with_note("preprocessor directives undefined macro")
             }
 
+            LexErrorKind::MacroExpandsToInclude { macro_name } => {
+                Diagnostic::warning(format!(
+                    "macro `{}` expands to `include directive (ignored)",
+                    macro_name
+                ))
+                    .with_note("`include inside macro expansion is not supported and will be treated as plain text")
+                    .with_help("move the `include directive outside the macro definition")
+            }
+
             LexErrorKind::UnexpectedToken { expected, found } => {
                 Diagnostic::error(format!("unexpected token '{}'", found))
                     .with_note(format!("expected: {}", expected.join(" or ")))

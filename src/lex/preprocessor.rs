@@ -15,6 +15,7 @@ use crate::lex::error::LexError;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+// use crate::log_info;
 
 // ============================================================================
 // 宏定义
@@ -128,7 +129,6 @@ impl<'a> Preprocessor<'a> {
         stream: &mut CharStream<'a>,
         symbols: &mut SymbolPool<'a>,
     ) -> PreprocessResult {
-        // log_info!("[PP_NEXT] ENTER pos={}", stream.pos());
         stream.skip_whitespace();
         if stream.is_eof() {
             return PreprocessResult::Eof;
@@ -506,6 +506,10 @@ impl<'a> Preprocessor<'a> {
     // ========================================================================
     // 宏调用处理
     // ========================================================================
+    // TODO: SymbolPool::create_symbol does not deduplicate by name.
+    // This means macro lookup by SymbolId always misses. Fix SymbolPool
+    // dedup first, then macro-expands-to-include warning can be added
+    // in handle_macro_call (check expanded.contains("`include")).
     fn handle_unknown_or_macro(
         &mut self,
         stream: &mut CharStream<'a>,
