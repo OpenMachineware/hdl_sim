@@ -1,7 +1,7 @@
 extern crate hdlsim;
 
-use hdlsim::LexErrorKind;
 use super::common::{Tokens, with_lexer};
+use hdlsim::LexErrorKind;
 
 #[test]
 fn test_empty_include_file() {

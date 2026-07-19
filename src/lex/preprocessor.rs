@@ -9,7 +9,9 @@
 //! - 编译器指令: `timescale, `default_nettype, `resetall
 //! - 其他: `celldefine, `endcelldefine, `unconnected_drive, `nounconnected_drive, `pragma, `line
 //! - 宏展开: 完整参数替换 + 嵌套宏递归展开
-use crate::base::{FileId, FileRepo, Span, StringId, SymbolId, SymbolKind, SymbolPool};
+use crate::base::{
+    FileId, FileRepo, Span, StringId, SymbolId, SymbolKind, SymbolPool,
+};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::LexError;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -216,7 +218,8 @@ impl<'a> Preprocessor<'a> {
                 }
                 stream.skip_whitespace();
                 let param = self.read_identifier(stream);
-                params.push(symbols.create_symbol(&param, SymbolKind::Variable));
+                params
+                    .push(symbols.create_symbol(&param, SymbolKind::Variable));
                 if stream.peek_char() == Some(',') {
                     stream.next_char();
                 }
@@ -603,7 +606,8 @@ impl<'a> Preprocessor<'a> {
             if let Some(nested_name) = self.find_macro_in_text(&result) {
                 let nested_name_id = symbols.strings().intern(&nested_name);
                 if self.macros.contains_key(&nested_name_id) {
-                    let nested_sym = symbols.create_symbol(&nested_name, SymbolKind::Macro);
+                    let nested_sym =
+                        symbols.create_symbol(&nested_name, SymbolKind::Macro);
                     let nested_call = MacroCall {
                         name: nested_sym,
                         args: Vec::new(),
@@ -768,7 +772,11 @@ impl<'a> Preprocessor<'a> {
         self.macros.get(&name_id).cloned()
     }
 
-    pub fn macro_key(&self, sym: SymbolId, symbols: &SymbolPool<'a>) -> StringId {
+    pub fn macro_key(
+        &self,
+        sym: SymbolId,
+        symbols: &SymbolPool<'a>,
+    ) -> StringId {
         symbols.get_name_id(sym).unwrap()
     }
 }
