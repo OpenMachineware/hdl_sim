@@ -168,4 +168,8 @@ impl<'a> CharStream<'a> {
             }
         }
     }
+
+    pub fn starts_with_after_backtick(&self, s: &str) -> bool {
+        s.chars().enumerate().all(|(i, c)| self.lookahead(i + 1) == Some(c))
+    }
 }

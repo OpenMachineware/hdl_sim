@@ -97,6 +97,8 @@ pub struct Preprocessor<'a> {
     current_file: FileId,
     #[allow(dead_code)]
     repo: &'a FileRepo, // 只读仓库
+    macro_expansion_stack: Vec<SymbolId>,
+    in_macro_expansion: bool,
 }
 
 impl<'a> Preprocessor<'a> {
@@ -118,6 +120,8 @@ impl<'a> Preprocessor<'a> {
             unconnected_drive: None,
             current_file,
             repo,
+            macro_expansion_stack: Vec::new(),
+            in_macro_expansion: false,
         }
     }
 
@@ -133,7 +137,17 @@ impl<'a> Preprocessor<'a> {
         if stream.is_eof() {
             return PreprocessResult::Eof;
         }
-        if stream.peek_char() == Some('`') {
+        if let Some('`') = stream.peek_char() {
+            if stream.starts_with_after_backtick("include")
+                && self.in_macro_expansion
+            {
+                return PreprocessResult::Error(LexError::new(
+                    LexErrorKind::MacroExpandsToInclude {
+                        macro_name: "<expanded-macro>".to_string(),
+                    },
+                    stream.current_span(1),
+                ));
+            }
             return self.handle_directive(stream, symbols);
         }
         let start = stream.pos();
@@ -832,5 +846,23 @@ impl<'a> Preprocessor<'a> {
         symbols: &SymbolPool<'a>,
     ) -> StringId {
         symbols.get_name_id(sym).unwrap()
+    }
+
+    pub fn set_in_macro_expansion(&mut self, val: bool) {
+        self.in_macro_expansion = val;
+    }
+
+    pub fn in_macro_expansion(&self) -> bool {
+        self.in_macro_expansion
+    }
+
+    pub fn push_macro_expansion(&mut self, name: SymbolId) {
+        self.macro_expansion_stack.push(name);
+        self.in_macro_expansion = true;
+    }
+
+    pub fn pop_macro_expansion(&mut self) {
+        self.macro_expansion_stack.pop();
+        self.in_macro_expansion = !self.macro_expansion_stack.is_empty();
     }
 }

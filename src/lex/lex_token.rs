@@ -120,7 +120,29 @@ impl<'a> LexToken<'a> {
                     return self.next_token();
                 }
                 PreprocessResult::MacroCall(call) => {
-                    if let Err(err) = self.handle_macro_call(call) {
+                    let macro_name_id = call.name;
+                    self.preprocessor.push_macro_expansion(macro_name_id);
+                    let result = self.handle_macro_call(call);
+                    self.preprocessor.pop_macro_expansion();
+
+                    if let Err(err) = result {
+                        // 如果是 MacroExpandsToInclude，把宏名填成“人话”
+                        let err = match err.kind {
+                            LexErrorKind::MacroExpandsToInclude { .. } => {
+                                let macro_name = self
+                                    .symbols
+                                    .get_name(macro_name_id)
+                                    .to_string();
+                                LexError::new(
+                                    LexErrorKind::MacroExpandsToInclude {
+                                        macro_name,
+                                    },
+                                    err.span,
+                                )
+                            }
+                            _ => err,
+                        };
+
                         // 把错误存起来，让上层能拿到
                         self.errors.push(err);
                         // 立刻停止产生 token
