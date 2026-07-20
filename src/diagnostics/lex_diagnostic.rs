@@ -146,12 +146,17 @@ impl LexError {
             }
 
             LexErrorKind::MacroExpandsToInclude { macro_name } => {
-                Diagnostic::warning(format!(
+                Diagnostic::error(format!(
                     "macro `{}` expands to `include directive (ignored)",
                     macro_name
                 ))
                     .with_note("`include inside macro expansion is not supported and will be treated as plain text")
                     .with_help("move the `include directive outside the macro definition")
+            }
+
+            LexErrorKind::InvalidTimescale => {
+                Diagnostic::error("invalid `timescale format directive")
+                    .with_help("check your `timescale command")
             }
 
             LexErrorKind::UnexpectedToken { expected, found } => {

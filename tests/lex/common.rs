@@ -22,7 +22,7 @@ where
         fm.add_memory_file(PathBuf::from("test.sv"), source.to_string());
     let mut symbols = SymbolPool::new(&mut strings);
     let repo = fm.repo();
-    let mut lt = LexToken::new(repo, file_id, &mut symbols, vec![]);
+    let mut lt = LexToken::new(repo, file_id, &mut symbols);
 
     f(&mut lt, &path_to_id);
 }

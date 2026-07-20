@@ -56,7 +56,26 @@ impl<'a> CharStream<'a> {
         self.pos
     }
 
+    #[cfg(debug_assertions)]
     pub fn set_pos(&mut self, pos: usize) {
+        // 不变价1：pos不能超出当前文件的长度
+        debug_assert!(
+            pos <= self.content().len(),
+            "CharStream::set_pos: pos {} exceeds file length {}",
+            pos,
+            self.content().len()
+        );
+        // 不变价2：pos不能落在UTF-8多字节字符的连续字节上
+        // UTF-8规范：连续字节最高两位为10xxxxxx，即 (b & 0xC0) == 0x80
+        if pos > 0 && pos < self.content().len() {
+            let b = self.content().as_bytes()[pos];
+            debug_assert!(
+                (b & 0xC0) != 0x80,
+                "CharStream::set_pos: pos {} lands in middle of UTF-8 character (byte: 0x{:02X})",
+                pos,
+                b
+            );
+        }
         self.pos = pos;
     }
 

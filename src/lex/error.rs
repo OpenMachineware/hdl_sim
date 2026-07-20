@@ -115,6 +115,7 @@ pub enum LexErrorKind {
     MacroExpandsToInclude {
         macro_name: String,
     },
+    InvalidTimescale,
 
     // ========================================================================
     // 一般错误
@@ -303,6 +304,9 @@ impl LexError {
                     "macro `{}` expands to `include directive (ignored)",
                     macro_name
                 )
+            }
+            LexErrorKind::InvalidTimescale => {
+                "invalid `timescale format directive".to_string()
             }
             LexErrorKind::UnexpectedToken { expected, found } => {
                 format!(

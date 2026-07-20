@@ -27,11 +27,20 @@ fn test_utf8_multibyte_boundary() {
         tokens.assert_no_errors();
         tokens.assert_last_is_eof();
 
+        // 纯测试层校验：span的字节范围合法，且覆盖的字节是有效UTF-8
         let spans_ok = tokens
             .tokens
             .iter()
             .filter_map(|t| t.as_ref().ok())
-            .all(|t| t.has_valid_span());
+            .all(|t| {
+                // 基础合法性：start < end，且不超过源字符串长度
+                if t.span.start >= t.span.end || t.span.end > src.len() {
+                    return false;
+                }
+                // 验证span覆盖的字节是合法UTF-8
+                let span_bytes = &src.as_bytes()[t.span.start..t.span.end];
+                std::str::from_utf8(span_bytes).is_ok()
+            });
 
         assert!(spans_ok, "Span invariant broken with UTF-8");
     });

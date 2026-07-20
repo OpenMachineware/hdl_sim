@@ -12,7 +12,7 @@ pub use error::{LexError, LexErrorCollector, LexErrorKind, NumberErrorKind};
 pub use lex_token::LexToken;
 pub use lexer::Lexer;
 pub use preprocessor::{
-    MacroCall, MacroDef, PreprocessResult, Preprocessor, TimescaleInfo,
+    MacroCall, MacroDef, MacroExpansionState, PreprocessResult, Preprocessor,
 };
 pub use token::{
     IntegerBase, IntegerValue, TimeUnit, TimeValue, Token, TokenKind, Trivia,
