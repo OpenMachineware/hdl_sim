@@ -176,9 +176,8 @@ impl<'a> LexToken<'a> {
     //     expanded = cleaned.trim_end().to_string();
     // }
     fn handle_macro_call(&mut self, call: MacroCall) -> Result<(), LexError> {
-        let expanded = self.preprocessor.expand_macro(&call, self.symbols);
+        let expanded = self.preprocessor.expand_macro(&call, self.symbols)?;
 
-        // 检测宏展开结果里是否包含 `include 指令
         if expanded.contains("`include") {
             let name = self.symbols.get_name(call.name).to_string();
             return Err(LexError::new(

@@ -140,6 +140,11 @@ impl LexError {
                     .with_note("preprocessor directives undefined macro")
             }
 
+            LexErrorKind::MacroRedefined { name } => {
+                Diagnostic::error(format!("preprocessor directive redefined macro `{}`", name))
+                    .with_note("preprocessor directives redefined macro")
+            }
+
             LexErrorKind::MacroExpandsToInclude { macro_name } => {
                 Diagnostic::warning(format!(
                     "macro `{}` expands to `include directive (ignored)",

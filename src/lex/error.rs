@@ -108,6 +108,9 @@ pub enum LexErrorKind {
     UndefinedMacro {
         name: String,
     },
+    MacroRedefined {
+        name: String,
+    },
     /// 宏展开后产生了 `include 指令（不支持，已忽略）
     MacroExpandsToInclude {
         macro_name: String,
@@ -290,6 +293,9 @@ impl LexError {
                     "undefined macro directive `{}` inside macro expansion",
                     name
                 )
+            }
+            LexErrorKind::MacroRedefined { name } => {
+                format!("redefined macro directive `{}`", name)
             }
             LexErrorKind::MacroExpandsToInclude { macro_name } => {
                 format!(

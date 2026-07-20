@@ -1,6 +1,7 @@
 extern crate hdlsim;
 
 use super::common::{Tokens, with_lexer};
+use hdlsim::{LexErrorKind, TokenKind};
 
 #[test]
 fn test_macro_simple() {
@@ -46,5 +47,69 @@ fn test_macro_recursion_guard() {
         let tokens = Tokens::collect_simple(lt);
         tokens.assert_last_is_eof();
         // 允许有错误，但不能死循环
+    });
+}
+
+#[test]
+fn test_undef_inside_inactive_branch() {
+    let src = r#"
+`define FOO 1
+
+`ifdef UNDEFINED
+    `undef FOO
+`endif
+
+`FOO
+"#;
+
+    with_lexer(src, &[], |lt, _| {
+        let tokens = Tokens::collect_simple(lt);
+
+        // 1. 不应该有 UndefinedMacro
+        let undef_errors: Vec<_> = tokens
+            .errors
+            .iter()
+            .filter(|e| matches!(e.kind, LexErrorKind::UndefinedMacro { .. }))
+            .collect();
+
+        assert!(
+            undef_errors.is_empty(),
+            "unexpected UndefinedMacro errors: {:?}",
+            undef_errors
+        );
+
+        // 2. 应该有展开后的 token（IntegerLiteral 1）
+        let has_literal = tokens
+            .tokens
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .any(|tok| matches!(tok.kind, TokenKind::IntegerLiteral(_)));
+
+        assert!(has_literal, "expected IntegerLiteral from active macro");
+    });
+}
+
+#[test]
+fn test_macro_redefinition_error() {
+    let src = r#"
+`define FOO 1
+`define FOO 2
+"#;
+
+    with_lexer(src, &[], |lt, _| {
+        let tokens = Tokens::collect_simple(lt);
+
+        let redef_errors: Vec<_> = tokens
+            .errors
+            .iter()
+            .filter(|e| matches!(e.kind, LexErrorKind::MacroRedefined { .. }))
+            .collect();
+
+        assert_eq!(
+            redef_errors.len(),
+            1,
+            "expected exactly one MacroRedefined error, got: {:?}",
+            redef_errors
+        );
     });
 }

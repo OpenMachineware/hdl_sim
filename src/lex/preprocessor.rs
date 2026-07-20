@@ -12,8 +12,7 @@
 use crate::base::{
     FileId, FileRepo, Span, StringId, SymbolId, SymbolKind, SymbolPool,
 };
-use crate::lex::char_stream::CharStream;
-use crate::lex::error::LexError;
+use crate::lex::{CharStream, LexError, LexErrorKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -207,6 +206,16 @@ impl<'a> Preprocessor<'a> {
         stream.skip_whitespace();
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
+
+        // 检查是否已经定义
+        let name_id = symbols.get_name_id(sym).unwrap();
+        if self.macros.contains_key(&name_id) {
+            return PreprocessResult::Error(LexError::new(
+                LexErrorKind::MacroRedefined { name: name.to_string() },
+                span,
+            ));
+        }
+
         let mut params = Vec::new();
 
         if stream.peek_char() == Some('(') {
@@ -243,10 +252,12 @@ impl<'a> Preprocessor<'a> {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
+        stream.skip_whitespace();
+
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
         let name_id = symbols.get_name_id(sym).unwrap();
-        self.macros.remove(&name_id);
+        let _removed = self.macros.remove(&name_id);
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
     }
@@ -392,11 +403,7 @@ impl<'a> Preprocessor<'a> {
 
         let end = stream.pos(); // closing " 之后的位置
 
-        let correct_span = Span {
-            file: self.current_file,
-            start,
-            end,
-        };
+        let correct_span = Span { file: self.current_file, start, end };
 
         PreprocessResult::Include(PathBuf::from(filename), correct_span)
     }
@@ -572,7 +579,11 @@ impl<'a> Preprocessor<'a> {
         if self.macros.contains_key(&name_id) {
             PreprocessResult::MacroCall(MacroCall { name: sym, args, span })
         } else {
-            PreprocessResult::Text(format!("`{}", name), span)
+            // 未定义宏 = 错误
+            PreprocessResult::Error(LexError::new(
+                LexErrorKind::UndefinedMacro { name: name.to_string() },
+                span,
+            ))
         }
     }
 
@@ -583,19 +594,26 @@ impl<'a> Preprocessor<'a> {
         &self,
         call: &MacroCall,
         symbols: &mut SymbolPool<'a>,
-    ) -> String {
-        // ── 检查递归（用完立即 drop）──
+    ) -> Result<String, LexError> {
+        // ── 检查递归 ──
         {
-            let expanding = self.expanding.borrow_mut();
+            let expanding = self.expanding.borrow();
             if expanding.contains(&call.name) {
-                return format!("`{}", symbols.get_name(call.name));
+                return Ok(format!("`{}", symbols.get_name(call.name)));
             }
         }
 
         let name_id = symbols.get_name_id(call.name).unwrap();
         let def = match self.macros.get(&name_id) {
             Some(d) => d,
-            None => return format!("`{}", symbols.get_name(call.name)),
+            None => {
+                return Err(LexError::new(
+                    LexErrorKind::UndefinedMacro {
+                        name: symbols.get_name(call.name).to_string(),
+                    },
+                    call.span,
+                ));
+            }
         };
 
         let mut replacements = FxHashMap::default();
@@ -638,7 +656,7 @@ impl<'a> Preprocessor<'a> {
                         span: call.span,
                     };
                     let nested_expanded =
-                        self.expand_macro(&nested_call, symbols);
+                        self.expand_macro(&nested_call, symbols)?;
                     result = result.replace(
                         &format!("`{}", nested_name),
                         &nested_expanded,
@@ -649,14 +667,14 @@ impl<'a> Preprocessor<'a> {
             }
             break;
         }
-        // ── 清理标记 ──
 
+        // ── 清理标记 ──
         {
             let mut expanding = self.expanding.borrow_mut();
             expanding.remove(&call.name);
         }
 
-        result
+        Ok(result)
     }
 
     fn find_macro_in_text(&self, text: &str) -> Option<String> {
