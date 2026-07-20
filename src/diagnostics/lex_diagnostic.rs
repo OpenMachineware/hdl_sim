@@ -172,8 +172,8 @@ impl LexError {
                     .with_help("use a supported version (e.g., `1800-2012`, `1800-2017`)")
             }
 
-            LexErrorKind::MacroArgCountMismatch { expected, found } => {
-                Diagnostic::error(format!("macro argument count mismatch: expected {}, found {}", expected, found))
+            LexErrorKind::MacroArgCountMismatch { name, expected, found } => {
+                Diagnostic::error(format!("macro argument count mismatch: expected {}, found {} in {}", expected, found, name))
                     .with_note("the number of arguments does not match the macro definition")
                     .with_help("check the macro definition and call")
             }

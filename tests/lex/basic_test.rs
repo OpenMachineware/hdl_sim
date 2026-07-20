@@ -232,3 +232,48 @@ fn test_undef_basic() {
         );
     });
 }
+
+#[test]
+fn test_system_name_lexing() {
+    let src = r#"
+$display("hello");
+$finish;
+$clog2(8);
+"#;
+
+    with_lexer(src, &[], |lt, _| {
+        let tokens = Tokens::collect_simple(lt);
+
+        assert!(tokens.errors.is_empty());
+
+        let syss: Vec<_> = tokens
+            .tokens
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .filter(|tok| matches!(tok.kind, TokenKind::SystemName(_)))
+            .collect();
+
+        assert_eq!(syss.len(), 3);
+    });
+}
+
+#[test]
+fn test_timescale_directive() {
+    let src = "`timescale 1ns / 1ps";
+
+    with_lexer(src, &[], |lt, _| {
+        let tokens = Tokens::collect_simple(lt);
+
+        assert!(tokens.errors.is_empty());
+
+        // timescale 不产生 token，只有 EOF
+        let non_eof: Vec<_> = tokens
+            .tokens
+            .iter()
+            .filter_map(|r| r.as_ref().ok())
+            .filter(|tok| tok.kind != TokenKind::Eof)
+            .collect();
+
+        assert!(non_eof.is_empty());
+    });
+}

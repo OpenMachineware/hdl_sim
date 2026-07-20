@@ -178,13 +178,13 @@ impl<'a> LexToken<'a> {
     fn handle_macro_call(&mut self, call: MacroCall) -> Result<(), LexError> {
         let expanded = self.preprocessor.expand_macro(&call, self.symbols)?;
 
-        if expanded.contains("`include") {
-            let name = self.symbols.get_name(call.name).to_string();
-            return Err(LexError::new(
-                LexErrorKind::MacroExpandsToInclude { macro_name: name },
-                call.span,
-            ));
-        }
+        // if expanded.contains("`include") {
+        //     let name = self.symbols.get_name(call.name).to_string();
+        //     return Err(LexError::new(
+        //         LexErrorKind::MacroExpandsToInclude { macro_name: name },
+        //         call.span,
+        //     ));
+        // }
 
         if self.current_pos < self.current_text.len() {
             let remaining =

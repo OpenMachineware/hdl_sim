@@ -140,6 +140,7 @@ pub enum LexErrorKind {
     // ========================================================================
     /// 宏参数数量不匹配
     MacroArgCountMismatch {
+        name: String,
         expected: usize,
         found: usize,
     },
@@ -316,10 +317,10 @@ impl LexError {
             LexErrorKind::UnsupportedVersion { version } => {
                 format!("unsupported language version: {}", version)
             }
-            LexErrorKind::MacroArgCountMismatch { expected, found } => {
+            LexErrorKind::MacroArgCountMismatch { name, expected, found } => {
                 format!(
-                    "macro argument count mismatch: expected {}, found {}",
-                    expected, found
+                    "macro argument count mismatch: expected {}, found {}, in {}",
+                    expected, found, name
                 )
             }
             LexErrorKind::UnexpectedMacroArguments => {

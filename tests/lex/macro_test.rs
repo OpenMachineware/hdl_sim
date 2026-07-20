@@ -113,3 +113,38 @@ fn test_macro_redefinition_error() {
         );
     });
 }
+
+#[test]
+fn test_macro_argument_mismatch() {
+    let src = r#"
+`define ADD(a,b) a + b
+`ADD(1)
+"#;
+
+    with_lexer(src, &[], |lt, _| {
+        let tokens = Tokens::collect_simple(lt);
+
+        let mismatch_errors: Vec<_> = tokens
+            .errors
+            .iter()
+            .filter(|e| {
+                matches!(e.kind, LexErrorKind::MacroArgCountMismatch { .. })
+            })
+            .collect();
+
+        assert_eq!(
+            mismatch_errors.len(),
+            1,
+            "expected exactly one MacroArgCountMismatch error, got: {:?}",
+            mismatch_errors
+        );
+
+        // 可选：进一步断言字段值
+        if let LexErrorKind::MacroArgCountMismatch { expected, found, .. } =
+            &mismatch_errors[0].kind
+        {
+            assert_eq!(*expected, 2);
+            assert_eq!(*found, 1);
+        }
+    });
+}

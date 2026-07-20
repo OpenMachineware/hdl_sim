@@ -616,6 +616,18 @@ impl<'a> Preprocessor<'a> {
             }
         };
 
+        // ── 参数数量检查 ──
+        if def.params.len() != call.args.len() {
+            return Err(LexError::new(
+                LexErrorKind::MacroArgCountMismatch {
+                    name: symbols.get_name(call.name).to_string(),
+                    expected: def.params.len(),
+                    found: call.args.len(),
+                },
+                call.span,
+            ));
+        }
+
         let mut replacements = FxHashMap::default();
         for (i, param) in def.params.iter().enumerate() {
             if i < call.args.len() {
