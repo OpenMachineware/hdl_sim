@@ -2,7 +2,8 @@
 //!
 //! 职责：纯文本扫描，识别预处理单元，对应SV-2017 22章预处理规则
 //! 所有语义判断（如`timescale`合法性、`default_nettype`取值）交由后续Parser/Checker处理
-use crate::base::{Span, StringId, SymbolId, SymbolKind, SymbolPool};
+
+use crate::base::{Span, SymbolId, SymbolKind, SymbolPool};
 use crate::lex::{CharStream, LexError, LexErrorKind};
 use rustc_hash::FxHashMap;
 use std::marker::PhantomData;
@@ -88,7 +89,7 @@ impl MacroExpansionState {
 // ============================================================================
 pub struct Preprocessor<'a> {
     /// 已定义的宏集合，对应SV-2017 22.5节宏定义规则
-    macros: FxHashMap<StringId, MacroDef>,
+    macros: FxHashMap<SymbolId, MacroDef>,
     /// 条件编译栈，对应SV-2017 22.6节条件编译规则
     ifdef_stack: Vec<IfdefStackEntry>,
     /// 当前条件编译分支是否激活
@@ -120,13 +121,103 @@ impl<'a> Preprocessor<'a> {
     ) -> PreprocessResult {
         stream.skip_whitespace();
         if stream.is_eof() {
+            eprintln!("[PP_NEXT] EOF reached, returning Eof");
             return PreprocessResult::Eof;
         }
+
+        // ==================== 不活跃分支：单次处理，不循环 ====================
+        // 核心规则：不活跃分支只跳过内容，不产出任何有效文本/Token
+        // 每次调用只处理一个字符或一个`指令，然后返回空文本，让上层继续驱动
+        if !self.active {
+            eprintln!(
+                "[PP_NEXT] inactive branch: stream_pos={}, next_char={:?}",
+                stream.pos(),
+                stream.peek_char()
+            );
+            // 情况1：遇到`开头的指令
+            if let Some('`') = stream.peek_char() {
+                let backtick_pos = stream.pos();
+                stream.next_char(); // 吃掉`
+                let directive = self.read_identifier(stream);
+                eprintln!(
+                    "[PP_NEXT] inactive: read directive='{}', backtick_pos={}",
+                    directive, backtick_pos
+                );
+
+                match directive.as_str() {
+                    // 条件编译指令：回退后交给handle_directive处理
+                    "ifdef" | "ifndef" | "elsif" | "else" | "endif" => {
+                        eprintln!(
+                            "[PP_NEXT] inactive: matched conditional directive, rollback to {}",
+                            backtick_pos
+                        );
+                        // 回退到`的位置，交给handle_directive正常处理
+                        stream.set_pos(backtick_pos);
+                        let directive = self.read_identifier(stream); // 读指令名
+                        let span = Span::new(
+                            stream.file_id(),
+                            backtick_pos,
+                            stream.pos(),
+                        );
+                        let res = self
+                            .handle_directive(stream, symbols, directive, span);
+                        eprintln!(
+                            "[PP_NEXT] inactive: handled conditional directive, new_stream_pos={}, active={}",
+                            stream.pos(),
+                            self.active
+                        );
+                        return res;
+                    }
+                    // 非条件编译指令（`define/`include等）：跳过整行
+                    _ => {
+                        eprintln!(
+                            "[PP_NEXT] inactive: non-conditional directive '{}', skipping line",
+                            directive
+                        );
+                        self.skip_to_line_end(stream);
+                        stream.skip_whitespace();
+                        // 返回空文本，让上层继续调用next推进扫描
+                        let span = stream.current_span(0);
+                        eprintln!(
+                            "[PP_NEXT] inactive: skipped line, new_stream_pos={}",
+                            stream.pos()
+                        );
+                        return PreprocessResult::Text(String::new(), span);
+                    }
+                }
+            } else {
+                // 情况2：普通字符，跳过并打印
+                let ch = stream.peek_char().unwrap();
+                stream.next_char();
+                eprintln!(
+                    "[PP_NEXT] inactive: skipped normal char '{}', new_stream_pos={}",
+                    ch,
+                    stream.pos()
+                );
+                let span = stream.current_span(0);
+                return PreprocessResult::Text(String::new(), span);
+            }
+        }
+
+        // ==================== 活跃分支 ====================
+        eprintln!(
+            "[PP_NEXT] active branch: stream_pos={}, next_char={:?}",
+            stream.pos(),
+            stream.peek_char()
+        );
         // 识别预处理指令起始符`
         if let Some('`') = stream.peek_char() {
             stream.next_char();
-            return self.handle_directive(stream, symbols);
+            let directive = self.read_identifier(stream);
+            eprintln!("[PP_NEXT] active: directive='{}'", directive);
+
+            // 计算正确的 span：从 ` 开始，到指令名结束
+            let start = stream.pos() - directive.len() - 1; // -1 是 `
+            let span = Span::new(stream.file_id(), start, stream.pos());
+
+            return self.handle_directive(stream, symbols, directive, span);
         }
+
         // 普通文本：读取到下一个`为止
         let start = stream.pos();
         while let Some(ch) = stream.peek_char() {
@@ -135,9 +226,16 @@ impl<'a> Preprocessor<'a> {
             }
             stream.next_char();
         }
+
         let end = stream.pos();
         let span = stream.current_span(end - start);
         let text = stream.get_content_slice(start, end);
+        eprintln!(
+            "[PP_NEXT] active: Text len={}, span={:?}, new_stream_pos={}",
+            text.len(),
+            span,
+            stream.pos()
+        );
         PreprocessResult::Text(text, span)
     }
 
@@ -148,12 +246,22 @@ impl<'a> Preprocessor<'a> {
         &mut self,
         stream: &mut CharStream<'a>,
         symbols: &mut SymbolPool<'a>,
+        name: String,
+        span: Span,
     ) -> PreprocessResult {
-        let span = stream.current_span(1);
-        let name = self.read_identifier(stream);
-        match name.as_str() {
-            "define" => self.handle_define(stream, symbols, span),
-            "undef" => self.handle_undef(stream, symbols, span),
+        println!(
+            "========================[handle_directive] name='{}'=================",
+            name
+        );
+        let result = match name.as_str() {
+            "define" => {
+                println!("======================[DEFINE]=====================");
+                self.handle_define(stream, symbols, span)
+            }
+            "undef" => {
+                println!("======================[UNDEF]=====================");
+                self.handle_undef(stream, symbols, span)
+            }
             "ifdef" => self.handle_ifdef(stream, symbols, span),
             "ifndef" => self.handle_ifndef(stream, symbols, span),
             "elsif" => self.handle_elsif(stream, symbols, span),
@@ -175,7 +283,10 @@ impl<'a> Preprocessor<'a> {
                 self.handle_keywords(stream, span)
             }
             _ => self.handle_unknown_or_macro(stream, symbols, &name, span),
-        }
+        };
+
+        // handler已经处理了skip_to_line_end，所以这里不需要再处理
+        result
     }
 
     // ========================================================================
@@ -187,21 +298,42 @@ impl<'a> Preprocessor<'a> {
         symbols: &mut SymbolPool<'a>,
         span: Span,
     ) -> PreprocessResult {
+        stream.skip_whitespace();
         if !self.active {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
-        stream.skip_whitespace();
+
         let name = self.read_identifier(stream);
-        let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        let name_id = symbols.get_name_id(sym).unwrap();
+        // 先查已有符号，存在则重用（报重定义），不存在再创建
+        let sym = match symbols.lookup_no_intern(&name) {
+            Some(existing) => {
+                eprintln!(
+                    "[DEFINE] name={}, reuse existing sym={:?}",
+                    name, existing
+                );
+                existing
+            }
+            None => {
+                let new_sym = symbols.create_symbol(&name, SymbolKind::Macro);
+                eprintln!(
+                    "[DEFINE] name={}, create new sym={:?}",
+                    name, new_sym
+                );
+                new_sym
+            }
+        };
+        eprintln!("[DEFINE] name={}, sym={:?}", name, sym);
+
         // 检查重定义
-        if self.macros.contains_key(&name_id) {
+        if self.macros.contains_key(&sym) {
+            eprintln!("[DEFINE] macro {} already defined, error", name);
             return PreprocessResult::Error(LexError::new(
                 LexErrorKind::MacroRedefined { name: name.to_string() },
                 span,
             ));
         }
+
         // 解析参数列表
         let mut params = Vec::new();
         if stream.peek_char() == Some('(') {
@@ -220,8 +352,14 @@ impl<'a> Preprocessor<'a> {
                 }
             }
         }
+
         let body = self.read_to_line_end(stream);
-        self.macros.insert(name_id, MacroDef { name: sym, body, params, span });
+        self.macros.insert(sym, MacroDef { name: sym, body, params, span });
+        eprintln!(
+            "[DEFINE] inserted macro sym={:?}, macros now has {} entries",
+            sym,
+            self.macros.len()
+        );
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
     }
@@ -232,15 +370,33 @@ impl<'a> Preprocessor<'a> {
         symbols: &mut SymbolPool<'a>,
         span: Span,
     ) -> PreprocessResult {
+        // 不活跃分支：直接吞掉整行
         if !self.active {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
+
+        // 读宏名
         stream.skip_whitespace();
         let name = self.read_identifier(stream);
-        let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        let name_id = symbols.get_name_id(sym).unwrap();
-        self.macros.remove(&name_id);
+        eprintln!("[UNDEF] name={}", name);
+        // 查找已有符号（不创建）
+        if let Some(sym) = symbols.lookup_no_intern(&name) {
+            eprintln!(
+                "[UNDEF] name={}, found sym={:?}, removing...",
+                name, sym
+            );
+            let existed = self.macros.remove(&sym);
+            eprintln!(
+                "[UNDEF] after remove, existed={:?}, macros now has {} entries",
+                existed,
+                self.macros.len()
+            );
+        } else {
+            eprintln!("[UNDEF] name={} not found in symbol pool", name);
+        }
+        // 即使没找到，SV 也允许静默忽略
+        // 推进流到行尾（关键！否则 `FOO` 会被当成普通 token）
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
     }
@@ -254,10 +410,10 @@ impl<'a> Preprocessor<'a> {
         symbols: &mut SymbolPool<'a>,
         span: Span,
     ) -> PreprocessResult {
+        stream.skip_whitespace();
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        let name_id = symbols.get_name_id(sym).unwrap();
-        let exists = self.macros.contains_key(&name_id);
+        let exists = self.macros.contains_key(&sym);
         let new_state =
             if exists { IfdefState::Active } else { IfdefState::Inactive };
         self.ifdef_stack.push(IfdefStackEntry { state: new_state, span });
@@ -272,10 +428,10 @@ impl<'a> Preprocessor<'a> {
         symbols: &mut SymbolPool<'a>,
         span: Span,
     ) -> PreprocessResult {
+        stream.skip_whitespace();
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        let name_id = symbols.get_name_id(sym).unwrap();
-        let exists = self.macros.contains_key(&name_id);
+        let exists = self.macros.contains_key(&sym);
         let new_state =
             if !exists { IfdefState::Active } else { IfdefState::Inactive };
         self.ifdef_stack.push(IfdefStackEntry { state: new_state, span });
@@ -290,10 +446,10 @@ impl<'a> Preprocessor<'a> {
         symbols: &mut SymbolPool<'a>,
         span: Span,
     ) -> PreprocessResult {
+        stream.skip_whitespace();
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
-        let name_id = symbols.get_name_id(sym).unwrap();
-        let exists = self.macros.contains_key(&name_id);
+        let exists = self.macros.contains_key(&sym);
         if let Some(last) = self.ifdef_stack.last_mut() {
             if last.state == IfdefState::BranchTaken {
                 self.active = false;
@@ -351,6 +507,7 @@ impl<'a> Preprocessor<'a> {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
+
         // 跳过`include关键字和空白
         self.read_identifier(stream);
         stream.skip_whitespace();
@@ -370,6 +527,7 @@ impl<'a> Preprocessor<'a> {
         } else {
             self.read_identifier(stream).trim().to_string()
         };
+
         self.skip_to_line_end(stream);
         PreprocessResult::Include(PathBuf::from(filename), span)
     }
@@ -382,24 +540,33 @@ impl<'a> Preprocessor<'a> {
         stream: &mut CharStream<'a>,
         span: Span,
     ) -> PreprocessResult {
+        stream.skip_whitespace();
         // 对应SV-2017 22.7节`timescale指令规则
         if !self.active {
+            // 不活跃分支：直接吞掉整行
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
-        #[allow(unused_variables)]
-        let unit = self.read_identifier(stream);
-        if stream.peek_char() != Some('/') {
+
+        // 一次性读取整行内容（不包含换行符）
+        // 这样 Lexer 就永远看不到 `1ps/1ps`
+        let content = self.read_to_line_end(stream);
+
+        // 词法检查：必须包含 '/'
+        // 这是预处理器的最低限度责任：检查指令格式骨架
+        if !content.contains('/') {
             return PreprocessResult::Error(LexError::new(
                 LexErrorKind::InvalidTimescale,
                 span,
             ));
         }
-        stream.next_char();
-        #[allow(unused_variables)]
-        let precision = self.read_identifier(stream);
-        self.skip_to_line_end(stream);
-        // 仅识别，不存储语义状态，交由后续Parser处理
+
+        // 吞掉换行符
+        if stream.peek_char() == Some('\n') {
+            stream.next_char();
+        }
+
+        // 内容合法性（1ps/1ps是否有效）交给Parser
         PreprocessResult::Text(String::new(), span)
     }
 
@@ -413,6 +580,7 @@ impl<'a> Preprocessor<'a> {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
+
         #[allow(unused_variables)]
         let nettype = self.read_identifier(stream);
         self.skip_to_line_end(stream);
@@ -429,6 +597,7 @@ impl<'a> Preprocessor<'a> {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
+
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
     }
@@ -463,6 +632,7 @@ impl<'a> Preprocessor<'a> {
             self.skip_to_line_end(stream);
             return PreprocessResult::Text(String::new(), span);
         }
+
         #[allow(unused_variables)]
         let drive = self.read_identifier(stream);
         self.skip_to_line_end(stream);
@@ -521,8 +691,27 @@ impl<'a> Preprocessor<'a> {
         name: &str,
         span: Span,
     ) -> PreprocessResult {
-        let sym = symbols.create_symbol(name, SymbolKind::Macro);
-        let name_id = symbols.get_name_id(sym).unwrap();
+        // 先查已有符号，不创建新的
+        let sym = match symbols.lookup_no_intern(name) {
+            Some(id) => {
+                eprintln!("[HANDLE_UNKNOWN] name={}, found sym={:?}", name, id);
+                id
+            }
+            None => {
+                eprintln!(
+                    "[HANDLE_UNKNOWN] name={} not found, return Error",
+                    name
+                );
+                // 未定义符号，也要跳过行尾，避免影响后续解析
+                self.skip_to_line_end(stream);
+                // 连符号都不存在，肯定是未定义宏
+                return PreprocessResult::Error(LexError::new(
+                    LexErrorKind::UndefinedMacro { name: name.to_string() },
+                    span,
+                ));
+            }
+        };
+
         // 解析宏参数
         let mut args = Vec::new();
         if stream.peek_char() == Some('(') {
@@ -537,15 +726,35 @@ impl<'a> Preprocessor<'a> {
                     stream.next_char();
                 }
             }
+            // 防御性，确保没问题才能删
             if stream.peek_char() == Some(')') {
                 stream.next_char();
             }
         }
+
         // 检查是否为已定义宏
-        if self.macros.contains_key(&name_id) {
+        // 检查是否为已定义宏
+        let exists = self.macros.contains_key(&sym);
+        eprintln!(
+            "[HANDLE_UNKNOWN] name={}, sym={:?}, macros contains={}, returning {}",
+            name,
+            sym,
+            exists,
+            if exists { "MacroCall" } else { "Error" }
+        );
+
+        if exists {
             self.expansion.push(sym);
             PreprocessResult::MacroCall(MacroCall { name: sym, args, span })
         } else {
+            eprintln!(
+                "[HANDLE_UNKNOWN] Macros contains key: {}, returning ERROR for '{}' at span {:?}",
+                self.macros.contains_key(&sym),
+                name,
+                span
+            );
+            // 宏不存在，但我们已经解析完参数了
+            self.skip_to_line_end(stream);
             PreprocessResult::Error(LexError::new(
                 LexErrorKind::UndefinedMacro { name: name.to_string() },
                 span,
@@ -562,8 +771,7 @@ impl<'a> Preprocessor<'a> {
         call: &MacroCall,
         symbols: &mut SymbolPool<'a>,
     ) -> Result<String, LexError> {
-        let name_id = symbols.get_name_id(call.name).unwrap();
-        let def = match self.macros.get(&name_id) {
+        let def = match self.macros.get(&call.name) {
             Some(d) => d,
             None => {
                 return Err(LexError::new(
@@ -574,6 +782,7 @@ impl<'a> Preprocessor<'a> {
                 ));
             }
         };
+
         // 参数数量校验
         if def.params.len() != call.args.len() {
             return Err(LexError::new(
@@ -585,6 +794,7 @@ impl<'a> Preprocessor<'a> {
                 call.span,
             ));
         }
+
         // 参数替换
         let mut replacements = FxHashMap::default();
         for (i, param) in def.params.iter().enumerate() {
@@ -594,18 +804,20 @@ impl<'a> Preprocessor<'a> {
                     .insert(param_name.to_string(), call.args[i].clone());
             }
         }
+
         let mut result = def.body.clone();
         for (param, value) in &replacements {
             result = result.replace(&format!("`{}", param), value);
         }
+
         // 处理字符串化参数（`"PARAM"）
-        for (param, _) in &replacements {
+        for (param, value) in &replacements {
             let pattern = format!("`\"{}", param);
             if result.contains(&pattern) {
-                let value = replacements.get(param).unwrap();
                 result = result.replace(&pattern, &format!("\"{}\"", value));
             }
         }
+
         Ok(result)
     }
 
@@ -647,6 +859,7 @@ impl<'a> Preprocessor<'a> {
         if stream.peek_char() == Some('`') {
             stream.next_char();
         }
+
         let start = stream.pos();
         let mut depth = 0;
         while let Some(ch) = stream.peek_char() {

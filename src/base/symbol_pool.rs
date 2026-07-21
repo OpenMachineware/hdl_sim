@@ -164,6 +164,15 @@ impl<'a> SymbolPool<'a> {
         self.create_symbol(name, SymbolKind::Unknown)
     }
 
+    /// 字符串驻留：如果字符串已存在则返回已有SymbolId，否则创建新符号
+    pub fn intern(&mut self, name: &str, kind: SymbolKind) -> SymbolId {
+        if let Some(id) = self.lookup_no_intern(name) {
+            id // 已有同名符号，直接返回
+        } else {
+            self.create_symbol(name, kind) // 不存在，创建新符号
+        }
+    }
+
     // ------------------------------------------------------------
     // 定义类型名字（typedef）
     // ------------------------------------------------------------

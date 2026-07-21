@@ -1213,12 +1213,9 @@ impl Lexer {
     }
 
     /// 从 &str 的起始位置解析单个 token
-    ///
     /// 语义完全等价于：
-    /// ```ignore
     /// let chars: Vec<char> = text.chars().collect();
     /// self.tokenize_single_token(&chars, 0, symbols)
-    /// ```
     /// 但不分配 Vec<char>
     pub fn tokenize_single_token_from_str(
         &mut self,
@@ -1246,12 +1243,19 @@ impl Lexer {
         let remaining_len = iter.as_str().len();
         let consumed_bytes = start_len - remaining_len;
 
+        // 全是空白，直接返回None，不要调用下层解析
         if consumed_bytes == text.len() {
-            return None; // 全是空白
+            return None;
         }
 
         // 把剩余部分再转成 Vec<char>（只转一次）
         let chars: Vec<char> = iter.as_str().chars().collect();
+
+        // 保险起见：如果跳过空白后没字符了，直接返回None
+        if chars.is_empty() {
+            return None;
+        }
+
         self.tokenize_single_token(&chars, 0, file_id, byte_offset, symbols)
             .map(|(tok, consumed_chars)| {
                 // consumed_chars 是 char 数，转成字节数

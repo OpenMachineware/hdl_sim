@@ -1,6 +1,7 @@
 //! LexToken - 词法分析唯一调度中心
 //! 职责：驱动预处理器扫描、处理预处理结果、驱动Lexer切分Token
 //! 对应SV-2017 22章预处理+22.3节词法规则
+
 use crate::base::{FileId, FileRepo, Span, SymbolPool};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::{LexError, LexErrorKind};
@@ -50,6 +51,7 @@ pub struct LexToken<'a> {
     pending_include: Option<(PathBuf, Span)>,
     /// 是否扫描到EOF
     eof: bool,
+    eof_returned: bool, // 是否已向调用方返回过Eof
     /// 收集的错误
     errors: Vec<LexError>,
 }
@@ -73,6 +75,7 @@ impl<'a> LexToken<'a> {
             file_stack: Vec::new(),
             pending_include: None,
             eof: false,
+            eof_returned: false,
             errors: Vec::new(),
         }
     }
@@ -87,8 +90,24 @@ impl<'a> LexToken<'a> {
     where
         F: FnMut(&PathBuf) -> Option<FileId>,
     {
+        // 已经返回过Eof，直接返回None，终止调用方的循环
+        if self.eof_returned {
+            return None;
+        }
+
+        // 驱动循环计数器
+        let mut drive_cycle = 0;
         loop {
+            drive_cycle += 1;
+            eprintln!(
+                "[LEX_DRIVE] cycle={}, pending_include={:?}, eof={}, file_id={:?}",
+                drive_cycle,
+                self.pending_include.is_some(),
+                self.eof,
+                self.stream.file_id()
+            );
             if let Some(token) = self.next_token() {
+                eprintln!("[LEX_DRIVE] got token: {:?}", token);
                 return Some(token);
             }
             // 处理pending include
@@ -100,7 +119,7 @@ impl<'a> LexToken<'a> {
                 // 解析失败，保留错误状态
                 return None;
             }
-            // 无pending include且next_token返回None，说明真正EOF
+            // eof检查已由load_next_text统一处理，这里直接返回None
             return None;
         }
     }
@@ -149,12 +168,33 @@ impl<'a> LexToken<'a> {
                 self.current_pos += c.len_utf8();
             }
         }
+
+        //【关键】当前文本处理完毕，必须清空！
+        // 否则下次进来 self.current_pos < self.current_text.len() (0 < 0 是 false)
+        // 但如果有什么地方把 current_text 设成了空字符串，它就会一直循环
+        self.current_text.clear();
+        self.current_pos = 0;
+        // 重置 span 避免悬空引用（好习惯）
+        self.current_text_span = Span::new(
+            self.stream.file_id(),
+            self.stream.pos(),
+            self.stream.pos(),
+        );
+
         // 当前文本处理完毕，加载下一段文本
         self.load_next_text()
     }
 
     /// 加载下一段待扫描文本：优先处理回流缓冲区，再驱动Preprocessor扫描
     fn load_next_text(&mut self) -> Option<Result<Token, LexError>> {
+        // 已经eof就直接返回Eof，不再进入任何扫描逻辑
+        if self.eof {
+            return Some(Ok(Token::eof(
+                self.stream.file_id(),
+                self.stream.pos(),
+            )));
+        }
+
         // 检查include后的EOF，处理文件回退
         if self.stream.is_eof() && self.check_include_eof() {
             return self.load_next_text();
@@ -165,16 +205,44 @@ impl<'a> LexToken<'a> {
             self.current_pos = 0;
             return self.next_token();
         }
+        // 预处理循环计数器
+        let mut pp_cycle = 0;
         // 驱动Preprocessor扫描字符流
         loop {
+            pp_cycle += 1;
+            eprintln!(
+                "[LOAD_NEXT] pp_cycle={}, scan_buf_len={}, curr_text_len={}, stream_pos={}, file_id={:?}",
+                pp_cycle,
+                self.scan_buffer.len(),
+                self.current_text.len(),
+                self.stream.pos(),
+                self.stream.file_id()
+            );
             match self.preprocessor.next(&mut self.stream, self.symbols) {
                 PreprocessResult::Text(text, span) => {
+                    eprintln!(
+                        "[LOAD_NEXT::TEXT] raw_len={}, raw_span={:?}, stream_pos_before={}",
+                        text.len(),
+                        span,
+                        self.stream.pos()
+                    );
                     // 1. 裁剪Text的前导空白（包括换行、空格、tab等）
                     let leading_ws_len = text.len() - text.trim_start().len();
                     let trimmed_text = text.trim_start();
+                    eprintln!(
+                        "[LOAD_NEXT::TEXT] trimmed_len={}, leading_ws={}, adjusted_span={:?}",
+                        trimmed_text.len(),
+                        leading_ws_len,
+                        Span::new(
+                            span.file,
+                            span.start + leading_ws_len,
+                            span.end
+                        )
+                    );
 
                     // 2. 全是空白的话直接跳过，继续扫描，彻底避免自旋
                     if trimmed_text.is_empty() {
+                        eprintln!("[LOAD_NEXT::TEXT] trimmed empty, continue");
                         continue;
                     }
 
@@ -204,14 +272,16 @@ impl<'a> LexToken<'a> {
                         continue;
                     }
                     self.eof = true;
+                    self.eof_returned = true;
                     return Some(Ok(Token::eof(
                         self.stream.file_id(),
                         self.stream.pos(),
                     )));
                 }
                 PreprocessResult::Error(err) => {
+                    // 把错误保存起来，在上层解析
                     self.errors.push(err);
-                    continue;
+                    continue; // 继续扫描，不中断
                 }
             }
         }
@@ -273,10 +343,22 @@ impl<'a> LexToken<'a> {
 
     /// 检查include后的EOF：如果是include文件的EOF，回退到上一个文件
     fn check_include_eof(&mut self) -> bool {
+        eprintln!(
+            "[CHECK_INCLUDE_EOF] enter: stream_eof={}, file_stack_depth={}",
+            self.stream.is_eof(),
+            self.file_stack.len()
+        );
         if !self.stream.is_eof() {
+            eprintln!("[CHECK_INCLUDE_EOF] not eof, return false");
             return false;
         }
         if let Some(entry) = self.file_stack.pop() {
+            eprintln!(
+                "[CHECK_INCLUDE_EOF] pop: old_file={:?}, old_pos={}, curr_file={:?}",
+                entry.file_id,
+                entry.pos,
+                self.stream.file_id()
+            );
             self.stream.switch_file(entry.file_id);
             self.stream.set_pos(entry.pos);
             self.stream.set_line(entry.line);
@@ -284,8 +366,10 @@ impl<'a> LexToken<'a> {
             self.scan_buffer = entry.scan_buffer;
             self.current_text = entry.current_text;
             self.current_pos = entry.current_pos;
+            eprintln!("[CHECK_INCLUDE_EOF] switch done, return true");
             true
         } else {
+            eprintln!("[CHECK_INCLUDE_EOF] stack empty, return false");
             false
         }
     }
