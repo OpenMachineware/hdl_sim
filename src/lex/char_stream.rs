@@ -20,32 +20,6 @@ pub struct ExpansionEntry {
 
 impl<'a> CharStream<'a> {
     pub fn new(repo: &'a FileRepo, file_id: FileId) -> Self {
-        // 用 get_content 拿字符串
-        let content = repo.get_content(file_id);
-        // 打印核心信息
-        eprintln!(
-            "[CHAR_STREAM_NEW] file_id={:?}, content_len={}, initial_pos=0",
-            file_id,
-            content.len()
-        );
-        // 打印前26字节，正好是你src的长度
-        eprintln!(
-            "[CHAR_STREAM_NEW] first 26 bytes of content: {:?}",
-            &content.as_bytes()[..26.min(content.len())]
-        );
-        // 打印你src的字节，对比用
-        eprintln!(
-            "[CHAR_STREAM_NEW] your test src bytes: {:?}",
-            "reg [7:0] 数据 = \"😄\";".as_bytes()
-        );
-
-        // 原有的初始化逻辑，重点看这里的 pos 初始值！
-        let pos = 0; // ⚠️ 看看你代码里这里是不是被写成 26 了？
-        eprintln!("[CHAR_STREAM_NEW] actual initial pos: {}", pos);
-
-        let pos = 0; // 或者看看这里是不是被设成了26？
-        eprintln!("[CHAR_STREAM_NEW] initial pos={}", pos);
-
         Self {
             repo,
             current_file: file_id,
@@ -58,6 +32,11 @@ impl<'a> CharStream<'a> {
 
     fn content(&self) -> &'a str {
         self.repo.get_content(self.current_file)
+    }
+
+    /// 获取关联的FileRepo引用（只读）
+    pub fn repo(&self) -> &'a FileRepo {
+        self.repo
     }
 
     /// 获取 [start..end) 范围的文本切片

@@ -56,6 +56,14 @@ impl FileRepo {
     pub fn num_files(&self) -> usize {
         self.files.len()
     }
+
+    /// 根据路径查找对应的FileId
+    pub fn get_file_id_by_path(&self, path: &Path) -> Option<FileId> {
+        self.files
+            .iter()
+            .position(|f| f.path == path)
+            .map(|idx| FileId(idx as u32))
+    }
 }
 
 impl Default for FileRepo {

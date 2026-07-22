@@ -1,8 +1,8 @@
 extern crate hdlsim;
 
-use hdlsim::{FileRepo, SymbolPool, StringPool, LexToken, DroplessArena};
 use super::common::{Tokens, with_lexer};
-use std::path::{PathBuf};
+use hdlsim::{DroplessArena, FileRepo, LexToken, StringPool, SymbolPool};
+use std::path::PathBuf;
 
 #[test]
 fn test_utf8_chinese_identifier_and_comment() {
@@ -48,16 +48,22 @@ fn test_utf8_multibyte_boundary() {
     let file_content = repo.get_content(file_id);
     let file_bytes = file_content.as_bytes();
 
-    let spans_ok = tokens.tokens.iter()
-        .filter_map(|t| t.as_ref().ok())
-        .all(|t| {
+    let spans_ok =
+        tokens.tokens.iter().filter_map(|t| t.as_ref().ok()).all(|t| {
             if t.span.start > t.span.end || t.span.end > file_bytes.len() {
-                eprintln!("Span out of range: {:?}, file_len={}", t.span, file_bytes.len());
+                eprintln!(
+                    "Span out of range: {:?}, file_len={}",
+                    t.span,
+                    file_bytes.len()
+                );
                 return false;
             }
             let span_bytes = &file_bytes[t.span.start..t.span.end];
             if std::str::from_utf8(span_bytes).is_err() {
-                eprintln!("Invalid UTF-8 in span {:?}: {:?}", t.span, span_bytes);
+                eprintln!(
+                    "Invalid UTF-8 in span {:?}: {:?}",
+                    t.span, span_bytes
+                );
                 return false;
             }
             true
