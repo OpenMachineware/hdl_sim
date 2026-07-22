@@ -1,6 +1,6 @@
 //! 文件内容仓库 - 纯只读，零拷贝访问
 use crate::base::FileId;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct FileRepo {
     pub(super) files: Vec<FileContent>,
@@ -9,6 +9,12 @@ pub struct FileRepo {
 impl FileRepo {
     pub fn new() -> Self {
         Self { files: Vec::with_capacity(32) }
+    }
+
+    pub fn add_file(&mut self, path: PathBuf, content: String) -> FileId {
+        let id = FileId(self.files.len() as u32);
+        self.files.push(FileContent::new(path, content));
+        id
     }
 
     pub fn get(&self, id: FileId) -> &FileContent {

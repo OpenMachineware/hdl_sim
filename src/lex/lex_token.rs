@@ -151,16 +151,11 @@ impl<'a> LexToken<'a> {
                 self.lexer.tokenize_single_token_from_str(
                     remaining,
                     self.current_text_span.file,
-                    self.current_text_span.start,
+                    self.current_text_span.start + self.current_pos,
                     self.symbols,
                 )
             {
-                let consumed_bytes = remaining
-                    .chars()
-                    .take(consumed)
-                    .map(|c| c.len_utf8())
-                    .sum::<usize>();
-                self.current_pos += consumed_bytes;
+                self.current_pos += consumed;
                 return Some(Ok(token));
             } else {
                 // 无法识别的字符，跳过（错误已由Lexer收集）
@@ -273,9 +268,14 @@ impl<'a> LexToken<'a> {
                     }
                     self.eof = true;
                     self.eof_returned = true;
+
+                    // Eof的Span必须衔接上一个Token，而不是stream的旧位置
+                    // current_text_span.end 就是当前扫描文本的真实结束位置
+                    let eof_pos = self.current_text_span.end;
+
                     return Some(Ok(Token::eof(
                         self.stream.file_id(),
-                        self.stream.pos(),
+                        eof_pos,
                     )));
                 }
                 PreprocessResult::Error(err) => {

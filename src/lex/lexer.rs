@@ -1228,62 +1228,43 @@ impl Lexer {
             return None;
         }
 
-        let mut iter = text.chars();
-        let start_len = text.len();
-
-        // 跳过空白
-        while let Some(c) = iter.clone().next() {
+        // 先找到第一个非空白字符的字节偏移
+        let mut byte_pos = 0;
+        for c in text.chars() {
             if !c.is_whitespace() {
                 break;
             }
-            iter.next();
+            byte_pos += c.len_utf8();
         }
 
-        // 现在 iter 停在第一个非空白字符
-        let remaining_len = iter.as_str().len();
-        let consumed_bytes = start_len - remaining_len;
-
-        // 全是空白，直接返回None，不要调用下层解析
-        if consumed_bytes == text.len() {
+        let trimmed = &text[byte_pos..];
+        if trimmed.is_empty() {
             return None;
         }
 
         // 把剩余部分再转成 Vec<char>（只转一次）
-        let chars: Vec<char> = iter.as_str().chars().collect();
-
-        // 保险起见：如果跳过空白后没字符了，直接返回None
-        if chars.is_empty() {
-            return None;
-        }
-
+        let chars: Vec<char> = trimmed.chars().collect();
         self.tokenize_single_token(&chars, 0, file_id, byte_offset, symbols)
-            .map(|(tok, consumed_chars)| {
-                // consumed_chars 是 char 数，转成字节数
-                let consumed_bytes = iter
-                    .as_str()
+            .map(|(mut tok, consumed_chars)| {
+                // 解析出的Token的字节数
+                let token_bytes = trimmed
                     .chars()
                     .take(consumed_chars)
                     .map(|c| c.len_utf8())
                     .sum::<usize>();
 
-                #[cfg(debug_assertions)]
-                {
-                    // 确保 Span 的起点和我们传入的 byte_offset 完全一致
-                    debug_assert_eq!(
-                        tok.span.start, byte_offset,
-                        "Span start mismatch: expected {}, got {}",
-                        byte_offset, tok.span.start
-                    );
-                    // 确保 Span 终点不超出我们承诺的范围
-                    debug_assert!(
-                        tok.span.end <= byte_offset + text.len(),
-                        "Span end out of range: span={:?}, limit={}",
-                        tok.span,
-                        byte_offset + text.len()
-                    );
-                }
+                // Token的Span起点必须加上跳过的空白字节数
+                // 因为传给tokenize_single_token的byte_offset是原始位置（包含空白）
+                // 而Token实际是从空白之后开始的
+                tok.span.start += byte_pos;
+                // 同样，终点也要修正（虽然通常tokenize_single_token算的是对的，但为了绝对安全，可以重算）
+                tok.span.end = tok.span.start + token_bytes;
 
-                (tok, consumed_bytes)
+                // 总消耗字节数 = 跳过的空白 + 解析的Token
+                let total_consumed = byte_pos + token_bytes;
+
+                // 返回完整的字节数
+                (tok, total_consumed)
             })
     }
 }

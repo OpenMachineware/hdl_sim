@@ -44,6 +44,7 @@ impl Tokens {
         Self { tokens, errors }
     }
 
+    #[allow(dead_code)]
     /// 不需要处理 include 的简易收集（无 include 的测试用这个）
     pub fn collect_simple(lt: &mut LexToken) -> Self {
         Self::collect(lt, |_| None)

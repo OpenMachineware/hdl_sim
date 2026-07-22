@@ -177,7 +177,11 @@ impl<'a> Preprocessor<'a> {
                         self.skip_to_line_end(stream);
                         stream.skip_whitespace();
                         // 返回空文本，让上层继续调用next推进扫描
-                        let span = stream.current_span(0);
+                        let span = Span::new(
+                            stream.file_id(),
+                            stream.pos(),
+                            stream.pos(),
+                        );
                         eprintln!(
                             "[PP_NEXT] inactive: skipped line, new_stream_pos={}",
                             stream.pos()
@@ -194,7 +198,8 @@ impl<'a> Preprocessor<'a> {
                     ch,
                     stream.pos()
                 );
-                let span = stream.current_span(0);
+                let span =
+                    Span::new(stream.file_id(), stream.pos(), stream.pos());
                 return PreprocessResult::Text(String::new(), span);
             }
         }
@@ -228,7 +233,7 @@ impl<'a> Preprocessor<'a> {
         }
 
         let end = stream.pos();
-        let span = stream.current_span(end - start);
+        let span = Span::new(stream.file_id(), start, end);
         let text = stream.get_content_slice(start, end);
         eprintln!(
             "[PP_NEXT] active: Text len={}, span={:?}, new_stream_pos={}",
