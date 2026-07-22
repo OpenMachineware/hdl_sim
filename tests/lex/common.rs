@@ -50,6 +50,7 @@ impl Tokens {
         Self::collect(lt, |_| None)
     }
 
+    #[allow(dead_code)]
     pub fn assert_no_errors(&self) {
         assert!(self.errors.is_empty(), "Lex errors: {:?}", self.errors);
     }
