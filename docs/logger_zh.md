@@ -3,47 +3,23 @@
 ## 用途
 给编译器开发者看的调试日志，不是给用户看的。
 
-## 创建
-```rust
-use crate::base::logger::Logger;
+用法跟 println! 一模一样，自动带颜色、文件名、行号、函数名
 
-let logger = Logger::new()
-    .with_min_level(LogLevel::Debug)
-    .with_module("parser");
+```rust
+use crate::log_info;
+
+log_info!("parsed {} tokens", count);
+
 ```
 
-## 记录日志
-```rust
-logger.info("starting parse");
-logger.debug("token count = 1024");
-logger.warning("unexpected EOF");
-```
+- log_info
+- log_debug
+- log_trace
+- log_warn
+- log_error
+- log_success
 
-## 带位置信息
-```rust
-logger.debug_at("entering module", file!(), line!(), "parse_module");
-```
-
-## 快捷宏（推荐）
-```rust
-log_debug!(logger, "parsing port list", "parse_ports");
-log_warn!(logger, "empty module body");
-```
-
-## 日志级别
-- `Trace`：极细粒度，宏展开、token 流
-- `Debug`：一般调试信息
-- `Info`：里程碑事件
-- `Warning`：可疑但不致命
-- `Error`：严重错误
-- `Success`：阶段完成
-
-## 控制输出
-```rust
-logger.without_timestamp();  // CI 环境
-logger.without_location();  // 简洁输出
-logger.without_module();    // 脚本化
-```
+这些用法都一样，只是输出颜色不同罢了。
 
 ## 使用场景
 ✅ 编译器开发调试  
