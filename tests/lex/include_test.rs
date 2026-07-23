@@ -2,7 +2,8 @@
 extern crate hdlsim;
 
 use super::common::{Tokens, with_lexer};
-use hdlsim::{IntegerValue, TokenKind};
+use hdlsim::TokenKind;
+use hdlsim::lex::IntegerValue;
 
 #[test]
 fn test_include_after_eof_recovery_disk() {

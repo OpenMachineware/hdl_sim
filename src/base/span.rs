@@ -101,6 +101,8 @@ impl Span {
 
     /// 获取结束位置的行列
     pub fn end_line_col(&self, file_mgr: &FileMgr) -> Option<(usize, usize)> {
+        // Same rule: 0-based line/column.
+        // End offset is exclusive; diagnostics will +1 if needed.
         file_mgr.offset_to_line_col(self.file, self.end)
     }
 

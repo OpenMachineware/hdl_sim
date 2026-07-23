@@ -111,6 +111,8 @@ impl FileMgr {
         id: FileId,
         offset: usize,
     ) -> Option<(usize, usize)> {
+        // Same rule: 0-based line/column.
+        // End offset is exclusive; diagnostics will +1 if needed.
         self.repo.offset_to_line_col(id, offset)
     }
 

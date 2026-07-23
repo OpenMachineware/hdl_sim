@@ -46,6 +46,8 @@ impl FileRepo {
         id: FileId,
         offset: usize,
     ) -> Option<(usize, usize)> {
+        // Same rule: 0-based line/column.
+        // End offset is exclusive; diagnostics will +1 if needed.
         self.get(id).offset_to_line_col(offset)
     }
 
@@ -134,6 +136,18 @@ impl FileContent {
             .unwrap_or(self.line_starts.len())
             - 1;
         let col = offset - self.line_starts[line_idx];
-        Some((line_idx + 1, col + 1))
+        // Line/column are 0-based here.
+        //
+        // This is intentional:
+        // - Span / FileMgr are IR-level constructs
+        // - IR should speak machine, not humans
+        // - Diagnostics, IDE and error reporting are responsible for +1
+        //
+        // Do NOT add +1 here, even if it "looks nicer".
+        // If you want 1-based numbers, convert at the diagnostic boundary.
+        //
+        // Some((line_idx + 1, col + 1))
+        //
+        Some((line_idx, col))
     }
 }
