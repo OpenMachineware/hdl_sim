@@ -1,0 +1,317 @@
+//! SystemVerilog 表达式 AST
+
+use crate::ast::literal::{IntegerBase, TimeUnit};
+use crate::ast::r#type::AstType;
+use crate::base::{Span, StringId, SymbolId};
+
+/// 表达式节点（带生命周期，在 Arena 中分配）
+#[derive(Debug, Clone)]
+pub enum AstExpr<'a> {
+    // ========================================================================
+    // 字面量
+    // ========================================================================
+    LiteralInt {
+        value: u64,
+        width: Option<u64>,
+        signed: bool,
+        base: IntegerBase,
+        span: Span,
+    },
+    LiteralReal {
+        value: f64,
+        span: Span,
+    },
+    LiteralString {
+        value: StringId,
+        span: Span,
+    },
+    LiteralTime {
+        value: f64,
+        unit: TimeUnit,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 标识符 / 路径
+    // ========================================================================
+    Identifier {
+        name: SymbolId,
+        span: Span,
+    },
+    HierarchicalPath {
+        segments: &'a [SymbolId],
+        span: Span,
+    },
+
+    // ========================================================================
+    // 一元运算
+    // ========================================================================
+    UnaryOp {
+        op: UnaryOp,
+        operand: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 二元运算
+    // ========================================================================
+    BinaryOp {
+        op: BinaryOp,
+        left: &'a AstExpr<'a>,
+        right: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 条件运算 ( ? : )
+    // ========================================================================
+    Conditional {
+        cond: &'a AstExpr<'a>,
+        then_expr: &'a AstExpr<'a>,
+        else_expr: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 成员访问 / 索引 / 切片
+    // ========================================================================
+    MemberAccess {
+        object: &'a AstExpr<'a>,
+        field: SymbolId,
+        span: Span,
+    },
+    Index {
+        array: &'a AstExpr<'a>,
+        index: &'a AstExpr<'a>,
+        span: Span,
+    },
+    Slice {
+        array: &'a AstExpr<'a>,
+        left: &'a AstExpr<'a>,
+        right: &'a AstExpr<'a>,
+        span: Span,
+    },
+    PartSelect {
+        array: &'a AstExpr<'a>,
+        msb: &'a AstExpr<'a>,
+        lsb: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 函数 / 任务调用
+    // ========================================================================
+    Call {
+        func: &'a AstExpr<'a>,
+        args: &'a [&'a AstExpr<'a>],
+        span: Span,
+    },
+
+    // ========================================================================
+    // 系统调用 ($display, $time, etc.)
+    // ========================================================================
+    SystemCall {
+        name: SymbolId,
+        args: &'a [&'a AstExpr<'a>],
+        span: Span,
+    },
+
+    // ========================================================================
+    // 类型转换 ( ' )
+    // ========================================================================
+    Cast {
+        ty: &'a AstType<'a>,
+        expr: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 连接 / 复制
+    // ========================================================================
+    Concatenate {
+        elems: &'a [&'a AstExpr<'a>],
+        span: Span,
+    },
+    Replicate {
+        count: &'a AstExpr<'a>,
+        expr: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 流操作符 (<<, >>)
+    // ========================================================================
+    Stream {
+        direction: StreamDirection,
+        slice: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 通配符 (inside, dist, matches)
+    // ========================================================================
+    Inside {
+        expr: &'a AstExpr<'a>,
+        set: &'a [&'a AstExpr<'a>],
+        span: Span,
+    },
+    Dist {
+        expr: &'a AstExpr<'a>,
+        dist_list: &'a [AstDistItem<'a>],
+        span: Span,
+    },
+    Matches {
+        expr: &'a AstExpr<'a>,
+        pattern: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 事件表达式
+    // ========================================================================
+    EventExpr {
+        kind: EventKind,
+        expr: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 数组字面量
+    // ========================================================================
+    ArrayLiteral {
+        elems: &'a [&'a AstExpr<'a>],
+        span: Span,
+    },
+    StructLiteral {
+        fields: &'a [AstStructLiteralField<'a>],
+        span: Span,
+    },
+}
+
+impl<'a> AstExpr<'a> {
+    pub fn span(&self) -> Span {
+        match self {
+            AstExpr::LiteralInt { span, .. } => *span,
+            AstExpr::LiteralReal { span, .. } => *span,
+            AstExpr::LiteralString { span, .. } => *span,
+            AstExpr::LiteralTime { span, .. } => *span,
+            AstExpr::Identifier { span, .. } => *span,
+            AstExpr::HierarchicalPath { span, .. } => *span,
+            AstExpr::UnaryOp { span, .. } => *span,
+            AstExpr::BinaryOp { span, .. } => *span,
+            AstExpr::Conditional { span, .. } => *span,
+            AstExpr::MemberAccess { span, .. } => *span,
+            AstExpr::Index { span, .. } => *span,
+            AstExpr::Slice { span, .. } => *span,
+            AstExpr::PartSelect { span, .. } => *span,
+            AstExpr::Call { span, .. } => *span,
+            AstExpr::SystemCall { span, .. } => *span,
+            AstExpr::Cast { span, .. } => *span,
+            AstExpr::Concatenate { span, .. } => *span,
+            AstExpr::Replicate { span, .. } => *span,
+            AstExpr::Stream { span, .. } => *span,
+            AstExpr::Inside { span, .. } => *span,
+            AstExpr::Dist { span, .. } => *span,
+            AstExpr::Matches { span, .. } => *span,
+            AstExpr::EventExpr { span, .. } => *span,
+            AstExpr::ArrayLiteral { span, .. } => *span,
+            AstExpr::StructLiteral { span, .. } => *span,
+        }
+    }
+}
+
+// ============================================================================
+// 运算符枚举
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    Plus,       // +
+    Minus,      // -
+    LogicalNot, // !
+    BitNot,     // ~
+    BitAnd,     // & (reduction)
+    BitNand,    // ~&
+    BitOr,      // | (reduction)
+    BitNor,     // ~|
+    BitXor,     // ^ (reduction)
+    BitXnor,    // ~^ 或 ^~
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Power,
+    LShift,
+    RShift,
+    ArithLShift,
+    ArithRShift,
+    Eq,
+    Neq,
+    WildcardEq,
+    WildcardNeq,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    CaseEq,
+    CaseNeq,
+    WildcardCaseEq,
+    WildcardCaseNeq,
+    LogicalAnd,
+    LogicalOr,
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitXnor,
+    Assign,
+    PlusAssign,
+    MinusAssign,
+    StarAssign,
+    DivAssign,
+    ModAssign,
+    AndAssign,
+    OrAssign,
+    XorAssign,
+    LShiftAssign,
+    RShiftAssign,
+    ArithLShiftAssign,
+    ArithRShiftAssign,
+    Inside,
+    Dist,
+    Matches,
+    Implication, // ->
+    Equivalence, // <->
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamDirection {
+    LeftToRight, // <<
+    RightToLeft, // >>
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventKind {
+    Posedge,
+    Negedge,
+    Edge,
+    Any,
+}
+
+#[derive(Debug, Clone)]
+pub struct AstDistItem<'a> {
+    pub expr: &'a AstExpr<'a>,
+    pub weight: &'a AstExpr<'a>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct AstStructLiteralField<'a> {
+    pub name: SymbolId,
+    pub value: &'a AstExpr<'a>,
+    pub span: Span,
+}

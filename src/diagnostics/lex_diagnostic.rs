@@ -239,7 +239,7 @@ impl LexError {
 }
 
 /// 批量转换错误
-pub fn convert_errors(
+pub fn convert_lex_errors(
     errors: Vec<LexError>,
     strings: &StringPool,
 ) -> Vec<Diagnostic> {

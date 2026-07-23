@@ -214,6 +214,19 @@ pub enum TokenKind {
     KwSet,
     KwTypeOption,
 
+    // 补充关键字
+    KwParam,
+    KwLocalparam,
+    KwTagged,
+    KwDisable,
+    KwDisableFork,
+    KwWait,
+    KwWaitFork,
+    KwWaitOrder,
+    KwForce,
+    KwRelease,
+    KwDeassign,
+
     // ----- 外部/DPI 关键字 -----
     KwDpi,
     KwC,

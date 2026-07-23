@@ -346,6 +346,10 @@ impl<'a> LexToken<'a> {
             false
         }
     }
+
+    pub fn file_repo(&self) -> &'a FileRepo {
+        self.stream.repo()
+    }
 }
 
 impl Token {

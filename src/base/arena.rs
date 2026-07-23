@@ -405,7 +405,7 @@ impl DroplessArena {
 
     /// 分配任意 Copy 类型
     #[inline]
-    pub fn alloc<T: Copy>(&self, value: T) -> &mut T {
+    pub fn alloc<T>(&self, value: T) -> &mut T {
         // SAFETY: `alloc_raw` guarantees:
         // - `ptr` is valid for writes of `size_of::<T>()` bytes
         // - `ptr` is properly aligned for `T`
@@ -419,7 +419,7 @@ impl DroplessArena {
 
     /// 分配切片
     #[inline]
-    pub fn alloc_slice<T: Copy>(&self, slice: &[T]) -> &mut [T] {
+    pub fn alloc_slice<T>(&self, slice: &[T]) -> &mut [T] {
         if slice.is_empty() {
             return &mut [];
         }
