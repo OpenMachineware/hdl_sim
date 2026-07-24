@@ -9,14 +9,14 @@ pub mod r#type;
 pub mod visit;
 
 pub use decl::{
-    AstClassItem, AstCoverBin, AstCoverItem, AstDecl, AstGenItem,
-    AstModuleItem, AstPackageItem, AstParam, AstPort, AstPrimitiveEntry,
-    PortDirection, AstInterfaceItem, AstProgramItem, AstModportPort,
-    AstClockingItem,
+    AstClassItem, AstClockingItem, AstCoverBin, AstCoverItem, AstDecl,
+    AstGenItem, AstInterfaceItem, AstModportPort, AstModuleItem,
+    AstPackageItem, AstParam, AstPort, AstPrimitiveEntry, AstProgramItem,
+    PortDirection,
 };
 pub use expr::{
-    AstDistItem, AstExpr, AstStructLiteralField, BinaryOp, EventKind,
-    StreamDirection, UnaryOp, AstRange,
+    AstDistItem, AstExpr, AstRange, AstStructLiteralField, BinaryOp, EventKind,
+    StreamDirection, UnaryOp,
 };
 pub use literal::{IntegerBase, IntegerValue, TimeUnit, TimeValue};
 pub use node::AstNode;

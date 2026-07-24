@@ -274,8 +274,8 @@ pub enum TokenKind {
     OpLogicalAnd, // &&
     OpLogicalOr,  // ||
     OpLogicalNot, // !
-    OpImpl,  // ->    (implication)
-    OpEquiv, // <->   (equivalence)
+    OpImpl,       // ->    (implication)
+    OpEquiv,      // <->   (equivalence)
 
     // ----- 位运算符 -----
     OpBitAnd,  // &

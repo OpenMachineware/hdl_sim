@@ -412,7 +412,9 @@ impl<'a> Parser<'a> {
                 }
                 _ => {
                     let found = self.current_kind();
-                    return Err(self.error(ParserErrorKind::UnexpectedToken { found }));
+                    return Err(
+                        self.error(ParserErrorKind::UnexpectedToken { found })
+                    );
                 }
             };
             let port_name = self.parse_identifier()?;
@@ -435,11 +437,7 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::RParen)?;
         self.expect(TokenKind::Semicolon)?;
         let ports_slice = self.arena.alloc_slice(&ports);
-        Ok(AstInterfaceItem::Modport {
-            name,
-            ports: ports_slice,
-            span,
-        })
+        Ok(AstInterfaceItem::Modport { name, ports: ports_slice, span })
     }
 
     fn parse_clocking(&mut self) -> Result<AstInterfaceItem<'a>, ParserError> {
@@ -477,12 +475,11 @@ impl<'a> Parser<'a> {
                     let inp_span = self.current_span();
                     self.advance();
                     let inp_name = self.parse_identifier()?;
-                    let default_value =
-                        if self.eat(TokenKind::OpAssign) {
-                            Some(self.parse_expression()?)
-                        } else {
-                            None
-                        };
+                    let default_value = if self.eat(TokenKind::OpAssign) {
+                        Some(self.parse_expression()?)
+                    } else {
+                        None
+                    };
                     self.expect(TokenKind::Semicolon)?;
                     clocking_items.push(AstClockingItem::Input {
                         name: inp_name,
@@ -494,12 +491,11 @@ impl<'a> Parser<'a> {
                     let out_span = self.current_span();
                     self.advance();
                     let out_name = self.parse_identifier()?;
-                    let default_value =
-                        if self.eat(TokenKind::OpAssign) {
-                            Some(self.parse_expression()?)
-                        } else {
-                            None
-                        };
+                    let default_value = if self.eat(TokenKind::OpAssign) {
+                        Some(self.parse_expression()?)
+                    } else {
+                        None
+                    };
                     self.expect(TokenKind::Semicolon)?;
                     clocking_items.push(AstClockingItem::Output {
                         name: out_name,
@@ -527,12 +523,7 @@ impl<'a> Parser<'a> {
         }
         self.expect(TokenKind::KwEndClocking)?;
         let items_slice = self.arena.alloc_slice(&clocking_items);
-        Ok(AstInterfaceItem::Clocking {
-            name,
-            event,
-            items: items_slice,
-            span,
-        })
+        Ok(AstInterfaceItem::Clocking { name, event, items: items_slice, span })
     }
 
     // ========================================================================
@@ -1968,17 +1959,10 @@ impl<'a> Parser<'a> {
             .merge(&rbrack_span)
             .expect("merge spans from same file should never fail");
 
-        let range = self.arena.alloc(AstRange {
-            msb,
-            lsb,
-            span: range_span,
-        });
+        let range = self.arena.alloc(AstRange { msb, lsb, span: range_span });
 
         // AstExpr::Range 是结构体变体，必须带字段名构造
-        Ok(Some(self.alloc_expr(AstExpr::Range {
-            range,
-            span: range_span,
-        })))
+        Ok(Some(self.alloc_expr(AstExpr::Range { range, span: range_span })))
     }
 
     // ========================================================================
@@ -2047,11 +2031,21 @@ impl<'a> Parser<'a> {
                     width: iv.width,
                     signed: iv.signed,
                     base: match iv.base {
-                        crate::lex::token::IntegerBase::Binary => crate::ast::literal::IntegerBase::Binary,
-                        crate::lex::token::IntegerBase::Octal => crate::ast::literal::IntegerBase::Octal,
-                        crate::lex::token::IntegerBase::Decimal => crate::ast::literal::IntegerBase::Decimal,
-                        crate::lex::token::IntegerBase::Hex => crate::ast::literal::IntegerBase::Hex,
-                        crate::lex::token::IntegerBase::Unbased => crate::ast::literal::IntegerBase::Decimal,
+                        crate::lex::token::IntegerBase::Binary => {
+                            crate::ast::literal::IntegerBase::Binary
+                        }
+                        crate::lex::token::IntegerBase::Octal => {
+                            crate::ast::literal::IntegerBase::Octal
+                        }
+                        crate::lex::token::IntegerBase::Decimal => {
+                            crate::ast::literal::IntegerBase::Decimal
+                        }
+                        crate::lex::token::IntegerBase::Hex => {
+                            crate::ast::literal::IntegerBase::Hex
+                        }
+                        crate::lex::token::IntegerBase::Unbased => {
+                            crate::ast::literal::IntegerBase::Decimal
+                        }
                     },
                     span,
                 };

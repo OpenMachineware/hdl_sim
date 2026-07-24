@@ -344,11 +344,7 @@ pub enum AstClockingItem<'a> {
         span: Span,
     },
     /// `input name = default_value;`
-    Input {
-        name: SymbolId,
-        default_value: Option<&'a AstExpr<'a>>,
-        span: Span,
-    },
+    Input { name: SymbolId, default_value: Option<&'a AstExpr<'a>>, span: Span },
     /// `output name = default_value;`
     Output {
         name: SymbolId,
@@ -356,10 +352,7 @@ pub enum AstClockingItem<'a> {
         span: Span,
     },
     /// `inout name;`
-    Inout {
-        name: SymbolId,
-        span: Span,
-    },
+    Inout { name: SymbolId, span: Span },
 }
 
 // ============================================================================

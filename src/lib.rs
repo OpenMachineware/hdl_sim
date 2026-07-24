@@ -5,12 +5,12 @@ pub mod lex;
 pub mod parser;
 
 pub use ast::{
-    AstArrayRange, AstCaseItem, AstClassItem, AstCoverBin, AstCoverItem,
-    AstDecl, AstDistItem, AstEnumValue, AstExpr, AstGenCaseItem, AstGenItem,
-    AstModuleItem, AstNode, AstPackageItem, AstParam, AstPort,
-    AstPrimitiveEntry, AstStmt, AstStructField, AstStructLiteralField, AstType,
-    AstUnionField, AstRange, AstInterfaceItem, AstProgramItem, 
-    AstModportPort, AstClockingItem,
+    AstArrayRange, AstCaseItem, AstClassItem, AstClockingItem, AstCoverBin,
+    AstCoverItem, AstDecl, AstDistItem, AstEnumValue, AstExpr, AstGenCaseItem,
+    AstGenItem, AstInterfaceItem, AstModportPort, AstModuleItem, AstNode,
+    AstPackageItem, AstParam, AstPort, AstPrimitiveEntry, AstProgramItem,
+    AstRange, AstStmt, AstStructField, AstStructLiteralField, AstType,
+    AstUnionField,
 };
 pub use base::*;
 pub use diagnostics::*;
