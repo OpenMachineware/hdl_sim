@@ -11,11 +11,12 @@ pub mod visit;
 pub use decl::{
     AstClassItem, AstCoverBin, AstCoverItem, AstDecl, AstGenItem,
     AstModuleItem, AstPackageItem, AstParam, AstPort, AstPrimitiveEntry,
-    PortDirection,
+    PortDirection, AstInterfaceItem, AstProgramItem, AstModportPort,
+    AstClockingItem,
 };
 pub use expr::{
     AstDistItem, AstExpr, AstStructLiteralField, BinaryOp, EventKind,
-    StreamDirection, UnaryOp,
+    StreamDirection, UnaryOp, AstRange,
 };
 pub use literal::{IntegerBase, IntegerValue, TimeUnit, TimeValue};
 pub use node::AstNode;

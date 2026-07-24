@@ -9,7 +9,8 @@ pub use ast::{
     AstDecl, AstDistItem, AstEnumValue, AstExpr, AstGenCaseItem, AstGenItem,
     AstModuleItem, AstNode, AstPackageItem, AstParam, AstPort,
     AstPrimitiveEntry, AstStmt, AstStructField, AstStructLiteralField, AstType,
-    AstUnionField,
+    AstUnionField, AstRange, AstInterfaceItem, AstProgramItem, 
+    AstModportPort, AstClockingItem,
 };
 pub use base::*;
 pub use diagnostics::*;

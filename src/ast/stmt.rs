@@ -62,7 +62,7 @@ pub enum AstStmt<'a> {
     },
     Foreach {
         array: &'a AstExpr<'a>,
-        var: SymbolId,
+        vars: &'a [SymbolId],
         body: &'a AstStmt<'a>,
         span: Span,
     },

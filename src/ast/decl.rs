@@ -22,13 +22,13 @@ pub enum AstDecl<'a> {
     Interface {
         name: SymbolId,
         ports: &'a [AstPort<'a>],
-        items: &'a [AstModuleItem<'a>],
+        items: &'a [AstInterfaceItem<'a>],
         span: Span,
     },
     Program {
         name: SymbolId,
         ports: &'a [AstPort<'a>],
-        items: &'a [AstModuleItem<'a>],
+        items: &'a [AstProgramItem<'a>],
         span: Span,
     },
     Package {
@@ -304,6 +304,12 @@ pub struct AstCoverBin<'a> {
 pub enum AstGenItem<'a> {
     Decl(&'a AstDecl<'a>, Span),
     Stmt(&'a AstStmt<'a>, Span),
+    If {
+        cond: &'a AstExpr<'a>,
+        then_items: &'a [AstGenItem<'a>],
+        else_items: Option<&'a [AstGenItem<'a>]>,
+        span: Span,
+    },
     Generate(&'a AstDecl<'a>, Span),
 }
 
@@ -312,4 +318,87 @@ pub struct AstPrimitiveEntry<'a> {
     pub inputs: &'a [&'a AstExpr<'a>],
     pub output: &'a AstExpr<'a>,
     pub span: Span,
+}
+
+// ============================================================================
+// Modport / Clocking 相关结构体
+// ============================================================================
+
+/// modport 里的单个端口声明
+#[derive(Debug, Clone)]
+pub struct AstModportPort<'a> {
+    pub direction: PortDirection,
+    pub name: SymbolId,
+    /// `.port_name(inner_expr)` 形式，如 `.clk(clock)`；简单形式时为 `None`
+    pub expr: Option<&'a AstExpr<'a>>,
+    pub span: Span,
+}
+
+/// clocking 块内部的 item
+#[derive(Debug, Clone)]
+pub enum AstClockingItem<'a> {
+    /// `default input #skew output #skew;`
+    Default {
+        input_skew: Option<&'a AstExpr<'a>>,
+        output_skew: Option<&'a AstExpr<'a>>,
+        span: Span,
+    },
+    /// `input name = default_value;`
+    Input {
+        name: SymbolId,
+        default_value: Option<&'a AstExpr<'a>>,
+        span: Span,
+    },
+    /// `output name = default_value;`
+    Output {
+        name: SymbolId,
+        default_value: Option<&'a AstExpr<'a>>,
+        span: Span,
+    },
+    /// `inout name;`
+    Inout {
+        name: SymbolId,
+        span: Span,
+    },
+}
+
+// ============================================================================
+// AstInterfaceItem
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub enum AstInterfaceItem<'a> {
+    Decl(&'a AstDecl<'a>, Span),
+    Stmt(&'a AstStmt<'a>, Span),
+    Modport {
+        name: SymbolId,
+        ports: &'a [AstModportPort<'a>],
+        span: Span,
+    },
+    Clocking {
+        name: SymbolId,
+        event: &'a AstExpr<'a>,
+        items: &'a [AstClockingItem<'a>],
+        span: Span,
+    },
+}
+
+// ============================================================================
+// AstProgramItem
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub enum AstProgramItem<'a> {
+    Decl(&'a AstDecl<'a>, Span),
+    Stmt(&'a AstStmt<'a>, Span),
+    /// `timeunit 1ns;`
+    TimeUnit {
+        unit: SymbolId,
+        span: Span,
+    },
+    /// `timeprecision 1ps;`
+    TimePrecision {
+        precision: SymbolId,
+        span: Span,
+    },
 }

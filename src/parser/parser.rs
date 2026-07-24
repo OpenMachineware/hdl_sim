@@ -221,6 +221,7 @@ impl<'a> Parser<'a> {
         } else {
             &[]
         };
+        self.expect(TokenKind::Semicolon)?;
 
         let mut items = Vec::new();
         while !self.eof {
@@ -285,14 +286,22 @@ impl<'a> Parser<'a> {
                     self.advance();
                     break;
                 }
+                TokenKind::KwModport => {
+                    let modport = self.parse_modport()?;
+                    items.push(modport);
+                }
+                TokenKind::KwClocking => {
+                    let clocking = self.parse_clocking()?;
+                    items.push(clocking);
+                }
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
-                        items.push(AstModuleItem::Decl(
+                        items.push(AstInterfaceItem::Decl(
                             decl,
                             self.current_span(),
                         ));
                     } else if let Some(stmt) = self.parse_statement_opt()? {
-                        items.push(AstModuleItem::Stmt(
+                        items.push(AstInterfaceItem::Stmt(
                             self.alloc_stmt(stmt),
                             self.current_span(),
                         ));
@@ -334,14 +343,34 @@ impl<'a> Parser<'a> {
                     self.advance();
                     break;
                 }
+                TokenKind::KwTimeUnit => {
+                    let unit_span = self.current_span();
+                    self.advance();
+                    let unit = self.parse_identifier()?; // 简单形式：identifier 如 "1ns"
+                    self.expect(TokenKind::Semicolon)?;
+                    items.push(AstProgramItem::TimeUnit {
+                        unit,
+                        span: unit_span,
+                    });
+                }
+                TokenKind::KwTimePrecision => {
+                    let prec_span = self.current_span();
+                    self.advance();
+                    let precision = self.parse_identifier()?;
+                    self.expect(TokenKind::Semicolon)?;
+                    items.push(AstProgramItem::TimePrecision {
+                        precision,
+                        span: prec_span,
+                    });
+                }
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
-                        items.push(AstModuleItem::Decl(
+                        items.push(AstProgramItem::Decl(
                             decl,
                             self.current_span(),
                         ));
                     } else if let Some(stmt) = self.parse_statement_opt()? {
-                        items.push(AstModuleItem::Stmt(
+                        items.push(AstProgramItem::Stmt(
                             self.alloc_stmt(stmt),
                             self.current_span(),
                         ));
@@ -360,6 +389,152 @@ impl<'a> Parser<'a> {
         Ok(self.alloc_decl(decl))
     }
 
+    fn parse_modport(&mut self) -> Result<AstInterfaceItem<'a>, ParserError> {
+        let span = self.current_span();
+        self.advance(); // consume 'modport'
+        let name = self.parse_identifier()?;
+        self.expect(TokenKind::LParen)?;
+        let mut ports = Vec::new();
+        while !self.is(TokenKind::RParen) && !self.eof {
+            let port_span = self.current_span();
+            let direction = match self.current_kind() {
+                TokenKind::KwInput => {
+                    self.advance();
+                    PortDirection::Input
+                }
+                TokenKind::KwOutput => {
+                    self.advance();
+                    PortDirection::Output
+                }
+                TokenKind::KwInout => {
+                    self.advance();
+                    PortDirection::Inout
+                }
+                _ => {
+                    let found = self.current_kind();
+                    return Err(self.error(ParserErrorKind::UnexpectedToken { found }));
+                }
+            };
+            let port_name = self.parse_identifier()?;
+            let expr = if self.eat(TokenKind::Dot) {
+                // `.port_name(inner_expr)` 形式
+                Some(self.parse_expression()?)
+            } else {
+                None
+            };
+            ports.push(AstModportPort {
+                direction,
+                name: port_name,
+                expr,
+                span: port_span,
+            });
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(TokenKind::RParen)?;
+        self.expect(TokenKind::Semicolon)?;
+        let ports_slice = self.arena.alloc_slice(&ports);
+        Ok(AstInterfaceItem::Modport {
+            name,
+            ports: ports_slice,
+            span,
+        })
+    }
+
+    fn parse_clocking(&mut self) -> Result<AstInterfaceItem<'a>, ParserError> {
+        let span = self.current_span();
+        self.advance(); // consume 'clocking'
+        let name = self.parse_identifier()?;
+        self.expect(TokenKind::At)?;
+        self.expect(TokenKind::LParen)?;
+        let event = self.parse_expression()?;
+        self.expect(TokenKind::RParen)?;
+        let mut clocking_items = Vec::new();
+        while !self.is(TokenKind::KwEndClocking) && !self.eof {
+            match self.current_kind() {
+                TokenKind::KwDefault => {
+                    let def_span = self.current_span();
+                    self.advance();
+                    let input_skew = if self.eat(TokenKind::KwInput) {
+                        Some(self.parse_expression()?)
+                    } else {
+                        None
+                    };
+                    let output_skew = if self.eat(TokenKind::KwOutput) {
+                        Some(self.parse_expression()?)
+                    } else {
+                        None
+                    };
+                    self.expect(TokenKind::Semicolon)?;
+                    clocking_items.push(AstClockingItem::Default {
+                        input_skew,
+                        output_skew,
+                        span: def_span,
+                    });
+                }
+                TokenKind::KwInput => {
+                    let inp_span = self.current_span();
+                    self.advance();
+                    let inp_name = self.parse_identifier()?;
+                    let default_value =
+                        if self.eat(TokenKind::OpAssign) {
+                            Some(self.parse_expression()?)
+                        } else {
+                            None
+                        };
+                    self.expect(TokenKind::Semicolon)?;
+                    clocking_items.push(AstClockingItem::Input {
+                        name: inp_name,
+                        default_value,
+                        span: inp_span,
+                    });
+                }
+                TokenKind::KwOutput => {
+                    let out_span = self.current_span();
+                    self.advance();
+                    let out_name = self.parse_identifier()?;
+                    let default_value =
+                        if self.eat(TokenKind::OpAssign) {
+                            Some(self.parse_expression()?)
+                        } else {
+                            None
+                        };
+                    self.expect(TokenKind::Semicolon)?;
+                    clocking_items.push(AstClockingItem::Output {
+                        name: out_name,
+                        default_value,
+                        span: out_span,
+                    });
+                }
+                TokenKind::KwInout => {
+                    let ino_span = self.current_span();
+                    self.advance();
+                    let ino_name = self.parse_identifier()?;
+                    self.expect(TokenKind::Semicolon)?;
+                    clocking_items.push(AstClockingItem::Inout {
+                        name: ino_name,
+                        span: ino_span,
+                    });
+                }
+                _ => {
+                    self.errors.push(
+                        self.error(ParserErrorKind::InvalidInterfaceDecl),
+                    );
+                    self.advance();
+                }
+            }
+        }
+        self.expect(TokenKind::KwEndClocking)?;
+        let items_slice = self.arena.alloc_slice(&clocking_items);
+        Ok(AstInterfaceItem::Clocking {
+            name,
+            event,
+            items: items_slice,
+            span,
+        })
+    }
+
     // ========================================================================
     // Package 解析
     // ========================================================================
@@ -370,6 +545,7 @@ impl<'a> Parser<'a> {
     ) -> Result<&'a AstDecl<'a>, ParserError> {
         self.advance();
         let name = self.parse_identifier()?;
+        self.expect(TokenKind::Semicolon)?;
 
         let mut items = Vec::new();
         while !self.eof {
@@ -507,6 +683,7 @@ impl<'a> Parser<'a> {
         while !self.is(TokenKind::RParen) && !self.eof {
             let port_name = self.parse_identifier()?;
             let port_span = self.current_span();
+            // Primitive 端口类型在 SV 里通常是隐含的（1-bit）
             let ty = self.alloc_type(AstType::Placeholder { span: port_span });
             ports.push(AstPort {
                 direction: PortDirection::Input,
@@ -603,6 +780,8 @@ impl<'a> Parser<'a> {
                 self.advance();
                 PortDirection::Ref
             }
+            // SV 1800-2017 § 23.2.2: 未声明方向的 ANSI 端口默认 inout
+            // 当前实现暂定为 Input，Sema 阶段应校验
             _ => PortDirection::Input,
         };
 
@@ -626,11 +805,28 @@ impl<'a> Parser<'a> {
                 TokenKind::KwIf => {
                     self.advance();
                     self.expect(TokenKind::LParen)?;
-                    #[allow(unused_variables)]
                     let cond = self.parse_expression()?;
                     self.expect(TokenKind::RParen)?;
-                    let gen_items = self.parse_generate_items()?;
-                    items.extend(gen_items);
+
+                    let then_items = self.parse_generate_items()?;
+                    let then_items_slice: &[AstGenItem<'a>] =
+                        self.arena.alloc_slice(&then_items);
+
+                    let else_items = if self.eat(TokenKind::KwElse) {
+                        let else_items = self.parse_generate_items()?;
+                        let slice: &[AstGenItem<'a>] =
+                            self.arena.alloc_slice(&else_items);
+                        Some(slice)
+                    } else {
+                        None
+                    };
+
+                    items.push(AstGenItem::If {
+                        cond,
+                        then_items: then_items_slice,
+                        else_items,
+                        span: self.current_span(),
+                    });
                 }
                 TokenKind::KwFor => {
                     self.advance();
@@ -1426,17 +1622,26 @@ impl<'a> Parser<'a> {
         &mut self,
         span: Span,
     ) -> Result<AstStmt<'a>, ParserError> {
-        self.advance();
+        self.advance(); // consume 'foreach'
         self.expect(TokenKind::LParen)?;
         let array = self.parse_expression()?;
+        self.expect(TokenKind::LBrack)?; // ← 方括号，不是直接 RParen
+        let mut vars = Vec::new();
+        while !self.is(TokenKind::RBrack) && !self.eof {
+            vars.push(self.parse_identifier()?);
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBrack)?;
         self.expect(TokenKind::RParen)?;
 
         let body = self
             .parse_statement_opt()?
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
-
-        Ok(AstStmt::Foreach { array, var: SymbolId::INVALID, body, span })
+        let vars_slice = self.arena.alloc_slice(&vars);
+        Ok(AstStmt::Foreach { array, vars: vars_slice, body, span })
     }
 
     fn parse_return(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -1542,84 +1747,28 @@ impl<'a> Parser<'a> {
             TokenKind::KwBit => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let width = if self.is(TokenKind::LBrack) {
-                    self.advance();
-                    let msb = self.parse_expression()?;
-                    self.expect(TokenKind::Colon)?;
-                    let lsb = self.parse_expression()?;
-                    self.expect(TokenKind::RBrack)?;
-                    Some(self.alloc_expr(AstExpr::BinaryOp {
-                        op: BinaryOp::Sub,
-                        left: msb,
-                        right: lsb,
-                        span: self.current_span(),
-                    }))
-                } else {
-                    None
-                };
+                let width = self.parse_range()?;
                 let ty = AstType::Bit { signed, width, span };
                 Ok(self.alloc_type(ty))
             }
             TokenKind::KwLogic => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let width = if self.is(TokenKind::LBrack) {
-                    self.advance();
-                    let msb = self.parse_expression()?;
-                    self.expect(TokenKind::Colon)?;
-                    let lsb = self.parse_expression()?;
-                    self.expect(TokenKind::RBrack)?;
-                    Some(self.alloc_expr(AstExpr::BinaryOp {
-                        op: BinaryOp::Sub,
-                        left: msb,
-                        right: lsb,
-                        span: self.current_span(),
-                    }))
-                } else {
-                    None
-                };
+                let width = self.parse_range()?;
                 let ty = AstType::Logic { signed, width, span };
                 Ok(self.alloc_type(ty))
             }
             TokenKind::KwReg => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let width = if self.is(TokenKind::LBrack) {
-                    self.advance();
-                    let msb = self.parse_expression()?;
-                    self.expect(TokenKind::Colon)?;
-                    let lsb = self.parse_expression()?;
-                    self.expect(TokenKind::RBrack)?;
-                    Some(self.alloc_expr(AstExpr::BinaryOp {
-                        op: BinaryOp::Sub,
-                        left: msb,
-                        right: lsb,
-                        span: self.current_span(),
-                    }))
-                } else {
-                    None
-                };
+                let width = self.parse_range()?;
                 let ty = AstType::Reg { signed, width, span };
                 Ok(self.alloc_type(ty))
             }
             TokenKind::KwWire => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let width = if self.is(TokenKind::LBrack) {
-                    self.advance();
-                    let msb = self.parse_expression()?;
-                    self.expect(TokenKind::Colon)?;
-                    let lsb = self.parse_expression()?;
-                    self.expect(TokenKind::RBrack)?;
-                    Some(self.alloc_expr(AstExpr::BinaryOp {
-                        op: BinaryOp::Sub,
-                        left: msb,
-                        right: lsb,
-                        span: self.current_span(),
-                    }))
-                } else {
-                    None
-                };
+                let width = self.parse_range()?;
                 let ty = AstType::Wire { signed, width, span };
                 Ok(self.alloc_type(ty))
             }
@@ -1802,6 +1951,36 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// 解析 `[msb:lsb]` 范围，返回 `Some(&'a AstExpr)` 或直接 `None`
+    fn parse_range(&mut self) -> Result<Option<&'a AstExpr<'a>>, ParserError> {
+        if !self.is(TokenKind::LBrack) {
+            return Ok(None);
+        }
+        let lbrack_span = self.bump_span(); // consume `[`，拿到 Span
+        let msb = self.parse_expression()?;
+        self.expect(TokenKind::Colon)?;
+        let lsb = self.parse_expression()?;
+        let rbrack_span = self.bump_span(); // consume `]`，拿到 Span
+
+        // merge 返回 Option<Span>，需要 unwrap 或处理
+        // 同一个文件里 merge 不可能失败，直接 unwrap
+        let range_span = lbrack_span
+            .merge(&rbrack_span)
+            .expect("merge spans from same file should never fail");
+
+        let range = self.arena.alloc(AstRange {
+            msb,
+            lsb,
+            span: range_span,
+        });
+
+        // AstExpr::Range 是结构体变体，必须带字段名构造
+        Ok(Some(self.alloc_expr(AstExpr::Range {
+            range,
+            span: range_span,
+        })))
+    }
+
     // ========================================================================
     // 标识符解析
     // ========================================================================
@@ -1862,16 +2041,21 @@ impl<'a> Parser<'a> {
         let span = self.current_span();
 
         match self.current_kind() {
-            TokenKind::IntegerLiteral(_) => {
-                let value = 0;
-                self.advance();
+            TokenKind::IntegerLiteral(iv) => {
                 let expr = AstExpr::LiteralInt {
-                    value,
-                    width: None,
-                    signed: false,
-                    base: crate::ast::literal::IntegerBase::Decimal,
+                    value: iv.bits,
+                    width: iv.width,
+                    signed: iv.signed,
+                    base: match iv.base {
+                        crate::lex::token::IntegerBase::Binary => crate::ast::literal::IntegerBase::Binary,
+                        crate::lex::token::IntegerBase::Octal => crate::ast::literal::IntegerBase::Octal,
+                        crate::lex::token::IntegerBase::Decimal => crate::ast::literal::IntegerBase::Decimal,
+                        crate::lex::token::IntegerBase::Hex => crate::ast::literal::IntegerBase::Hex,
+                        crate::lex::token::IntegerBase::Unbased => crate::ast::literal::IntegerBase::Decimal,
+                    },
                     span,
                 };
+                self.advance();
                 Ok(self.alloc_expr(expr))
             }
             TokenKind::RealLiteral(v) => {
@@ -1987,7 +2171,9 @@ impl<'a> Parser<'a> {
             OpBitOr => Some(BinaryOp::BitOr),
             OpBitXor => Some(BinaryOp::BitXor),
             OpBitXnor => Some(BinaryOp::BitXnor),
+            // 在 SV 里，赋值不是 expr，是 stmt，但是语法不区分这些，留给语义去识别
             OpAssign => Some(BinaryOp::Assign),
+            // 在 SV 里，赋值不是 expr，是 stmt，但是语法不区分这些，留给语义去识别
             OpPlusAssign => Some(BinaryOp::PlusAssign),
             OpMinusAssign => Some(BinaryOp::MinusAssign),
             OpStarAssign => Some(BinaryOp::StarAssign),
@@ -2001,8 +2187,8 @@ impl<'a> Parser<'a> {
             KwInside => Some(BinaryOp::Inside),
             KwDist => Some(BinaryOp::Dist),
             KwMatches => Some(BinaryOp::Matches),
-            OpLogicalEq => Some(BinaryOp::Implication),
-            OpLogicalNeq => Some(BinaryOp::Equivalence),
+            OpImpl => Some(BinaryOp::Implication),
+            OpEquiv => Some(BinaryOp::Equivalence),
             _ => None,
         }
     }

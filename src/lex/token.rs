@@ -202,7 +202,8 @@ pub enum TokenKind {
     KwFirstMatch,
     KwNettype,
     KwClocktime,
-    KwClockBlock,
+    KwClocking,
+    KwEndClocking,
     KwDefault,
     KwEndclocktime,
     KwTimeUnit,
@@ -273,8 +274,8 @@ pub enum TokenKind {
     OpLogicalAnd, // &&
     OpLogicalOr,  // ||
     OpLogicalNot, // !
-    OpLogicalEq,  // ->    (implication)
-    OpLogicalNeq, // <->   (equivalence)
+    OpImpl,  // ->    (implication)
+    OpEquiv, // <->   (equivalence)
 
     // ----- 位运算符 -----
     OpBitAnd,  // &
@@ -596,7 +597,8 @@ impl Token {
                 | KwWith
                 | KwSample
                 | KwClocktime
-                | KwClockBlock
+                | KwClocking
+                | KwEndClocking
                 | KwDefault
                 | KwEndclocktime
                 | KwTimeUnit
@@ -673,8 +675,8 @@ impl Token {
                 | OpWildcardNeq
                 | OpCaseEq
                 | OpCaseNeq
-                | OpLogicalEq
-                | OpLogicalNeq
+                | OpImpl
+                | OpEquiv
                 | OpBitNand
                 | OpBitNor
                 | OpBitXnor

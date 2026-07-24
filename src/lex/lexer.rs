@@ -190,7 +190,7 @@ impl Lexer {
         map.insert("first_match".to_string(), KwFirstMatch);
         map.insert("nettype".to_string(), KwNettype);
         map.insert("clocktime".to_string(), KwClocktime);
-        map.insert("clock_block".to_string(), KwClockBlock);
+        map.insert("clock_block".to_string(), KwClocking);
         map.insert("default".to_string(), KwDefault);
         map.insert("endclocktime".to_string(), KwEndclocktime);
         map.insert("timeunit".to_string(), KwTimeUnit);
@@ -1021,7 +1021,7 @@ impl Lexer {
                 match (ch, next) {
                     // 赋值运算符
                     ('=', Some('=')) => (TokenKind::OpEq, 2),
-                    ('=', Some('>')) => (TokenKind::OpLogicalEq, 2),
+                    ('=', Some('>')) => (TokenKind::OpImpl, 2),
                     ('=', Some('?')) => (TokenKind::OpWildcardEq, 2),
                     ('+', Some('=')) => (TokenKind::OpPlusAssign, 2),
                     ('-', Some('=')) => (TokenKind::OpMinusAssign, 2),
@@ -1042,7 +1042,7 @@ impl Lexer {
                     // 比较运算符
                     ('<', Some('=')) => (TokenKind::OpLe, 2),
                     ('>', Some('=')) => (TokenKind::OpGe, 2),
-                    ('<', Some('>')) => (TokenKind::OpLogicalNeq, 2),
+                    ('<', Some('>')) => (TokenKind::OpEquiv, 2),
 
                     // 关系运算符（通配符）
                     // 前面已经有了，这里只是逻辑占位
