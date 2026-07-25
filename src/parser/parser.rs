@@ -20,26 +20,16 @@ use std::path::PathBuf;
 
 pub struct Parser<'a> {
     lex: LexToken<'a>,
-    #[allow(dead_code)]
-    symbols: &'a mut SymbolPool<'a>,
     arena: &'a DroplessArena,
     current: Token,
     eof: bool,
     errors: ParserErrorCollector,
-    #[allow(dead_code)]
-    include_paths: Vec<PathBuf>,
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(
-        lex: LexToken<'a>,
-        symbols: &'a mut SymbolPool<'a>,
-        arena: &'a DroplessArena,
-        include_paths: Vec<PathBuf>,
-    ) -> Self {
+    pub fn new(lex: LexToken<'a>, arena: &'a DroplessArena) -> Self {
         let mut parser = Parser {
             lex,
-            symbols,
             arena,
             current: Token::new(
                 TokenKind::Eof,
@@ -47,7 +37,6 @@ impl<'a> Parser<'a> {
             ),
             eof: false,
             errors: ParserErrorCollector::new(),
-            include_paths,
         };
         parser.advance();
         parser
