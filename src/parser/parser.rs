@@ -336,16 +336,19 @@ impl<'a> Parser<'a> {
         };
 
         let mut items = Vec::new();
+        let mut saw_endprogram = false;
         while !self.eof {
             match self.current_kind() {
                 TokenKind::KwEndprogram => {
                     self.advance();
+                    saw_endprogram = true;
                     break;
                 }
                 TokenKind::KwTimeUnit => {
                     let unit_span = self.current_span();
                     self.advance();
-                    let unit = self.parse_identifier()?; // 简单形式：identifier 如 "1ns"
+                    // 简单形式：identifier 如 "1ns"
+                    let unit = self.parse_identifier()?;
                     self.expect(TokenKind::Semicolon)?;
                     items.push(AstProgramItem::TimeUnit {
                         unit,
@@ -381,6 +384,9 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+        }
+        if !saw_endprogram {
+            self.errors.push(self.error(ParserErrorKind::InvalidModuleDecl));
         }
 
         let items_slice = self.arena.alloc_slice(&items);
