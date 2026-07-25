@@ -133,6 +133,8 @@ impl Lexer {
         map.insert("post_randomize".to_string(), KwPostRandomize);
         map.insert("pre_randomize".to_string(), KwPreRandomize);
         map.insert("on".to_string(), KwOn);
+        map.insert("localparam".to_string(), KwLocalparam);
+        map.insert("param".to_string(), KwParam);
 
         // ----- 模块/端口 -----
         map.insert("input".to_string(), KwInput);

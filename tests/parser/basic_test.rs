@@ -65,3 +65,22 @@ fn test_syntax_error_recovery() {
         assert!(matches!(errs[0].kind, ParserErrorKind::InvalidModuleDecl));
     });
 }
+
+#[test]
+fn test_module_with_typed_ports() {
+    let src = "module m(input logic a, output logic b); endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+        assert_module_name(&units, "m");
+    });
+}
+
+#[test]
+fn test_module_with_localparam() {
+    let src = "module m; localparam int N = 10; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

@@ -1259,10 +1259,7 @@ impl<'a> Parser<'a> {
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
         self.advance();
-        let ty = if self.is(TokenKind::KwLogic)
-            || self.is(TokenKind::KwBit)
-            || self.is(TokenKind::KwInt)
-        {
+        let ty = if self.is_type_keyword() {
             Some(self.parse_type()?)
         } else {
             None
@@ -1287,10 +1284,7 @@ impl<'a> Parser<'a> {
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
         self.advance();
-        let ty = if self.is(TokenKind::KwLogic)
-            || self.is(TokenKind::KwBit)
-            || self.is(TokenKind::KwInt)
-        {
+        let ty = if self.current.is_type_keyword() {
             Some(self.parse_type()?)
         } else {
             None

@@ -42,9 +42,13 @@ pub enum ParserErrorKind {
     // Token 相关
     // ========================================================================
     /// 意外的 Token
-    UnexpectedToken { found: TokenKind },
+    UnexpectedToken {
+        found: TokenKind,
+    },
     /// 期望 Token 但遇到 EOF
-    UnexpectedEof { expected: Vec<TokenKind> },
+    UnexpectedEof {
+        expected: Vec<TokenKind>,
+    },
     /// 无效的 Token 序列
     InvalidTokenSequence,
 
@@ -54,7 +58,9 @@ pub enum ParserErrorKind {
     /// 表达式解析失败
     InvalidExpression,
     /// 无效的运算符
-    InvalidOperator { op: String },
+    InvalidOperator {
+        op: String,
+    },
     /// 运算符优先级错误
     PrecedenceError,
     /// 未闭合的括号
@@ -86,7 +92,9 @@ pub enum ParserErrorKind {
     /// 无效的类型
     InvalidType,
     /// 未知的类型
-    UnknownType { name: String },
+    UnknownType {
+        name: String,
+    },
     /// 类型参数错误
     InvalidTypeParam,
 
@@ -104,11 +112,17 @@ pub enum ParserErrorKind {
     // 语法错误
     // ========================================================================
     /// 语法错误（通用）
-    SyntaxError { message: String },
+    SyntaxError {
+        message: String,
+    },
     /// 缺失的分隔符
-    MissingSeparator { expected: char },
+    MissingSeparator {
+        expected: char,
+    },
     /// 多余的 Token
-    ExtraToken { found: TokenKind },
+    ExtraToken {
+        found: TokenKind,
+    },
 }
 
 // ============================================================================
