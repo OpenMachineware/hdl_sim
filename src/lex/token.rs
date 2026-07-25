@@ -631,6 +631,34 @@ impl Token {
         )
     }
 
+    pub fn is_type_keyword(&self) -> bool {
+        use TokenKind::*;
+        matches!(
+            self.kind,
+            KwBit
+                | KwLogic
+                | KwReg
+                | KwWire
+                | KwInt
+                | KwByte
+                | KwShortint
+                | KwLongint
+                | KwInteger
+                | KwTime
+                | KwReal
+                | KwShortreal
+                | KwString
+                | KwVoid
+                | KwChandle
+                | KwEvent
+                | KwMailbox
+                | KwSemaphore
+                | KwStruct
+                | KwUnion
+                | KwEnum
+        )
+    }
+
     pub fn is_operator(&self) -> bool {
         use TokenKind::*;
         matches!(

@@ -742,6 +742,7 @@ impl<'a> Parser<'a> {
     fn parse_port(&mut self) -> Result<AstPort<'a>, ParserError> {
         let span = self.current_span();
 
+        // NOTE: 下面的 match 分支必须和 TokenKind::is_type_keyword() 保持同步
         let direction = match self.current_kind() {
             TokenKind::KwInput => {
                 self.advance();
@@ -764,8 +765,17 @@ impl<'a> Parser<'a> {
             _ => PortDirection::Input,
         };
 
-        let ty = self.parse_type()?;
-        let name = self.parse_identifier()?;
+        // SV: 如果后面跟的是标识符（不是类型关键字），就是隐式 logic
+        let (ty, name) = if self.is_type_keyword() {
+            let ty = self.parse_type()?;
+            let name = self.parse_identifier()?;
+            (ty, name)
+        } else {
+            // 隐式类型：logic
+            let name = self.parse_identifier()?;
+            let ty = self.alloc_type(AstType::Logic { signed: false, width: None, span });
+            (ty, name)
+        };
 
         Ok(AstPort { direction, name, ty, span })
     }
@@ -2209,6 +2219,13 @@ impl<'a> Parser<'a> {
 
     pub fn take_errors(&mut self) -> ParserErrorCollector {
         std::mem::take(&mut self.errors)
+    }
+
+    // ========================================================================
+    // 辅助函数
+    // ========================================================================
+    pub fn is_type_keyword(&self) -> bool {
+        self.current.is_type_keyword()
     }
 }
 
