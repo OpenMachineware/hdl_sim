@@ -72,6 +72,18 @@ impl ParserError {
                     .with_help("check the module name, ports, and body")
             }
 
+            ParserErrorKind::InvalidProgramDecl => {
+                Diagnostic::error("invalid program declaration")
+                    .with_note("program declaration is malformed")
+                    .with_help("check the program name, ports, and body")
+            }
+
+            ParserErrorKind::InvalidPackageDecl => {
+                Diagnostic::error("invalid package declaration")
+                    .with_note("package declaration is malformed")
+                    .with_help("check the package name, ports, and body")
+            }
+
             ParserErrorKind::InvalidInterfaceDecl => {
                 Diagnostic::error("invalid interface declaration")
                     .with_note("interface declaration is malformed")
