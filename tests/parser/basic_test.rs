@@ -1,0 +1,66 @@
+extern crate hdlsim;
+
+use super::common::{
+    assert_module_name, assert_no_errors, assert_node_count, with_parser_simple,
+};
+
+#[test]
+fn test_empty_module() {
+    // 最简 case：验证全链路 source → lex → parse → AstNode 跑通
+    let src = "module m; endmodule";
+
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+        assert_module_name(&units, "m");
+    });
+}
+
+#[test]
+fn test_module_with_ports() {
+    let src = "module m(input a, output b); endmodule";
+
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+        assert_module_name(&units, "m");
+    });
+}
+
+#[test]
+fn test_module_with_logic_var() {
+    let src = "module m; logic x; endmodule";
+
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_two_modules() {
+    let src = r#"
+module a; endmodule
+module b; endmodule
+"#;
+
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 2);
+    });
+}
+
+#[test]
+fn test_syntax_error_recovery() {
+    // 故意写错：缺少 endmodule，Parser 应该报错但不 panic
+    let src = "module m;";
+
+    #[allow(unused_variables)]
+    with_parser_simple(src, |units, errors| {
+        // 不要求无错误——这里要求：至少不崩溃，errors 里有内容
+        assert!(
+            !errors.iter().collect::<Vec<_>>().is_empty(),
+            "Expected parser error but got none"
+        );
+    });
+}

@@ -1208,8 +1208,6 @@ impl<'a> Parser<'a> {
         &mut self,
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
-        self.advance();
-
         let ty = self.parse_type()?;
         let name = self.parse_identifier()?;
 
