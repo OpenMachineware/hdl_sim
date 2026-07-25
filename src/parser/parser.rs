@@ -273,10 +273,13 @@ impl<'a> Parser<'a> {
         };
 
         let mut items = Vec::new();
+        let mut saw_endinterface = false;
+
         while !self.eof {
             match self.current_kind() {
                 TokenKind::KwEndinterface => {
                     self.advance();
+                    saw_endinterface = true;
                     break;
                 }
                 TokenKind::KwModport => {
@@ -306,6 +309,9 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+        }
+        if !saw_endinterface {
+            self.errors.push(self.error(ParserErrorKind::InvalidInterfaceDecl));
         }
 
         let items_slice = self.arena.alloc_slice(&items);
