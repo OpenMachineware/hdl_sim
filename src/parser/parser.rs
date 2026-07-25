@@ -378,7 +378,7 @@ impl<'a> Parser<'a> {
                         ));
                     } else {
                         self.errors.push(
-                            self.error(ParserErrorKind::InvalidModuleDecl),
+                            self.error(ParserErrorKind::InvalidProgramDecl),
                         );
                         self.advance();
                     }
@@ -386,7 +386,7 @@ impl<'a> Parser<'a> {
             }
         }
         if !saw_endprogram {
-            self.errors.push(self.error(ParserErrorKind::InvalidModuleDecl));
+            self.errors.push(self.error(ParserErrorKind::InvalidProgramDecl));
         }
 
         let items_slice = self.arena.alloc_slice(&items);

@@ -77,6 +77,8 @@ pub enum ParserErrorKind {
     InvalidSubroutineDecl,
     /// 无效的类型声明
     InvalidTypeDecl,
+    InvalidProgramDecl,
+    InvalidPackageDecl,
 
     // ========================================================================
     // 类型相关
