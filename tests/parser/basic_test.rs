@@ -3,6 +3,7 @@ extern crate hdlsim;
 use super::common::{
     assert_module_name, assert_no_errors, assert_node_count, with_parser_simple,
 };
+use hdlsim::{ParserError, ParserErrorKind};
 
 #[test]
 fn test_empty_module() {
@@ -58,9 +59,9 @@ fn test_syntax_error_recovery() {
     #[allow(unused_variables)]
     with_parser_simple(src, |units, errors| {
         // 不要求无错误——这里要求：至少不崩溃，errors 里有内容
-        assert!(
-            !errors.iter().collect::<Vec<_>>().is_empty(),
-            "Expected parser error but got none"
-        );
+        let errs: Vec<&ParserError> = errors.iter().collect();
+        assert!(!errs.is_empty(), "Expected parser error but got none");
+        // 顺便验证错误类型
+        assert!(matches!(errs[0].kind, ParserErrorKind::InvalidModuleDecl));
     });
 }

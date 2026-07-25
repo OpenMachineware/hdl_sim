@@ -212,10 +212,12 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Semicolon)?;
 
         let mut items = Vec::new();
+        let mut saw_endmodule = false;
         while !self.eof {
             match self.current_kind() {
                 TokenKind::KwEndmodule => {
                     self.advance();
+                    saw_endmodule = true;
                     break;
                 }
                 TokenKind::KwGenerate => {
@@ -244,6 +246,9 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+        }
+        if !saw_endmodule {
+            self.errors.push(self.error(ParserErrorKind::InvalidModuleDecl));
         }
 
         let items_slice = self.arena.alloc_slice(&items);
@@ -773,7 +778,11 @@ impl<'a> Parser<'a> {
         } else {
             // 隐式类型：logic
             let name = self.parse_identifier()?;
-            let ty = self.alloc_type(AstType::Logic { signed: false, width: None, span });
+            let ty = self.alloc_type(AstType::Logic {
+                signed: false,
+                width: None,
+                span,
+            });
             (ty, name)
         };
 
