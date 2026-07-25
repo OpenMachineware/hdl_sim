@@ -227,6 +227,7 @@ pub enum TokenKind {
     KwForce,
     KwRelease,
     KwDeassign,
+    KwAssign,
 
     // ----- 外部/DPI 关键字 -----
     KwDpi,

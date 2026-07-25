@@ -135,6 +135,7 @@ impl Lexer {
         map.insert("on".to_string(), KwOn);
         map.insert("localparam".to_string(), KwLocalparam);
         map.insert("param".to_string(), KwParam);
+        map.insert("assign".to_string(), KwAssign);
 
         // ----- 模块/端口 -----
         map.insert("input".to_string(), KwInput);

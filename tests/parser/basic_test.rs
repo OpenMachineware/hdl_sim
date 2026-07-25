@@ -84,3 +84,23 @@ fn test_module_with_localparam() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_typedef_with_range() {
+    // typedef logic [7:0] byte_t;
+    let src = "module m; typedef logic [7:0] byte_t; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_continuous_assign() {
+    // assign a = b;
+    let src = "module m; assign a = b; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

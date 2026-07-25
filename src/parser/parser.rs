@@ -1346,6 +1346,7 @@ impl<'a> Parser<'a> {
     ) -> Result<Option<AstStmt<'a>>, ParserError> {
         let span = self.current_span();
 
+        println!("=== TokenKind 是 {:?}", self.current_kind());
         match self.current_kind() {
             TokenKind::KwBegin => self.parse_begin(span).map(Some),
             TokenKind::KwFork => self.parse_fork(span).map(Some),
@@ -1390,6 +1391,7 @@ impl<'a> Parser<'a> {
                 self.advance();
                 Ok(Some(AstStmt::Empty { span }))
             }
+            TokenKind::KwAssign => self.parse_assign_stmt(span).map(Some),
             _ => {
                 if let Ok(expr) = self.parse_expression() {
                     self.expect(TokenKind::Semicolon)?;
@@ -1736,6 +1738,23 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Semicolon)?;
 
         Ok(AstStmt::Deassign { lhs, span })
+    }
+
+    fn parse_assign_stmt(
+        &mut self,
+        span: Span,
+    ) -> Result<AstStmt<'a>, ParserError> {
+        self.advance();
+        eprintln!(
+            "AFTER ADVANCE: current={:?}, is_type={}",
+            self.current_kind(),
+            self.current.is_type_keyword()
+        );
+        let lhs = self.parse_expression()?;
+        self.expect(TokenKind::OpAssign)?;
+        let rhs = self.parse_expression()?;
+        self.expect(TokenKind::Semicolon)?;
+        Ok(AstStmt::Assign { lhs, rhs, span })
     }
 
     // ========================================================================
@@ -2176,19 +2195,6 @@ impl<'a> Parser<'a> {
             OpBitOr => Some(BinaryOp::BitOr),
             OpBitXor => Some(BinaryOp::BitXor),
             OpBitXnor => Some(BinaryOp::BitXnor),
-            // 在 SV 里，赋值不是 expr，是 stmt，但是语法不区分这些，留给语义去识别
-            OpAssign => Some(BinaryOp::Assign),
-            // 在 SV 里，赋值不是 expr，是 stmt，但是语法不区分这些，留给语义去识别
-            OpPlusAssign => Some(BinaryOp::PlusAssign),
-            OpMinusAssign => Some(BinaryOp::MinusAssign),
-            OpStarAssign => Some(BinaryOp::StarAssign),
-            OpSlashAssign => Some(BinaryOp::DivAssign),
-            OpPercentAssign => Some(BinaryOp::ModAssign),
-            OpAndAssign => Some(BinaryOp::AndAssign),
-            OpOrAssign => Some(BinaryOp::OrAssign),
-            OpXorAssign => Some(BinaryOp::XorAssign),
-            OpLshiftAssign => Some(BinaryOp::LShiftAssign),
-            OpRshiftAssign => Some(BinaryOp::RShiftAssign),
             KwInside => Some(BinaryOp::Inside),
             KwDist => Some(BinaryOp::Dist),
             KwMatches => Some(BinaryOp::Matches),
@@ -2201,11 +2207,6 @@ impl<'a> Parser<'a> {
     fn get_precedence(&self, op: &BinaryOp) -> Precedence {
         use BinaryOp::*;
         match op {
-            Assign | PlusAssign | MinusAssign | StarAssign | DivAssign
-            | ModAssign | AndAssign | OrAssign | XorAssign | LShiftAssign
-            | RShiftAssign | ArithLShiftAssign | ArithRShiftAssign => {
-                Precedence::Assignment
-            }
             Implication | Equivalence => Precedence::Conditional,
             LogicalOr => Precedence::LogicalOr,
             LogicalAnd => Precedence::LogicalAnd,
