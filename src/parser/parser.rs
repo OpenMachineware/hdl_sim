@@ -576,7 +576,7 @@ impl<'a> Parser<'a> {
                         ));
                     } else {
                         self.errors.push(
-                            self.error(ParserErrorKind::InvalidModuleDecl),
+                            self.error(ParserErrorKind::InvalidPackageDecl),
                         );
                         self.advance();
                     }
