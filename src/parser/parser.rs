@@ -4,7 +4,7 @@
 //! 基于 Pratt Parser 处理表达式，递归下降处理语句和声明
 
 use crate::ast::*;
-use crate::base::{DroplessArena, FileRepo, Span, SymbolId, SymbolPool};
+use crate::base::{DroplessArena, FileRepo, Span, SymbolId};
 use crate::lex::LexToken;
 use crate::lex::token::{Token, TokenKind};
 use crate::parser::error::{
@@ -12,7 +12,6 @@ use crate::parser::error::{
 };
 use crate::parser::grammar::Grammar;
 use crate::parser::precedence::Precedence;
-use std::path::PathBuf;
 
 // ============================================================================
 // Parser 结构
