@@ -1346,7 +1346,6 @@ impl<'a> Parser<'a> {
     ) -> Result<Option<AstStmt<'a>>, ParserError> {
         let span = self.current_span();
 
-        println!("=== TokenKind 是 {:?}", self.current_kind());
         match self.current_kind() {
             TokenKind::KwBegin => self.parse_begin(span).map(Some),
             TokenKind::KwFork => self.parse_fork(span).map(Some),
@@ -1583,6 +1582,7 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::LParen)?;
 
         let init = if self.is(TokenKind::Semicolon) {
+            self.advance(); // 只消耗分号，不解析语句
             None
         } else {
             let stmt = self
@@ -1590,8 +1590,6 @@ impl<'a> Parser<'a> {
                 .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
             Some(self.alloc_stmt(stmt))
         };
-
-        self.expect(TokenKind::Semicolon)?;
 
         let cond = if self.is(TokenKind::Semicolon) {
             None
@@ -1599,15 +1597,24 @@ impl<'a> Parser<'a> {
             Some(self.parse_expression()?)
         };
 
+        // step 前面的分号
         self.expect(TokenKind::Semicolon)?;
 
         let step = if self.is(TokenKind::RParen) {
             None
         } else {
-            let stmt = self
-                .parse_statement_opt()?
-                .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
-            Some(self.alloc_stmt(stmt))
+            let mut expr = self.parse_expression()?;
+            // 如果后面跟 ++，手动构建 PostIncrement
+            if self.eat(TokenKind::OpIncrement) {
+                expr = self.alloc_expr(AstExpr::PostIncrement {
+                    operand: expr,
+                    span: self.current_span(),
+                });
+            }
+            Some(self.alloc_stmt(AstStmt::ExprStmt {
+                expr,
+                span: self.current_span(),
+            }))
         };
 
         self.expect(TokenKind::RParen)?;
@@ -1803,11 +1810,6 @@ impl<'a> Parser<'a> {
         span: Span,
     ) -> Result<AstStmt<'a>, ParserError> {
         self.advance();
-        eprintln!(
-            "AFTER ADVANCE: current={:?}, is_type={}",
-            self.current_kind(),
-            self.current.is_type_keyword()
-        );
         let lhs = self.parse_expression()?;
         self.expect(TokenKind::OpAssign)?;
         let rhs = self.parse_expression()?;

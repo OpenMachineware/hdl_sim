@@ -208,13 +208,16 @@ impl Lexer {
         map.insert("type_option".to_string(), KwTypeOption);
 
         // ----- DPI -----
-        map.insert("dpi".to_string(), KwDpi);
-        map.insert("c".to_string(), KwC);
-        map.insert("cpp".to_string(), KwCpp);
-        map.insert("system_c".to_string(), KwSystemC);
-        map.insert("vpi".to_string(), KwVpi);
-        map.insert("tf".to_string(), KwTf);
-        map.insert("context".to_string(), KwContext);
+        // NOTE: 这些DPI相关的关键字，等真正写 DPI 解析时，
+        // 在字符串字面量的 match 里处理，不走 identifier 关键字表。
+        // 留在这里注释掉，仅表示逻辑如此。
+        // map.insert("dpi".to_string(), KwDpi);
+        // map.insert("c".to_string(), KwC);
+        // map.insert("cpp".to_string(), KwCpp);
+        // map.insert("system_c".to_string(), KwSystemC);
+        // map.insert("vpi".to_string(), KwVpi);
+        // map.insert("tf".to_string(), KwTf);
+        // map.insert("context".to_string(), KwContext);
 
         map
     }

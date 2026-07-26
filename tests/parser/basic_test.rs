@@ -114,3 +114,23 @@ fn test_always_block() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_if_statement() {
+    // if (a) b = c;
+    let src = "module m; if (a) b = c; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_for_loop() {
+    // for (i = 0; i < 10; i++) begin end
+    let src = "module m; for (i = 0; i < 10; i++) begin end endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

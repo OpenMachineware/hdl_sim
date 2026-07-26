@@ -60,6 +60,12 @@ pub enum AstExpr<'a> {
         span: Span,
     },
 
+    // ++ --
+    PostIncrement {
+        operand: &'a AstExpr<'a>,
+        span: Span,
+    },
+
     // ========================================================================
     // 二元运算
     // ========================================================================
@@ -210,6 +216,7 @@ impl<'a> AstExpr<'a> {
             AstExpr::Identifier { span, .. } => *span,
             AstExpr::HierarchicalPath { span, .. } => *span,
             AstExpr::UnaryOp { span, .. } => *span,
+            AstExpr::PostIncrement { span, .. } => *span,
             AstExpr::BinaryOp { span, .. } => *span,
             AstExpr::Conditional { span, .. } => *span,
             AstExpr::MemberAccess { span, .. } => *span,
