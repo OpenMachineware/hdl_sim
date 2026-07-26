@@ -1392,15 +1392,73 @@ impl<'a> Parser<'a> {
                 Ok(Some(AstStmt::Empty { span }))
             }
             TokenKind::KwAssign => self.parse_assign_stmt(span).map(Some),
+            TokenKind::KwAlways => {
+                let span = self.current_span();
+                self.advance(); // 吃掉 always
+                let event = self.parse_event_control(span)?;
+                let body = self.parse_statement_opt()?.ok_or_else(|| {
+                    self.error(ParserErrorKind::InvalidStatement)
+                })?;
+                let body = self.alloc_stmt(body);
+                Ok(Some(AstStmt::Always {
+                    event: self.arena.alloc(event),
+                    body,
+                    span,
+                }))
+            }
             _ => {
-                if let Ok(expr) = self.parse_expression() {
-                    self.expect(TokenKind::Semicolon)?;
-                    Ok(Some(AstStmt::ExprStmt { expr, span }))
+                if let Ok(lhs) = self.parse_expression() {
+                    if self.is(TokenKind::OpAssign) {
+                        // 阻塞赋值: a = b;
+                        self.advance(); // 吃掉 =
+                        let rhs = self.parse_expression()?;
+                        self.expect(TokenKind::Semicolon)?;
+                        Ok(Some(AstStmt::BlockingAssign { lhs, rhs, span }))
+                    } else if self.is(TokenKind::OpLe) {
+                        // 非阻塞赋值: a <= b;
+                        self.advance(); // 吃掉 <=
+                        let rhs = self.parse_expression()?;
+                        self.expect(TokenKind::Semicolon)?;
+                        Ok(Some(AstStmt::NonblockingAssign { lhs, rhs, span }))
+                    } else {
+                        // 普通表达式语句: func_call();
+                        self.expect(TokenKind::Semicolon)?;
+                        Ok(Some(AstStmt::ExprStmt { expr: lhs, span }))
+                    }
                 } else {
-                    Ok(None)
+                    Ok(None) // ← 和原来一样，解析失败返回 None
                 }
             }
         }
+    }
+
+    fn parse_event_control(
+        &mut self,
+        span: Span,
+    ) -> Result<AstEvent<'a>, ParserError> {
+        self.expect(TokenKind::At)?; // 吃掉 @
+        self.expect(TokenKind::LParen)?; // 吃掉 (
+
+        let edge = match self.current_kind() {
+            TokenKind::KwPosedge => {
+                self.advance();
+                Some(EdgeKind::Posedge)
+            }
+            TokenKind::KwNegedge => {
+                self.advance();
+                Some(EdgeKind::Negedge)
+            }
+            TokenKind::KwEdge => {
+                self.advance();
+                Some(EdgeKind::Edge)
+            }
+            _ => None,
+        };
+
+        let expr = self.parse_expression()?;
+        self.expect(TokenKind::RParen)?;
+
+        Ok(AstEvent { edge, expr, span })
     }
 
     fn parse_begin(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {

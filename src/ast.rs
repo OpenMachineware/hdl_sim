@@ -15,8 +15,8 @@ pub use decl::{
     PortDirection,
 };
 pub use expr::{
-    AstDistItem, AstExpr, AstRange, AstStructLiteralField, BinaryOp, EventKind,
-    StreamDirection, UnaryOp,
+    AstDistItem, AstEvent, AstExpr, AstRange, AstStructLiteralField, BinaryOp,
+    EdgeKind, EventKind, StreamDirection, UnaryOp,
 };
 pub use literal::{IntegerBase, IntegerValue, TimeUnit, TimeValue};
 pub use node::AstNode;

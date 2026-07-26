@@ -85,6 +85,7 @@ pub enum TokenKind {
     KwSigned,
     KwVar,
     KwConst,
+    KwTagged,
 
     // ----- 过程块关键字 -----
     KwAlways,
@@ -116,6 +117,18 @@ pub enum TokenKind {
     KwBreak,
     KwContinue,
     KwReturn,
+    KwPosedge,
+    KwNegedge,
+    KwEdge,
+    KwDisable,
+    KwDisableFork,
+    KwWait,
+    KwWaitFork,
+    KwWaitOrder,
+    KwForce,
+    KwRelease,
+    KwDeassign,
+    KwAssign,
 
     // ----- OOP 关键字 -----
     KwClass,
@@ -155,6 +168,8 @@ pub enum TokenKind {
     KwModport,
     KwImport,
     KwExport,
+    KwParam,
+    KwLocalparam,
 
     // ----- 函数/任务关键字 -----
     KwFunction,
@@ -214,20 +229,6 @@ pub enum TokenKind {
     KwDistribution,
     KwSet,
     KwTypeOption,
-
-    // 补充关键字
-    KwParam,
-    KwLocalparam,
-    KwTagged,
-    KwDisable,
-    KwDisableFork,
-    KwWait,
-    KwWaitFork,
-    KwWaitOrder,
-    KwForce,
-    KwRelease,
-    KwDeassign,
-    KwAssign,
 
     // ----- 外部/DPI 关键字 -----
     KwDpi,

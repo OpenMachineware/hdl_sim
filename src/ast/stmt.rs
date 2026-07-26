@@ -1,7 +1,7 @@
 //! SystemVerilog 语句 AST
 
 use crate::ast::decl::{AstDecl, AstGenItem};
-use crate::ast::expr::AstExpr;
+use crate::ast::expr::{AstEvent, AstExpr};
 use crate::base::{Span, SymbolId};
 
 /// 语句节点（带生命周期，在 Arena 中分配）
@@ -17,6 +17,11 @@ pub enum AstStmt<'a> {
     Fork {
         items: &'a [AstStmt<'a>],
         join_type: JoinType,
+        span: Span,
+    },
+    Always {
+        event: &'a AstEvent<'a>, // 或者直接用 &'a AstExpr<'a> 暂时
+        body: &'a AstStmt<'a>,
         span: Span,
     },
 
@@ -115,6 +120,16 @@ pub enum AstStmt<'a> {
         lhs: &'a AstExpr<'a>,
         span: Span,
     },
+    BlockingAssign {
+        lhs: &'a AstExpr<'a>,
+        rhs: &'a AstExpr<'a>,
+        span: Span,
+    },
+    NonblockingAssign {
+        lhs: &'a AstExpr<'a>,
+        rhs: &'a AstExpr<'a>,
+        span: Span,
+    },
 
     // ========================================================================
     // 过程控制
@@ -166,6 +181,7 @@ impl<'a> AstStmt<'a> {
         match self {
             AstStmt::Begin { span, .. } => *span,
             AstStmt::Fork { span, .. } => *span,
+            AstStmt::Always { span, .. } => *span,
             AstStmt::If { span, .. } => *span,
             AstStmt::Case { span, .. } => *span,
             AstStmt::For { span, .. } => *span,
@@ -184,6 +200,8 @@ impl<'a> AstStmt<'a> {
             AstStmt::Deassign { span, .. } => *span,
             AstStmt::Force { span, .. } => *span,
             AstStmt::Release { span, .. } => *span,
+            AstStmt::BlockingAssign { span, .. } => *span,
+            AstStmt::NonblockingAssign { span, .. } => *span,
             AstStmt::EventControl { span, .. } => *span,
             AstStmt::Wait { span, .. } => *span,
             AstStmt::WaitFork { span, .. } => *span,

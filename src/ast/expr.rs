@@ -315,3 +315,17 @@ pub struct AstStructLiteralField<'a> {
     pub value: &'a AstExpr<'a>,
     pub span: Span,
 }
+
+#[derive(Debug, Clone)]
+pub struct AstEvent<'a> {
+    pub edge: Option<EdgeKind>,
+    pub expr: &'a AstExpr<'a>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum EdgeKind {
+    Posedge,
+    Negedge,
+    Edge, // SV 里的 `edge`
+}

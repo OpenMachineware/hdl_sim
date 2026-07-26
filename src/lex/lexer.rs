@@ -104,6 +104,8 @@ impl Lexer {
         map.insert("break".to_string(), KwBreak);
         map.insert("continue".to_string(), KwContinue);
         map.insert("return".to_string(), KwReturn);
+        map.insert("posedge".to_string(), KwPosedge);
+        map.insert("negedge".to_string(), KwNegedge);
 
         // ----- OOP -----
         map.insert("class".to_string(), KwClass);

@@ -104,3 +104,13 @@ fn test_continuous_assign() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_always_block() {
+    // always @(posedge clk) a = b;
+    let src = "module m; always @(posedge clk) a = b; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
