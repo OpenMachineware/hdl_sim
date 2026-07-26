@@ -1346,10 +1346,6 @@ impl<'a> Parser<'a> {
     ) -> Result<Option<AstStmt<'a>>, ParserError> {
         let span = self.current_span();
 
-        println!(
-            "[parse_statement_opt] TokenKind 是 {:?}",
-            self.current_kind()
-        );
         match self.current_kind() {
             TokenKind::KwBegin => self.parse_begin(span).map(Some),
             TokenKind::KwFork => self.parse_fork(span).map(Some),
@@ -1551,8 +1547,9 @@ impl<'a> Parser<'a> {
 
     fn parse_case(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
         self.advance();
-        let expr = self.parse_expression()?;
-        self.expect(TokenKind::KwCase)?;
+        self.expect(TokenKind::LParen)?; // 吃掉 (
+        let expr = self.parse_expression()?; // 解析 sel
+        self.expect(TokenKind::RParen)?; // 吃掉 )
 
         let mut items = Vec::new();
         while !self.is(TokenKind::KwEndcase) && !self.eof {
@@ -1570,13 +1567,20 @@ impl<'a> Parser<'a> {
                 });
             } else {
                 let pattern_span = self.current_span();
-                let pattern = self.parse_expression()?;
+                let mut patterns = Vec::new();
+                loop {
+                    let pat = self.parse_expression()?;
+                    patterns.push(pat);
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+                let pattern_slice = self.arena.alloc_slice(&patterns);
                 self.expect(TokenKind::Colon)?;
                 let stmt = self.parse_statement_opt()?.ok_or_else(|| {
                     self.error(ParserErrorKind::InvalidStatement)
                 })?;
                 let stmt = self.alloc_stmt(stmt);
-                let pattern_slice = self.arena.alloc_slice(&[pattern]);
                 items.push(AstCaseItem {
                     patterns: pattern_slice,
                     stmt,

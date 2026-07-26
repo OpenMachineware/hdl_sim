@@ -144,3 +144,20 @@ fn test_initial_block_with_nonblocking_assign() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_case_statement() {
+    let src = r#"
+    module m;
+        case (sel)
+            1'b0: a = b;
+            1'b1: c = d;
+            default: e = f;
+        endcase
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
