@@ -1346,6 +1346,10 @@ impl<'a> Parser<'a> {
     ) -> Result<Option<AstStmt<'a>>, ParserError> {
         let span = self.current_span();
 
+        println!(
+            "[parse_statement_opt] TokenKind 是 {:?}",
+            self.current_kind()
+        );
         match self.current_kind() {
             TokenKind::KwBegin => self.parse_begin(span).map(Some),
             TokenKind::KwFork => self.parse_fork(span).map(Some),
@@ -1404,6 +1408,15 @@ impl<'a> Parser<'a> {
                     body,
                     span,
                 }))
+            }
+            TokenKind::KwInitial => {
+                let span = self.current_span();
+                self.advance(); // consume 'initial'
+                let body = self.parse_statement_opt()?.ok_or_else(|| {
+                    self.error(ParserErrorKind::InvalidStatement)
+                })?;
+                let body = self.alloc_stmt(body);
+                Ok(Some(AstStmt::Initial { body, span }))
             }
             _ => {
                 if let Ok(lhs) = self.parse_expression() {

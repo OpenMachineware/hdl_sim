@@ -24,6 +24,10 @@ pub enum AstStmt<'a> {
         body: &'a AstStmt<'a>,
         span: Span,
     },
+    Initial {
+        body: &'a AstStmt<'a>,
+        span: Span,
+    },
 
     // ========================================================================
     // 控制流
@@ -182,6 +186,7 @@ impl<'a> AstStmt<'a> {
             AstStmt::Begin { span, .. } => *span,
             AstStmt::Fork { span, .. } => *span,
             AstStmt::Always { span, .. } => *span,
+            AstStmt::Initial { span, .. } => *span,
             AstStmt::If { span, .. } => *span,
             AstStmt::Case { span, .. } => *span,
             AstStmt::For { span, .. } => *span,

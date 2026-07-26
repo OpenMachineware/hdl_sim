@@ -134,3 +134,13 @@ fn test_for_loop() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_initial_block_with_nonblocking_assign() {
+    // initial a <= b;
+    let src = "module m; initial a <= b; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
