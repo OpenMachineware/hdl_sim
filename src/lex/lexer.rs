@@ -73,6 +73,7 @@ impl Lexer {
         map.insert("signed".to_string(), KwSigned);
         map.insert("var".to_string(), KwVar);
         map.insert("const".to_string(), KwConst);
+        map.insert("genvar".to_string(), TokenKind::KwGenvar);
 
         // ----- 过程块 -----
         map.insert("always".to_string(), KwAlways);

@@ -309,6 +309,14 @@ pub struct AstCoverBin<'a> {
 }
 
 #[derive(Debug, Clone)]
+pub struct AstGenForInit<'a> {
+    pub var_type: &'a AstType<'a>,
+    pub name: SymbolId,
+    pub init: &'a AstExpr<'a>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
 pub enum AstGenItem<'a> {
     Decl(&'a AstDecl<'a>, Span),
     Stmt(&'a AstStmt<'a>, Span),
@@ -319,6 +327,13 @@ pub enum AstGenItem<'a> {
         span: Span,
     },
     Generate(&'a AstDecl<'a>, Span),
+    For {
+        init: AstGenForInit<'a>,
+        cond: &'a AstExpr<'a>,
+        step: &'a AstStmt<'a>,
+        body: &'a [AstGenItem<'a>],
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone)]

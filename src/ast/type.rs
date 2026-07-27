@@ -90,6 +90,9 @@ pub enum AstType<'a> {
     Semaphore {
         span: Span,
     },
+    Genvar {
+        span: Span,
+    },
 
     // ========================================================================
     // 数组类型
@@ -186,6 +189,7 @@ impl<'a> AstType<'a> {
             AstType::Event { span, .. } => *span,
             AstType::Mailbox { span, .. } => *span,
             AstType::Semaphore { span, .. } => *span,
+            AstType::Genvar { span, .. } => *span,
             AstType::PackedArray { span, .. } => *span,
             AstType::UnpackedArray { span, .. } => *span,
             AstType::DynamicArray { span, .. } => *span,

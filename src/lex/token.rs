@@ -86,6 +86,7 @@ pub enum TokenKind {
     KwVar,
     KwConst,
     KwTagged,
+    KwGenvar,
 
     // ----- 过程块关键字 -----
     KwAlways,
@@ -658,6 +659,7 @@ impl Token {
                 | KwStruct
                 | KwUnion
                 | KwEnum
+                | KwGenvar
         )
     }
 

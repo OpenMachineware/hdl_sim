@@ -281,3 +281,13 @@ fn test_immediate_assert() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_generate_for() {
+    // generate for (genvar i = 0; i < 8; i++) begin end endgenerate
+    let src = "module m; generate for (genvar i = 0; i < 8; i++) begin end endgenerate endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

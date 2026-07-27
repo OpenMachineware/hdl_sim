@@ -930,11 +930,93 @@ impl<'a> Parser<'a> {
                     });
                 }
                 TokenKind::KwFor => {
-                    self.advance();
-                    while !self.is(TokenKind::Semicolon) && !self.eof {
-                        self.advance();
-                    }
-                    self.advance();
+                    let for_span = self.current_span();
+                    self.advance(); // consume 'for'
+                    self.expect(TokenKind::LParen)?;
+
+                    // init: genvar i = 0
+                    let var_type = self.parse_type()?;
+                    let name = self.parse_identifier()?;
+                    self.expect(TokenKind::OpAssign)?;
+                    let init_val = self.parse_expression()?;
+                    let init = AstGenForInit {
+                        var_type,
+                        name,
+                        init: init_val,
+                        span: self.current_span(),
+                    };
+
+                    self.expect(TokenKind::Semicolon)?;
+
+                    // cond: i < 8
+                    let cond = self.parse_expression()?;
+
+                    self.expect(TokenKind::Semicolon)?;
+
+                    // step: i++
+                    let step_expr = self.parse_expression()?;
+                    let step_expr = if self.eat(TokenKind::OpIncrement) {
+                        self.alloc_expr(AstExpr::PostIncrement {
+                            operand: step_expr,
+                            span: self.current_span(),
+                        })
+                    } else {
+                        step_expr
+                    };
+                    let step = self.alloc_stmt(AstStmt::ExprStmt {
+                        expr: step_expr,
+                        span: self.current_span(),
+                    });
+
+                    self.expect(TokenKind::RParen)?;
+
+                    // body
+                    let body = if self.eat(TokenKind::KwBegin) {
+                        let mut body_items = Vec::new();
+                        while !self.is(TokenKind::KwEnd) && !self.eof {
+                            if let Some(decl) = self.parse_declaration_opt()? {
+                                body_items.push(AstGenItem::Decl(
+                                    decl,
+                                    self.current_span(),
+                                ));
+                            } else if let Some(stmt) =
+                                self.parse_statement_opt()?
+                            {
+                                body_items.push(AstGenItem::Stmt(
+                                    self.alloc_stmt(stmt),
+                                    self.current_span(),
+                                ));
+                            } else {
+                                break;
+                            }
+                        }
+                        self.expect(TokenKind::KwEnd)?;
+                        self.arena.alloc_slice(&body_items)
+                    } else {
+                        let item = if let Some(decl) =
+                            self.parse_declaration_opt()?
+                        {
+                            AstGenItem::Decl(decl, self.current_span())
+                        } else if let Some(stmt) = self.parse_statement_opt()? {
+                            AstGenItem::Stmt(
+                                self.alloc_stmt(stmt),
+                                self.current_span(),
+                            )
+                        } else {
+                            return Err(
+                                self.error(ParserErrorKind::InvalidModuleDecl)
+                            );
+                        };
+                        self.arena.alloc_slice(&[item])
+                    };
+
+                    items.push(AstGenItem::For {
+                        init,
+                        cond,
+                        step,
+                        body,
+                        span: for_span,
+                    });
                 }
                 TokenKind::KwCase => {
                     self.advance();
@@ -2073,6 +2155,11 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let ty = AstType::Semaphore { span };
                 Ok(self.alloc_type(ty))
+            }
+            TokenKind::KwGenvar => {
+                let span = self.current_span();
+                self.advance(); // 吃掉 genvar
+                Ok(self.alloc_type(AstType::Genvar { span }))
             }
             TokenKind::KwStruct => {
                 self.advance();
