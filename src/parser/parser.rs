@@ -21,6 +21,7 @@ pub struct Parser<'a> {
     lex: LexToken<'a>,
     arena: &'a DroplessArena,
     current: Token,
+    next: Option<Token>,
     eof: bool,
     errors: ParserErrorCollector,
 }
@@ -34,10 +35,12 @@ impl<'a> Parser<'a> {
                 TokenKind::Eof,
                 Span::new(crate::base::FileId::INVALID, 0, 0),
             ),
+            next: None, // 初始化为 None
             eof: false,
             errors: ParserErrorCollector::new(),
         };
-        parser.advance();
+        parser.fill_next(); // 先预读第一个 next
+        parser.advance(); // next → current，再预读下一个 next
         parser
     }
 
@@ -68,34 +71,46 @@ impl<'a> Parser<'a> {
     // Token 管理
     // ========================================================================
 
-    fn advance(&mut self) {
-        if self.eof {
-            return;
-        }
-
+    fn fill_next(&mut self) {
         let repo = self.file_repo();
         match self.lex.next_token_drive(|path| repo.get_file_id_by_path(path)) {
             Some(Ok(token)) => {
-                self.current = token;
-                if matches!(self.current.kind, TokenKind::Eof) {
-                    self.eof = true;
-                }
+                self.next = Some(token); // 即使是 Eof 也放进去，不在这里设 eof
             }
             Some(Err(lex_err)) => {
                 let span = lex_err.span;
                 let kind =
                     ParserErrorKind::SyntaxError { message: lex_err.message() };
                 self.errors.push(ParserError::new(kind, span));
-                self.current = Token::new(TokenKind::Error, span);
+                self.next = Some(Token::new(TokenKind::Error, span));
             }
             None => {
-                self.eof = true;
-                self.current = Token::new(
+                // 文件结束，放一个 Eof token，不设 eof
+                self.next = Some(Token::new(
                     TokenKind::Eof,
                     Span::new(crate::base::FileId::INVALID, 0, 0),
-                );
+                ));
             }
         }
+    }
+
+    fn advance(&mut self) {
+        // 把预读的 next 移入 current
+        if let Some(next) = self.next.take() {
+            self.current = next;
+            if matches!(self.current.kind, TokenKind::Eof) {
+                self.eof = true; // 只有 current 真的是 Eof 时才设
+            }
+        } else {
+            // next 已经是 None（说明流结束了），current 置为 Eof
+            self.current = Token::new(
+                TokenKind::Eof,
+                Span::new(crate::base::FileId::INVALID, 0, 0),
+            );
+            self.eof = true;
+        }
+        // 再从 lexer 填一个新的 next
+        self.fill_next();
     }
 
     fn file_repo(&self) -> &'a FileRepo {
@@ -228,21 +243,24 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 _ => {
-                    // 模块体顶层只有模块实例化以 Identifier 开头
-                    if matches!(self.current_kind(), TokenKind::Identifier(_)) {
-                        // 模块类型名（sub_module）
-                        let module = self.parse_identifier()?;
-                        let name = self.parse_identifier()?; // 实例名（inst）
-                        self.expect(TokenKind::LParen)?; // 必须是 (
+                    if matches!(self.current_kind(), TokenKind::Identifier(_))
+                        && matches!(
+                            self.peek_kind(),
+                            Some(TokenKind::Identifier(_))
+                        )
+                    {
+                        let module = self.parse_identifier()?; // sub_module
+                        let name = self.parse_identifier()?; // inst
+                        self.expect(TokenKind::LParen)?;
 
                         let mut conns = Vec::new();
                         if !self.is(TokenKind::RParen) {
                             loop {
-                                self.expect(TokenKind::Dot)?; // .
-                                let port = self.parse_identifier()?; // 端口名
-                                self.expect(TokenKind::LParen)?; // (
-                                let expr = self.parse_expression()?; // 连接表达式
-                                self.expect(TokenKind::RParen)?; // )
+                                self.expect(TokenKind::Dot)?;
+                                let port = self.parse_identifier()?;
+                                self.expect(TokenKind::LParen)?;
+                                let expr = self.parse_expression()?;
+                                self.expect(TokenKind::RParen)?;
 
                                 conns.push(AstPortConnection {
                                     port,
@@ -269,10 +287,11 @@ impl<'a> Parser<'a> {
                             self.alloc_decl(decl),
                             self.current_span(),
                         ));
+
                         continue; // 跳过后面的 declaration/statement 解析
                     }
 
-                    // ---- 通用逻辑----
+                    // ---- 通用逻辑 ----
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstModuleItem::Decl(
                             decl,
@@ -2388,19 +2407,19 @@ impl<'a> Grammar for Parser<'a> {
     }
 
     fn peek(&self) -> Option<&Token> {
-        None
+        self.next.as_ref()
     }
 
     fn peek_kind(&self) -> Option<TokenKind> {
-        None
+        self.next.as_ref().map(|t| t.kind)
     }
 
     fn is(&self, kind: TokenKind) -> bool {
         self.current_kind() == kind
     }
 
-    fn is_next(&self, _kind: TokenKind) -> bool {
-        false
+    fn is_next(&self, kind: TokenKind) -> bool {
+        self.peek_kind() == Some(kind)
     }
 
     fn bump(&mut self) -> Token {
