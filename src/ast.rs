@@ -10,9 +10,9 @@ pub mod visit;
 
 pub use decl::{
     AstClassItem, AstClockingItem, AstCoverBin, AstCoverItem, AstDecl,
-    AstGenItem, AstInterfaceItem, AstModportPort, AstModuleItem,
-    AstPackageItem, AstParam, AstPort, AstPortConnection, AstPrimitiveEntry,
-    AstProgramItem, PortDirection,
+    AstGenItem, AstInstanceParam, AstInterfaceItem, AstModportPort,
+    AstModuleItem, AstPackageItem, AstParam, AstPort, AstPortConnection,
+    AstPrimitiveEntry, AstProgramItem, PortDirection,
 };
 pub use expr::{
     AstDistItem, AstEvent, AstExpr, AstRange, AstStructLiteralField, BinaryOp,

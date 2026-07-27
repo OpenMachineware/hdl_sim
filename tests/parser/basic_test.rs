@@ -239,3 +239,14 @@ fn test_module_instantiation() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_module_instantiation_with_params() {
+    // sub_module #(.W(8), .D(4)) inst (.a(w), .b(x));
+    let src =
+        "module m; sub_module #(.W(8), .D(4)) inst (.a(w), .b(x)); endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

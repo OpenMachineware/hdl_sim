@@ -49,7 +49,7 @@ pub enum AstDecl<'a> {
     Instance {
         module: SymbolId,                   // sub_module
         name: SymbolId,                     // inst
-        params: &'a [AstParam<'a>],         // 参数重载 #(.W(8))，这里暂时为空
+        params: &'a [AstInstanceParam<'a>], // 参数重载 #(.W(8))，这里暂时为空
         conns: &'a [AstPortConnection<'a>], // 端口连接
         span: Span,
     },
@@ -408,5 +408,12 @@ pub enum AstProgramItem<'a> {
 pub struct AstPortConnection<'a> {
     pub port: SymbolId,        // .a 里的 a
     pub expr: &'a AstExpr<'a>, // (w) 里的 w
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct AstInstanceParam<'a> {
+    pub name: SymbolId,
+    pub expr: &'a AstExpr<'a>,
     pub span: Span,
 }

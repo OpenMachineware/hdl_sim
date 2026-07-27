@@ -247,10 +247,37 @@ impl<'a> Parser<'a> {
                         && matches!(
                             self.peek_kind(),
                             Some(TokenKind::Identifier(_))
+                                | Some(TokenKind::Hash)
                         )
                     {
                         let module = self.parse_identifier()?; // sub_module
-                        let name = self.parse_identifier()?; // inst
+
+                        // 解析参数重载
+                        let mut ps = Vec::new();
+                        if self.eat(TokenKind::Hash) {
+                            self.expect(TokenKind::LParen)?;
+                            loop {
+                                self.expect(TokenKind::Dot)?;
+                                let pname = self.parse_identifier()?;
+                                self.expect(TokenKind::LParen)?;
+                                let pexpr = self.parse_expression()?;
+                                self.expect(TokenKind::RParen)?;
+
+                                ps.push(AstInstanceParam {
+                                    name: pname,
+                                    expr: pexpr,
+                                    span: self.current_span(),
+                                });
+
+                                if !self.eat(TokenKind::Comma) {
+                                    break;
+                                }
+                            }
+                            self.expect(TokenKind::RParen)?;
+                        }
+                        let params = self.arena.alloc_slice(&ps);
+
+                        let name = self.parse_identifier()?;
                         self.expect(TokenKind::LParen)?;
 
                         let mut conns = Vec::new();
@@ -279,7 +306,7 @@ impl<'a> Parser<'a> {
                         let decl = AstDecl::Instance {
                             module,
                             name,
-                            params: &[],
+                            params,
                             conns: self.arena.alloc_slice(&conns),
                             span: self.current_span(),
                         };
