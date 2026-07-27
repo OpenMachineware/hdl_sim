@@ -250,3 +250,34 @@ fn test_module_instantiation_with_params() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_generate_if() {
+    // generate if (1) begin end endgenerate
+    let src = "module m; generate if (1) begin end endgenerate endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_concurrent_assert() {
+    // 并发断言：模块顶层，直接 assert (expr);
+    let src = "module m; assert (a == b); endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_immediate_assert() {
+    // initial assert (a == b) $error("mismatch");
+    let src =
+        "module m; initial assert (a == b) $error(\"mismatch\"); endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

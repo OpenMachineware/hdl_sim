@@ -1512,6 +1512,7 @@ impl<'a> Parser<'a> {
                 let body = self.alloc_stmt(body);
                 Ok(Some(AstStmt::Initial { body, span }))
             }
+            TokenKind::KwAssert => self.parse_immediate_assert(span).map(Some),
             _ => {
                 if let Ok(lhs) = self.parse_expression() {
                     if self.is(TokenKind::OpAssign) {
@@ -1532,10 +1533,40 @@ impl<'a> Parser<'a> {
                         Ok(Some(AstStmt::ExprStmt { expr: lhs, span }))
                     }
                 } else {
-                    Ok(None) // ← 和原来一样，解析失败返回 None
+                    Ok(None) // 解析失败返回 None
                 }
             }
         }
+    }
+
+    fn parse_immediate_assert(
+        &mut self,
+        span: Span,
+    ) -> Result<AstStmt<'a>, ParserError> {
+        self.advance(); // consume 'assert'
+        self.expect(TokenKind::LParen)?;
+        let cond = self.parse_expression()?;
+        self.expect(TokenKind::RParen)?;
+
+        // then branch: 如果下一个不是 else，就解析一条语句作为 then
+        let then_branch = if !self.is(TokenKind::KwElse) {
+            let stmt = self.parse_statement_opt()?;
+            stmt.map(|s| self.alloc_stmt(s))
+        } else {
+            None
+        };
+
+        // else branch
+        let else_branch = if self.eat(TokenKind::KwElse) {
+            let stmt = self
+                .parse_statement_opt()?
+                .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
+            Some(self.alloc_stmt(stmt))
+        } else {
+            None
+        };
+
+        Ok(AstStmt::ImmediateAssert { cond, then_branch, else_branch, span })
     }
 
     fn parse_event_control(
@@ -1809,7 +1840,7 @@ impl<'a> Parser<'a> {
         self.advance(); // consume 'foreach'
         self.expect(TokenKind::LParen)?;
         let array = self.parse_expression()?;
-        self.expect(TokenKind::LBrack)?; // ← 方括号，不是直接 RParen
+        self.expect(TokenKind::LBrack)?; // 方括号，不是直接 RParen
         let mut vars = Vec::new();
         while !self.is(TokenKind::RBrack) && !self.eof {
             vars.push(self.parse_identifier()?);

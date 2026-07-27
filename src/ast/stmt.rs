@@ -28,6 +28,12 @@ pub enum AstStmt<'a> {
         body: &'a AstStmt<'a>,
         span: Span,
     },
+    ImmediateAssert {
+        cond: &'a AstExpr<'a>,
+        then_branch: Option<&'a AstStmt<'a>>,
+        else_branch: Option<&'a AstStmt<'a>>,
+        span: Span,
+    },
 
     // ========================================================================
     // 控制流
@@ -187,6 +193,7 @@ impl<'a> AstStmt<'a> {
             AstStmt::Fork { span, .. } => *span,
             AstStmt::Always { span, .. } => *span,
             AstStmt::Initial { span, .. } => *span,
+            AstStmt::ImmediateAssert { span, .. } => *span,
             AstStmt::If { span, .. } => *span,
             AstStmt::Case { span, .. } => *span,
             AstStmt::For { span, .. } => *span,
