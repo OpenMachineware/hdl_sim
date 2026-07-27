@@ -161,3 +161,52 @@ fn test_case_statement() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_while_loop() {
+    // while (a < b) begin c = d; end
+    let src = "module m; while (a < b) begin c = d; end endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_fork_join() {
+    // fork a = b; c = d; join
+    let src = "module m; fork a = b; c = d; join endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_repeat_loop() {
+    // repeat (4) a = b;
+    let src = "module m; repeat (4) a = b; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_forever_loop() {
+    // forever a = b;
+    let src = "module m; forever a = b; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_function_declaration() {
+    let src = "module m; function int add(int a, b); return a + b; endfunction endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

@@ -250,7 +250,7 @@ pub struct AstPort<'a> {
 #[derive(Debug, Clone)]
 pub struct AstParam<'a> {
     pub name: SymbolId,
-    pub ty: &'a AstType<'a>,
+    pub ty: Option<&'a AstType<'a>>,
     pub default: Option<&'a AstExpr<'a>>,
     pub direction: Option<PortDirection>,
     pub span: Span,

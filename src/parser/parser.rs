@@ -1095,6 +1095,7 @@ impl<'a> Parser<'a> {
             if let Some(stmt) = self.parse_statement_opt()? {
                 stmts.push(stmt);
             } else {
+                // 在 return 修复后会很少触发，但留着无害
                 self.advance();
             }
         }
@@ -1326,8 +1327,14 @@ impl<'a> Parser<'a> {
             _ => None,
         };
 
-        let ty = self.parse_type()?;
+        // 类型可选
+        let ty = if self.current.is_type_keyword() {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
         let name = self.parse_identifier()?;
+        // 默认值可选
         let default = if self.eat(TokenKind::OpAssign) {
             Some(self.parse_expression()?)
         } else {
