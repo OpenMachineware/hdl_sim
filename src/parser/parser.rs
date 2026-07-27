@@ -228,6 +228,51 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 _ => {
+                    // 模块体顶层只有模块实例化以 Identifier 开头
+                    if matches!(self.current_kind(), TokenKind::Identifier(_)) {
+                        // 模块类型名（sub_module）
+                        let module = self.parse_identifier()?;
+                        let name = self.parse_identifier()?; // 实例名（inst）
+                        self.expect(TokenKind::LParen)?; // 必须是 (
+
+                        let mut conns = Vec::new();
+                        if !self.is(TokenKind::RParen) {
+                            loop {
+                                self.expect(TokenKind::Dot)?; // .
+                                let port = self.parse_identifier()?; // 端口名
+                                self.expect(TokenKind::LParen)?; // (
+                                let expr = self.parse_expression()?; // 连接表达式
+                                self.expect(TokenKind::RParen)?; // )
+
+                                conns.push(AstPortConnection {
+                                    port,
+                                    expr,
+                                    span: self.current_span(),
+                                });
+
+                                if !self.eat(TokenKind::Comma) {
+                                    break;
+                                }
+                            }
+                        }
+                        self.expect(TokenKind::RParen)?;
+                        self.expect(TokenKind::Semicolon)?;
+
+                        let decl = AstDecl::Instance {
+                            module,
+                            name,
+                            params: &[],
+                            conns: self.arena.alloc_slice(&conns),
+                            span: self.current_span(),
+                        };
+                        items.push(AstModuleItem::Decl(
+                            self.alloc_decl(decl),
+                            self.current_span(),
+                        ));
+                        continue; // 跳过后面的 declaration/statement 解析
+                    }
+
+                    // ---- 通用逻辑----
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstModuleItem::Decl(
                             decl,

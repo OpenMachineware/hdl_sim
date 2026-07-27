@@ -210,3 +210,32 @@ fn test_function_declaration() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_task_declaration() {
+    let src = "module m; task automatic mytask(int a, output int b); b = a; endtask endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_do_while_loop() {
+    // do a = b; while (a < c);
+    let src = "module m; do a = b; while (a < c); endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_module_instantiation() {
+    // sub_module inst_name (.a(w), .b(c));
+    let src = "module m; sub_module inst (.a(w), .b(c)); endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

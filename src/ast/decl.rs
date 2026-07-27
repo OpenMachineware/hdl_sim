@@ -46,6 +46,13 @@ pub enum AstDecl<'a> {
         name: SymbolId,
         span: Span,
     },
+    Instance {
+        module: SymbolId,                   // sub_module
+        name: SymbolId,                     // inst
+        params: &'a [AstParam<'a>],         // 参数重载 #(.W(8))，这里暂时为空
+        conns: &'a [AstPortConnection<'a>], // 端口连接
+        span: Span,
+    },
 
     // ========================================================================
     // 类
@@ -203,6 +210,7 @@ impl<'a> AstDecl<'a> {
             AstDecl::Package { span, .. } => *span,
             AstDecl::Primitive { span, .. } => *span,
             AstDecl::Config { span, .. } => *span,
+            AstDecl::Instance { span, .. } => *span,
             AstDecl::Class { span, .. } => *span,
             AstDecl::Function { span, .. } => *span,
             AstDecl::Task { span, .. } => *span,
@@ -394,4 +402,11 @@ pub enum AstProgramItem<'a> {
         precision: SymbolId,
         span: Span,
     },
+}
+
+#[derive(Debug, Clone)]
+pub struct AstPortConnection<'a> {
+    pub port: SymbolId,        // .a 里的 a
+    pub expr: &'a AstExpr<'a>, // (w) 里的 w
+    pub span: Span,
 }
