@@ -74,6 +74,7 @@ impl Lexer {
         map.insert("var".to_string(), KwVar);
         map.insert("const".to_string(), KwConst);
         map.insert("genvar".to_string(), TokenKind::KwGenvar);
+        map.insert("disable".to_string(), TokenKind::KwDisable);
 
         // ----- 过程块 -----
         map.insert("always".to_string(), KwAlways);

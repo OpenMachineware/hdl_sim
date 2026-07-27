@@ -20,7 +20,9 @@ pub use expr::{
 };
 pub use literal::{IntegerBase, IntegerValue, TimeUnit, TimeValue};
 pub use node::AstNode;
-pub use stmt::{AssignOp, AstCaseItem, AstGenCaseItem, AstStmt, JoinType};
+pub use stmt::{
+    AssignOp, AstCaseItem, AstGenCaseItem, AstStmt, DisableTarget, JoinType,
+};
 pub use r#type::{
     AstArrayRange, AstEnumValue, AstStructField, AstType, AstUnionField,
 };

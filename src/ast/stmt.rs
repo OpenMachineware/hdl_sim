@@ -96,7 +96,7 @@ pub enum AstStmt<'a> {
         span: Span,
     },
     Disable {
-        name: SymbolId,
+        target: DisableTarget<'a>,
         span: Span,
     },
     DisableFork {
@@ -264,4 +264,11 @@ pub struct AstGenCaseItem<'a> {
     pub pattern: &'a AstExpr<'a>,
     pub items: &'a [AstGenItem<'a>],
     pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum DisableTarget<'a> {
+    Fork,                  // disable fork;
+    Label(SymbolId),       // disable block_label;
+    Expr(&'a AstExpr<'a>), // disable some_hierarchical_path;
 }

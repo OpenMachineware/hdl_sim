@@ -291,3 +291,13 @@ fn test_generate_for() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_disable_fork() {
+    // initial disable fork;
+    let src = "module m; initial disable fork; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

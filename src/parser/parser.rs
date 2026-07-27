@@ -1526,6 +1526,11 @@ impl<'a> Parser<'a> {
     ) -> Result<Option<AstStmt<'a>>, ParserError> {
         let span = self.current_span();
 
+        println!(
+            "[parse_statement_opt] TokenKind 是 {:?}",
+            self.current_kind()
+        );
+
         match self.current_kind() {
             TokenKind::KwBegin => self.parse_begin(span).map(Some),
             TokenKind::KwFork => self.parse_fork(span).map(Some),
@@ -1957,11 +1962,19 @@ impl<'a> Parser<'a> {
         &mut self,
         span: Span,
     ) -> Result<AstStmt<'a>, ParserError> {
-        self.advance();
-        let name = self.parse_identifier()?;
-        self.expect(TokenKind::Semicolon)?;
+        self.advance(); // consume 'disable'
 
-        Ok(AstStmt::Disable { name, span })
+        let target = if self.eat(TokenKind::KwFork) {
+            DisableTarget::Fork
+        } else if let Ok(label) = self.parse_identifier() {
+            DisableTarget::Label(label)
+        } else {
+            let expr = self.parse_expression()?;
+            DisableTarget::Expr(expr)
+        };
+
+        self.expect(TokenKind::Semicolon)?;
+        Ok(AstStmt::Disable { target, span })
     }
 
     fn parse_wait(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
