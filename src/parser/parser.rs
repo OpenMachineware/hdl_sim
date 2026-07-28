@@ -1601,13 +1601,32 @@ impl<'a> Parser<'a> {
                     if self.is(TokenKind::OpAssign) {
                         // 阻塞赋值: a = b;
                         self.advance(); // 吃掉 =
-                        let rhs = self.parse_expression()?;
+                        let mut rhs = self.parse_expression()?;
+                        // 处理后缀索引: arr[i], arr[i][j], 等等
+                        while self.eat(TokenKind::LBrack) {
+                            let idx = self.parse_expression()?;
+                            self.expect(TokenKind::RBrack)?;
+                            rhs = self.alloc_expr(AstExpr::Index {
+                                array: rhs,
+                                index: idx,
+                                span: self.current_span(),
+                            });
+                        }
                         self.expect(TokenKind::Semicolon)?;
                         Ok(Some(AstStmt::BlockingAssign { lhs, rhs, span }))
                     } else if self.is(TokenKind::OpLe) {
                         // 非阻塞赋值: a <= b;
                         self.advance(); // 吃掉 <=
-                        let rhs = self.parse_expression()?;
+                        let mut rhs = self.parse_expression()?;
+                        while self.eat(TokenKind::LBrack) {
+                            let idx = self.parse_expression()?;
+                            self.expect(TokenKind::RBrack)?;
+                            rhs = self.alloc_expr(AstExpr::Index {
+                                array: rhs,
+                                index: idx,
+                                span: self.current_span(),
+                            });
+                        }
                         self.expect(TokenKind::Semicolon)?;
                         Ok(Some(AstStmt::NonblockingAssign { lhs, rhs, span }))
                     } else {

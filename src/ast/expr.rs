@@ -4,14 +4,6 @@ use crate::ast::literal::{IntegerBase, TimeUnit};
 use crate::ast::r#type::AstType;
 use crate::base::{Span, StringId, SymbolId};
 
-/// `[msb:lsb]` 范围，用于类型位宽声明
-#[derive(Debug, Clone)]
-pub struct AstRange<'a> {
-    pub msb: &'a AstExpr<'a>,
-    pub lsb: &'a AstExpr<'a>,
-    pub span: Span,
-}
-
 /// 表达式节点（带生命周期，在 Arena 中分配）
 #[derive(Debug, Clone)]
 pub enum AstExpr<'a> {
@@ -335,4 +327,12 @@ pub enum EdgeKind {
     Posedge,
     Negedge,
     Edge, // SV 里的 `edge`
+}
+
+/// `[msb:lsb]` 范围，用于类型位宽声明
+#[derive(Debug, Clone)]
+pub struct AstRange<'a> {
+    pub msb: &'a AstExpr<'a>,
+    pub lsb: &'a AstExpr<'a>,
+    pub span: Span,
 }

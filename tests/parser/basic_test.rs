@@ -331,3 +331,29 @@ fn test_always_comb() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_foreach_loop() {
+    // foreach (arr[i]) a = arr[i];
+    let src = "module m; initial foreach (arr[i]) a = arr[i]; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_class_declaration() {
+    let src = r#"
+    module m;
+        class my_class;
+            int x;
+            function void set(int v); x = v; endfunction
+        endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
