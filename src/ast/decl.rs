@@ -80,6 +80,7 @@ pub enum AstDecl<'a> {
         params: &'a [AstParam<'a>],
         stmts: &'a [AstStmt<'a>],
         automatic: bool,
+        virtual_: bool,
         span: Span,
     },
     Task {

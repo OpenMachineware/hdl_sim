@@ -1113,6 +1113,7 @@ impl<'a> Parser<'a> {
             TokenKind::KwStruct => self.parse_struct_def(span).map(Some),
             TokenKind::KwUnion => self.parse_union_def(span).map(Some),
             TokenKind::KwEnum => self.parse_enum_def(span).map(Some),
+            TokenKind::KwVirtual => self.parse_function(span).map(Some),
             TokenKind::KwFunction => self.parse_function(span).map(Some),
             TokenKind::KwTask => self.parse_task(span).map(Some),
             TokenKind::KwClass => self.parse_class_decl(span).map(Some),
@@ -1320,6 +1321,8 @@ impl<'a> Parser<'a> {
         &mut self,
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
+        let virtual_ = self.eat(TokenKind::KwVirtual);
+
         self.advance();
         let automatic = self.eat(TokenKind::KwAutomatic);
 
@@ -1363,6 +1366,7 @@ impl<'a> Parser<'a> {
             params: params_slice,
             stmts: stmts_slice,
             automatic,
+            virtual_: virtual_,
             span,
         };
         Ok(self.alloc_decl(decl))

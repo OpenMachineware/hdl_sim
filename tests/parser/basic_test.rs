@@ -592,3 +592,30 @@ fn test_program_declaration() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_return_statement() {
+    let src = "module m; function int get(); return 42; endfunction endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_virtual_method() {
+    let src = r#"
+    module m;
+        class Base;
+            virtual function int get(); return 0; endfunction
+        endclass
+        class Child extends Base;
+            function int get(); return 1; endfunction
+        endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
