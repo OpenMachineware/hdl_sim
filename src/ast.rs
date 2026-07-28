@@ -13,7 +13,7 @@ pub use decl::{
     AstGenForInit, AstGenItem, AstInstanceParam, AstInterfaceItem,
     AstModportPort, AstModuleItem, AstPackageItem, AstParam, AstPort,
     AstPortConnection, AstPrimitiveEntry, AstProgramItem, ImportTarget,
-    PortDirection,
+    PortDirection, RandModifier,
 };
 pub use expr::{
     AstDistItem, AstEvent, AstExpr, AstRange, AstStructLiteralField, BinaryOp,

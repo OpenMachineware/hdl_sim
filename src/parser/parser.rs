@@ -1137,6 +1137,9 @@ impl<'a> Parser<'a> {
             | TokenKind::KwChandle
             | TokenKind::KwVoid
             | TokenKind::KwEvent => self.parse_var_decl(span).map(Some),
+            TokenKind::KwRand | TokenKind::KwRandc => {
+                self.parse_var_decl(span).map(Some)
+            }
             _ => Ok(None),
         }
     }
@@ -1504,6 +1507,15 @@ impl<'a> Parser<'a> {
         &mut self,
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
+        // 吃可选的 rand / randc 修饰符
+        let rand_modifier = if self.eat(TokenKind::KwRand) {
+            RandModifier::Rand
+        } else if self.eat(TokenKind::KwRandc) {
+            RandModifier::Randc
+        } else {
+            RandModifier::None
+        };
+
         let ty = self.parse_type()?;
         let name = self.parse_identifier()?;
 
@@ -1515,7 +1527,7 @@ impl<'a> Parser<'a> {
 
         self.expect(TokenKind::Semicolon)?;
 
-        let decl = AstDecl::Var { name, ty, init, span };
+        let decl = AstDecl::Var { name, ty, init, rand_modifier, span };
         Ok(self.alloc_decl(decl))
     }
 

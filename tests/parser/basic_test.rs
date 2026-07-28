@@ -554,3 +554,19 @@ fn test_constraint_block() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_rand_variable() {
+    let src = r#"
+    module m;
+        class my_class;
+            rand bit [7:0] data;
+            randc bit valid;
+        endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

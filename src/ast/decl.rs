@@ -126,6 +126,7 @@ pub enum AstDecl<'a> {
         name: SymbolId,
         ty: &'a AstType<'a>,
         init: Option<&'a AstExpr<'a>>,
+        rand_modifier: RandModifier,
         span: Span,
     },
     Port {
@@ -456,4 +457,11 @@ pub enum ImportTarget<'a> {
     All,                                      // pkg::*
     Named(SymbolId),                          // pkg::symbol
     List(&'a [(SymbolId, Option<SymbolId>)]), // pkg::{a, b as c}（以后扩展）
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RandModifier {
+    None,
+    Rand,
+    Randc,
 }
