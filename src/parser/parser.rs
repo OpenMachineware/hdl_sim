@@ -1601,6 +1601,7 @@ impl<'a> Parser<'a> {
             TokenKind::KwAssert => self.parse_immediate_assert(span).map(Some),
             TokenKind::KwAlwaysComb => self.parse_always_comb(span).map(Some),
             TokenKind::KwAlwaysFf => self.parse_always_ff(span).map(Some),
+            TokenKind::KwAlwaysLatch => self.parse_always_latch(span).map(Some),
             _ => {
                 if let Ok(lhs) = self.parse_expression() {
                     if self.is(TokenKind::OpAssign) {
@@ -1659,6 +1660,32 @@ impl<'a> Parser<'a> {
         Ok(AstStmt::AlwaysFf { event: self.arena.alloc(event), body, span })
     }
 
+    fn parse_always_latch(
+        &mut self,
+        span: Span,
+    ) -> Result<AstStmt<'a>, ParserError> {
+        self.advance();
+        // 没有 event control，直接解析 body
+        let body = self
+            .parse_statement_opt()?
+            .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
+        let body = self.alloc_stmt(body);
+        Ok(AstStmt::AlwaysLatch { body, span })
+    }
+
+    fn parse_always_comb(
+        &mut self,
+        span: Span,
+    ) -> Result<AstStmt<'a>, ParserError> {
+        self.advance(); // consume 'always_comb'
+        // 没有 event control，直接解析 body
+        let body = self
+            .parse_statement_opt()?
+            .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
+        let body = self.alloc_stmt(body);
+        Ok(AstStmt::AlwaysComb { body, span })
+    }
+
     fn parse_immediate_assert(
         &mut self,
         span: Span,
@@ -1687,19 +1714,6 @@ impl<'a> Parser<'a> {
         };
 
         Ok(AstStmt::ImmediateAssert { cond, then_branch, else_branch, span })
-    }
-
-    fn parse_always_comb(
-        &mut self,
-        span: Span,
-    ) -> Result<AstStmt<'a>, ParserError> {
-        self.advance(); // consume 'always_comb'
-        // 没有 event control，直接解析 body
-        let body = self
-            .parse_statement_opt()?
-            .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
-        let body = self.alloc_stmt(body);
-        Ok(AstStmt::AlwaysComb { body, span })
     }
 
     fn parse_event_control(

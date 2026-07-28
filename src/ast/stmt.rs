@@ -43,6 +43,10 @@ pub enum AstStmt<'a> {
         body: &'a AstStmt<'a>,
         span: Span,
     },
+    AlwaysLatch {
+        body: &'a AstStmt<'a>,
+        span: Span,
+    },
 
     // ========================================================================
     // 控制流
@@ -205,6 +209,7 @@ impl<'a> AstStmt<'a> {
             AstStmt::ImmediateAssert { span, .. } => *span,
             AstStmt::AlwaysComb { span, .. } => *span,
             AstStmt::AlwaysFf { span, .. } => *span,
+            AstStmt::AlwaysLatch { span, .. } => *span,
             AstStmt::If { span, .. } => *span,
             AstStmt::Case { span, .. } => *span,
             AstStmt::For { span, .. } => *span,

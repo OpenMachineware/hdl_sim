@@ -381,3 +381,13 @@ fn test_always_ff() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_always_latch() {
+    // always_latch a = b;
+    let src = "module m; always_latch a = b; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
