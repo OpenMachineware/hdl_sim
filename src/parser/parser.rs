@@ -1086,6 +1086,7 @@ impl<'a> Parser<'a> {
             TokenKind::KwTask => self.parse_task(span).map(Some),
             TokenKind::KwClass => self.parse_class_decl(span).map(Some),
             TokenKind::KwInterface => self.parse_interface(span).map(Some),
+            TokenKind::KwImport => self.parse_import(span).map(Some),
             TokenKind::KwAssert
             | TokenKind::KwAssume
             | TokenKind::KwCover
@@ -1112,6 +1113,26 @@ impl<'a> Parser<'a> {
             | TokenKind::KwEvent => self.parse_var_decl(span).map(Some),
             _ => Ok(None),
         }
+    }
+
+    fn parse_import(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume 'import'
+        let pkg = self.parse_identifier()?;
+        self.expect(TokenKind::DoubleColon)?; // ::
+
+        let target = if self.eat(TokenKind::OpStar) {
+            ImportTarget::All // pkg::*
+        } else {
+            let name = self.parse_identifier()?;
+            ImportTarget::Named(name) // pkg::symbol
+        };
+
+        self.expect(TokenKind::Semicolon)?;
+        let decl = AstDecl::Import { pkg, target, span };
+        Ok(self.alloc_decl(decl))
     }
 
     fn parse_typedef(

@@ -53,6 +53,11 @@ pub enum AstDecl<'a> {
         conns: &'a [AstPortConnection<'a>], // 端口连接
         span: Span,
     },
+    Import {
+        pkg: SymbolId,
+        target: ImportTarget<'a>,
+        span: Span,
+    },
 
     // ========================================================================
     // 类
@@ -211,6 +216,7 @@ impl<'a> AstDecl<'a> {
             AstDecl::Primitive { span, .. } => *span,
             AstDecl::Config { span, .. } => *span,
             AstDecl::Instance { span, .. } => *span,
+            AstDecl::Import { span, .. } => *span,
             AstDecl::Class { span, .. } => *span,
             AstDecl::Function { span, .. } => *span,
             AstDecl::Task { span, .. } => *span,
@@ -431,4 +437,11 @@ pub struct AstInstanceParam<'a> {
     pub name: SymbolId,
     pub expr: &'a AstExpr<'a>,
     pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum ImportTarget<'a> {
+    All,                                      // pkg::*
+    Named(SymbolId),                          // pkg::symbol
+    List(&'a [(SymbolId, Option<SymbolId>)]), // pkg::{a, b as c}（以后扩展）
 }

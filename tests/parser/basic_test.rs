@@ -441,3 +441,12 @@ fn test_struct_declaration() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_import_statement() {
+    let src = "module m; import my_pkg::*; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
