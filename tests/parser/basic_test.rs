@@ -407,3 +407,18 @@ fn test_interface_declaration() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_covergroup_declaration() {
+    let src = r#"
+    module m;
+        covergroup cg;
+            coverpoint x;
+        endgroup
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

@@ -1381,11 +1381,31 @@ impl<'a> Parser<'a> {
         let mut items = Vec::new();
         while !self.is(TokenKind::KwEndgroup) && !self.eof {
             if self.eat(TokenKind::KwCoverpoint) {
-                let cp_name = self.parse_identifier()?;
-                self.expect(TokenKind::Colon)?;
-                let expr = self.parse_expression()?;
+                let expr = self.parse_expression()?; // 吃掉 x（或任意表达式）
+
+                // 可选名称：如果后面是标识符且不是 { 或 ;，那就是显式名称
+                let name =
+                    if matches!(self.current_kind(), TokenKind::Identifier(_))
+                        && !self.is(TokenKind::LBrace)
+                        && !self.is(TokenKind::Semicolon)
+                    {
+                        self.parse_identifier()?
+                    } else {
+                        SymbolId::INVALID // 或从 expr 里提取，暂时用 INVALID
+                    };
+
+                // 可选的覆盖块 { bins ... }
+                if self.eat(TokenKind::LBrace) {
+                    while !self.is(TokenKind::RBrace) && !self.eof {
+                        self.advance(); // 以后细化 bins 解析
+                    }
+                    self.expect(TokenKind::RBrace)?;
+                } else {
+                    self.expect(TokenKind::Semicolon)?;
+                }
+
                 items.push(AstCoverItem::Coverpoint {
-                    name: cp_name,
+                    name,
                     expr,
                     bins: &[],
                     span: self.current_span(),
