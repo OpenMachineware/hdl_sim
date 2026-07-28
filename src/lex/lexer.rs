@@ -205,12 +205,21 @@ impl Lexer {
         map.insert("endclocktime".to_string(), KwEndclocktime);
         map.insert("timeunit".to_string(), KwTimeUnit);
         map.insert("timeprecision".to_string(), KwTimePrecision);
-        map.insert("show".to_string(), KwShow);
         map.insert("table".to_string(), KwTable);
         map.insert("udp".to_string(), KwUdp);
         map.insert("distribution".to_string(), KwDistribution);
-        map.insert("set".to_string(), KwSet);
-        map.insert("type_option".to_string(), KwTypeOption);
+        // 这三个关键字只在一个特定上下文里有意义：
+        // covergroup 内部的 bins / illegal_bins / ignore_bins 块里。
+        // 所以它们本身还是关键字，只是不再作为裸关键字拦截标识
+        // 它们在 SV 标准里不是全局关键字，
+        // 只在 covergroup 的 bin 声明语法里作为上下文关键字出现。
+        // 留在这里注释掉，仅表示逻辑如此。
+        // 可能是信号名
+        // map.insert("show".to_string(), KwShow);
+        // 方法名常用
+        // map.insert("set".to_string(), KwSet);
+        // 只出现在 coverage 块内部
+        // map.insert("type_option".to_string(), KwTypeOption);
 
         // ----- DPI -----
         // NOTE: 这些DPI相关的关键字，等真正写 DPI 解析时，
