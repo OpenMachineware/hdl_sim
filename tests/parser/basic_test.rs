@@ -371,3 +371,13 @@ fn test_class_extends() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_always_ff() {
+    // always_ff @(posedge clk) a <= b;
+    let src = "module m; always_ff @(posedge clk) a <= b; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

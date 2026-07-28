@@ -1600,6 +1600,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::KwAssert => self.parse_immediate_assert(span).map(Some),
             TokenKind::KwAlwaysComb => self.parse_always_comb(span).map(Some),
+            TokenKind::KwAlwaysFf => self.parse_always_ff(span).map(Some),
             _ => {
                 if let Ok(lhs) = self.parse_expression() {
                     if self.is(TokenKind::OpAssign) {
@@ -1643,6 +1644,19 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+    }
+
+    fn parse_always_ff(
+        &mut self,
+        span: Span,
+    ) -> Result<AstStmt<'a>, ParserError> {
+        self.advance(); // consume 'always_ff'
+        let event = self.parse_event_control(span)?; // 复用已有的事件控制解析
+        let body = self
+            .parse_statement_opt()?
+            .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
+        let body = self.alloc_stmt(body);
+        Ok(AstStmt::AlwaysFf { event: self.arena.alloc(event), body, span })
     }
 
     fn parse_immediate_assert(

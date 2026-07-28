@@ -38,6 +38,11 @@ pub enum AstStmt<'a> {
         body: &'a AstStmt<'a>,
         span: Span,
     },
+    AlwaysFf {
+        event: &'a AstEvent<'a>,
+        body: &'a AstStmt<'a>,
+        span: Span,
+    },
 
     // ========================================================================
     // 控制流
@@ -199,6 +204,7 @@ impl<'a> AstStmt<'a> {
             AstStmt::Initial { span, .. } => *span,
             AstStmt::ImmediateAssert { span, .. } => *span,
             AstStmt::AlwaysComb { span, .. } => *span,
+            AstStmt::AlwaysFf { span, .. } => *span,
             AstStmt::If { span, .. } => *span,
             AstStmt::Case { span, .. } => *span,
             AstStmt::For { span, .. } => *span,
