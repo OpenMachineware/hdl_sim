@@ -200,6 +200,8 @@ impl Lexer {
         map.insert("first_match".to_string(), KwFirstMatch);
         map.insert("nettype".to_string(), KwNettype);
         map.insert("clocktime".to_string(), KwClocktime);
+        map.insert("clocking".to_string(), KwClocking);
+        map.insert("endclocking".to_string(), KwEndclocking);
         map.insert("clock_block".to_string(), KwClocking);
         map.insert("default".to_string(), KwDefault);
         map.insert("endclocktime".to_string(), KwEndclocktime);

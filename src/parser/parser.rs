@@ -540,12 +540,12 @@ impl<'a> Parser<'a> {
         let span = self.current_span();
         self.advance(); // consume 'clocking'
         let name = self.parse_identifier()?;
-        self.expect(TokenKind::At)?;
-        self.expect(TokenKind::LParen)?;
-        let event = self.parse_expression()?;
-        self.expect(TokenKind::RParen)?;
+        // 复用已有的事件控制解析，吃掉 @(posedge clk)
+        let event = self.parse_event_control(span)?;
+        // 消耗掉 clocking 声明行的分号
+        self.expect(TokenKind::Semicolon)?;
         let mut clocking_items = Vec::new();
-        while !self.is(TokenKind::KwEndClocking) && !self.eof {
+        while !self.is(TokenKind::KwEndclocking) && !self.eof {
             match self.current_kind() {
                 TokenKind::KwDefault => {
                     let def_span = self.current_span();
@@ -570,6 +570,14 @@ impl<'a> Parser<'a> {
                 TokenKind::KwInput => {
                     let inp_span = self.current_span();
                     self.advance();
+
+                    // 可选 skew
+                    let skew = if self.eat(TokenKind::Hash) {
+                        Some(self.parse_expression()?)
+                    } else {
+                        None
+                    };
+
                     let inp_name = self.parse_identifier()?;
                     let default_value = if self.eat(TokenKind::OpAssign) {
                         Some(self.parse_expression()?)
@@ -579,6 +587,7 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::Semicolon)?;
                     clocking_items.push(AstClockingItem::Input {
                         name: inp_name,
+                        skew,
                         default_value,
                         span: inp_span,
                     });
@@ -586,6 +595,14 @@ impl<'a> Parser<'a> {
                 TokenKind::KwOutput => {
                     let out_span = self.current_span();
                     self.advance();
+
+                    // 可选 skew
+                    let skew = if self.eat(TokenKind::Hash) {
+                        Some(self.parse_expression()?)
+                    } else {
+                        None
+                    };
+
                     let out_name = self.parse_identifier()?;
                     let default_value = if self.eat(TokenKind::OpAssign) {
                         Some(self.parse_expression()?)
@@ -595,6 +612,7 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::Semicolon)?;
                     clocking_items.push(AstClockingItem::Output {
                         name: out_name,
+                        skew,
                         default_value,
                         span: out_span,
                     });
@@ -617,9 +635,16 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        self.expect(TokenKind::KwEndClocking)?;
+        self.expect(TokenKind::KwEndclocking)?;
         let items_slice = self.arena.alloc_slice(&clocking_items);
-        Ok(AstInterfaceItem::Clocking { name, event, items: items_slice, span })
+        // 如果 parse_event_control 返回 AstEvent<'a>（值），需要 alloc：
+        let event_ref = self.arena.alloc(event);
+        Ok(AstInterfaceItem::Clocking {
+            name,
+            event: event_ref,
+            items: items_slice,
+            span,
+        })
     }
 
     // ========================================================================

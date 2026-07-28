@@ -1,6 +1,6 @@
 //! SystemVerilog 声明 AST
 
-use crate::ast::expr::AstExpr;
+use crate::ast::expr::{AstEvent, AstExpr};
 use crate::ast::stmt::{AstGenCaseItem, AstStmt};
 use crate::ast::r#type::{
     AstEnumValue, AstStructField, AstType, AstUnionField,
@@ -373,10 +373,16 @@ pub enum AstClockingItem<'a> {
         span: Span,
     },
     /// `input name = default_value;`
-    Input { name: SymbolId, default_value: Option<&'a AstExpr<'a>>, span: Span },
+    Input {
+        name: SymbolId,
+        skew: Option<&'a AstExpr<'a>>,
+        default_value: Option<&'a AstExpr<'a>>,
+        span: Span,
+    },
     /// `output name = default_value;`
     Output {
         name: SymbolId,
+        skew: Option<&'a AstExpr<'a>>,
         default_value: Option<&'a AstExpr<'a>>,
         span: Span,
     },
@@ -399,7 +405,7 @@ pub enum AstInterfaceItem<'a> {
     },
     Clocking {
         name: SymbolId,
-        event: &'a AstExpr<'a>,
+        event: &'a AstEvent<'a>,
         items: &'a [AstClockingItem<'a>],
         span: Span,
     },

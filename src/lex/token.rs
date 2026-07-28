@@ -219,7 +219,7 @@ pub enum TokenKind {
     KwNettype,
     KwClocktime,
     KwClocking,
-    KwEndClocking,
+    KwEndclocking,
     KwDefault,
     KwEndclocktime,
     KwTimeUnit,
@@ -601,7 +601,7 @@ impl Token {
                 | KwSample
                 | KwClocktime
                 | KwClocking
-                | KwEndClocking
+                | KwEndclocking
                 | KwDefault
                 | KwEndclocktime
                 | KwTimeUnit

@@ -491,3 +491,50 @@ fn test_initial_fork_join() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_initial_do_while_loop() {
+    let src = "module m; initial do a = a + 1; while (a < 10); endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_modport_declaration() {
+    let src = r#"
+    module m;
+        interface my_if;
+            logic valid;
+            logic ready;
+            modport master (output valid, input ready);
+            modport slave (input valid, output ready);
+        endinterface
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_clocking_block() {
+    let src = r#"
+    module m;
+        interface my_if;
+            logic clk;
+            logic data;
+            clocking cb @(posedge clk);
+                input data;
+                output #2 data_out;
+            endclocking
+        endinterface
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
