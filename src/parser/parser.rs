@@ -1085,6 +1085,7 @@ impl<'a> Parser<'a> {
             TokenKind::KwFunction => self.parse_function(span).map(Some),
             TokenKind::KwTask => self.parse_task(span).map(Some),
             TokenKind::KwClass => self.parse_class_decl(span).map(Some),
+            TokenKind::KwInterface => self.parse_interface(span).map(Some),
             TokenKind::KwAssert
             | TokenKind::KwAssume
             | TokenKind::KwCover

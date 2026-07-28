@@ -391,3 +391,19 @@ fn test_always_latch() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_interface_declaration() {
+    let src = r#"
+    module m;
+        interface my_if;
+            logic valid;
+            logic [7:0] data;
+        endinterface
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
