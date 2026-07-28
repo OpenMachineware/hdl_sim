@@ -619,3 +619,13 @@ fn test_virtual_method() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_force_and_release() {
+    let src =
+        "module m; initial begin force a = b; #10 release a; end endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
