@@ -34,6 +34,10 @@ pub enum AstStmt<'a> {
         else_branch: Option<&'a AstStmt<'a>>,
         span: Span,
     },
+    AlwaysComb {
+        body: &'a AstStmt<'a>,
+        span: Span,
+    },
 
     // ========================================================================
     // 控制流
@@ -194,6 +198,7 @@ impl<'a> AstStmt<'a> {
             AstStmt::Always { span, .. } => *span,
             AstStmt::Initial { span, .. } => *span,
             AstStmt::ImmediateAssert { span, .. } => *span,
+            AstStmt::AlwaysComb { span, .. } => *span,
             AstStmt::If { span, .. } => *span,
             AstStmt::Case { span, .. } => *span,
             AstStmt::For { span, .. } => *span,

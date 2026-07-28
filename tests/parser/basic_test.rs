@@ -311,3 +311,23 @@ fn test_wait_statement() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_break_and_continue() {
+    // for (i = 0; i < 10; i++) begin if (i == 5) break; else continue; end
+    let src = "module m; for (i = 0; i < 10; i++) begin if (i == 5) break; else continue; end endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_always_comb() {
+    // always_comb a = b;
+    let src = "module m; always_comb a = b; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

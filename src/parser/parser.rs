@@ -1595,6 +1595,7 @@ impl<'a> Parser<'a> {
                 Ok(Some(AstStmt::Initial { body, span }))
             }
             TokenKind::KwAssert => self.parse_immediate_assert(span).map(Some),
+            TokenKind::KwAlwaysComb => self.parse_always_comb(span).map(Some),
             _ => {
                 if let Ok(lhs) = self.parse_expression() {
                     if self.is(TokenKind::OpAssign) {
@@ -1649,6 +1650,19 @@ impl<'a> Parser<'a> {
         };
 
         Ok(AstStmt::ImmediateAssert { cond, then_branch, else_branch, span })
+    }
+
+    fn parse_always_comb(
+        &mut self,
+        span: Span,
+    ) -> Result<AstStmt<'a>, ParserError> {
+        self.advance(); // consume 'always_comb'
+        // 没有 event control，直接解析 body
+        let body = self
+            .parse_statement_opt()?
+            .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
+        let body = self.alloc_stmt(body);
+        Ok(AstStmt::AlwaysComb { body, span })
     }
 
     fn parse_event_control(
