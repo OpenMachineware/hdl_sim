@@ -1138,15 +1138,13 @@ impl<'a> Parser<'a> {
         while !self.is(TokenKind::RBrace) && !self.eof {
             let ty = self.parse_type()?;
             let name = self.parse_identifier()?;
+            self.expect(TokenKind::Semicolon)?;
             fields.push(AstStructField {
                 name,
                 ty,
                 default: None,
                 span: self.current_span(),
             });
-            if !self.eat(TokenKind::Comma) {
-                break;
-            }
         }
         self.expect(TokenKind::RBrace)?;
 
@@ -1172,10 +1170,8 @@ impl<'a> Parser<'a> {
         while !self.is(TokenKind::RBrace) && !self.eof {
             let ty = self.parse_type()?;
             let name = self.parse_identifier()?;
+            self.expect(TokenKind::Semicolon)?;
             fields.push(AstUnionField { name, ty, span: self.current_span() });
-            if !self.eat(TokenKind::Comma) {
-                break;
-            }
         }
         self.expect(TokenKind::RBrace)?;
 
@@ -2264,15 +2260,13 @@ impl<'a> Parser<'a> {
                 while !self.is(TokenKind::RBrace) && !self.eof {
                     let ty = self.parse_type()?;
                     let name = self.parse_identifier()?;
+                    self.expect(TokenKind::Semicolon)?;
                     fields.push(AstStructField {
                         name,
                         ty,
                         default: None,
                         span: self.current_span(),
                     });
-                    if !self.eat(TokenKind::Comma) {
-                        break;
-                    }
                 }
                 self.expect(TokenKind::RBrace)?;
 
@@ -2290,14 +2284,12 @@ impl<'a> Parser<'a> {
                 while !self.is(TokenKind::RBrace) && !self.eof {
                     let ty = self.parse_type()?;
                     let name = self.parse_identifier()?;
+                    self.expect(TokenKind::Semicolon)?;
                     fields.push(AstUnionField {
                         name,
                         ty,
                         span: self.current_span(),
                     });
-                    if !self.eat(TokenKind::Comma) {
-                        break;
-                    }
                 }
                 self.expect(TokenKind::RBrace)?;
 

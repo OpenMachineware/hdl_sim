@@ -422,3 +422,22 @@ fn test_covergroup_declaration() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_enum_declaration() {
+    let src = "module m; typedef enum { RED, GREEN, BLUE } color_t; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_struct_declaration() {
+    let src =
+        "module m; typedef struct { int x; logic y; } my_struct_t; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
