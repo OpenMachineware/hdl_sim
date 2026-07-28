@@ -357,3 +357,17 @@ fn test_class_declaration() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_class_extends() {
+    let src = r#"
+    module m;
+        class Base; int x; endclass
+        class Child extends Base; int y; endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

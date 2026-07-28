@@ -691,9 +691,6 @@ impl<'a> Parser<'a> {
         self.advance();
         let name = self.parse_identifier()?;
 
-        // 吃掉可选的 ';'（SV 允许 class my_class; ... endclass）
-        let _ = self.eat(TokenKind::Semicolon);
-
         let extends = if self.eat(TokenKind::KwExtends) {
             Some(self.parse_identifier()?)
         } else {
@@ -718,6 +715,10 @@ impl<'a> Parser<'a> {
             }
             self.expect(TokenKind::RParen)?;
         }
+
+        // 吃掉可选的 ';'（SV 允许 class my_class; ... endclass）
+        // 不管有没有 extends/implements/params，统一吃分号
+        let _ = self.eat(TokenKind::Semicolon);
 
         let mut items = Vec::new();
         while !self.eof {
