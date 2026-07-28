@@ -301,3 +301,13 @@ fn test_disable_fork() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_wait_statement() {
+    // initial wait (a) b = c;
+    let src = "module m; initial wait (a) b = c; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

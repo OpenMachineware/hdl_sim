@@ -75,6 +75,9 @@ impl Lexer {
         map.insert("const".to_string(), KwConst);
         map.insert("genvar".to_string(), TokenKind::KwGenvar);
         map.insert("disable".to_string(), TokenKind::KwDisable);
+        map.insert("wait".to_string(), TokenKind::KwWait);
+        map.insert("wait_fork".to_string(), TokenKind::KwWaitFork);
+        map.insert("wait_order".to_string(), TokenKind::KwWaitOrder);
 
         // ----- 过程块 -----
         map.insert("always".to_string(), KwAlways);
