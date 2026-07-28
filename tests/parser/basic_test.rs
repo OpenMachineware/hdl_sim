@@ -538,3 +538,19 @@ fn test_clocking_block() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_constraint_block() {
+    let src = r#"
+    module m;
+        class my_class;
+            bit [7:0] data;
+            constraint c_data { data > 0; data < 100; }
+        endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

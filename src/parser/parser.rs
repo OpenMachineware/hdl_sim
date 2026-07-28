@@ -1120,6 +1120,7 @@ impl<'a> Parser<'a> {
             TokenKind::KwVar => self.parse_var_decl(span).map(Some),
             TokenKind::KwParam => self.parse_param(span).map(Some),
             TokenKind::KwLocalparam => self.parse_localparam(span).map(Some),
+            TokenKind::KwConstraint => self.parse_constraint(span).map(Some),
             TokenKind::KwLogic
             | TokenKind::KwBit
             | TokenKind::KwReg
@@ -1138,6 +1139,29 @@ impl<'a> Parser<'a> {
             | TokenKind::KwEvent => self.parse_var_decl(span).map(Some),
             _ => Ok(None),
         }
+    }
+
+    fn parse_constraint(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume 'constraint'
+        let name = self.parse_identifier()?;
+        self.expect(TokenKind::LBrace)?;
+
+        let mut body = Vec::new();
+        while !self.is(TokenKind::RBrace) && !self.eof {
+            body.push(self.parse_expression()?); // data > 0
+            self.expect(TokenKind::Semicolon)?; // 分号结尾
+        }
+        self.expect(TokenKind::RBrace)?;
+
+        let decl = AstDecl::Constraint {
+            name,
+            body: self.arena.alloc_slice(&body),
+            span,
+        };
+        Ok(self.alloc_decl(decl))
     }
 
     fn parse_import(

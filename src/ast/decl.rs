@@ -146,6 +146,11 @@ pub enum AstDecl<'a> {
         value: &'a AstExpr<'a>,
         span: Span,
     },
+    Constraint {
+        name: SymbolId,
+        body: &'a [&'a AstExpr<'a>], // 约束表达式列表，每个以分号结尾
+        span: Span,
+    },
 
     // ========================================================================
     // 断言
@@ -228,6 +233,7 @@ impl<'a> AstDecl<'a> {
             AstDecl::Port { span, .. } => *span,
             AstDecl::Param { span, .. } => *span,
             AstDecl::LocalParam { span, .. } => *span,
+            AstDecl::Constraint { span, .. } => *span,
             AstDecl::Assert { span, .. } => *span,
             AstDecl::Assume { span, .. } => *span,
             AstDecl::Cover { span, .. } => *span,
