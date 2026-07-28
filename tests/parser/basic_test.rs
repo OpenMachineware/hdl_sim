@@ -570,3 +570,25 @@ fn test_rand_variable() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_continuous_assign_2() {
+    let src = "module m; assign a = b & c; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_program_declaration() {
+    let src = r#"
+    program automatic testbench;
+        initial $display("hello");
+    endprogram
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

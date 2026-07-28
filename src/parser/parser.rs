@@ -419,7 +419,13 @@ impl<'a> Parser<'a> {
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
         self.advance();
+
+        // 可选的 automatic
+        let _ = self.eat(TokenKind::KwAutomatic);
+
         let name = self.parse_identifier()?;
+
+        // 可选端口列表
         let ports = if self.is(TokenKind::LParen) {
             self.parse_port_list()?
         } else {
