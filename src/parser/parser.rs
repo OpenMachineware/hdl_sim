@@ -1640,6 +1640,7 @@ impl<'a> Parser<'a> {
             TokenKind::KwAlwaysComb => self.parse_always_comb(span).map(Some),
             TokenKind::KwAlwaysFf => self.parse_always_ff(span).map(Some),
             TokenKind::KwAlwaysLatch => self.parse_always_latch(span).map(Some),
+            TokenKind::Hash => self.parse_delay_control(span).map(Some),
             _ => {
                 if let Ok(lhs) = self.parse_expression() {
                     if self.is(TokenKind::OpAssign) {
@@ -1683,6 +1684,29 @@ impl<'a> Parser<'a> {
                 }
             }
         }
+    }
+
+    fn parse_delay_control(
+        &mut self,
+        span: Span,
+    ) -> Result<AstStmt<'a>, ParserError> {
+        self.advance(); // consume '#'
+
+        // #10 或 #(CLK_PERIOD/2)
+        let delay = if self.eat(TokenKind::LParen) {
+            let expr = self.parse_expression()?;
+            self.expect(TokenKind::RParen)?;
+            expr
+        } else {
+            self.parse_expression()? // 直接吃数字/标识符
+        };
+
+        let body = self
+            .parse_statement_opt()?
+            .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
+        let body = self.alloc_stmt(body);
+
+        Ok(AstStmt::DelayControl { delay, body, span })
     }
 
     fn parse_always_ff(
@@ -1812,6 +1836,7 @@ impl<'a> Parser<'a> {
             if let Some(stmt) = self.parse_statement_opt()? {
                 items.push(stmt);
             } else {
+                self.errors.push(self.error(ParserErrorKind::InvalidStatement));
                 self.advance();
             }
         }

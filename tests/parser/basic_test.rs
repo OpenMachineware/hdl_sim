@@ -450,3 +450,44 @@ fn test_import_statement() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_package_declaration() {
+    let src = r#"
+    package my_pkg;
+        typedef enum { READ, WRITE } cmd_t;
+        function void helper(); endfunction
+    endpackage
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_initial_case_statement() {
+    let src = "module m; initial case (sel) 1'b0: a = b; 1'b1: a = c; default: a = d; endcase endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_initial_repeat_loop() {
+    let src = "module m; initial repeat (8) a = a + 1; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_initial_fork_join() {
+    let src = "module m; initial fork a = b; #10 c = d; join endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
