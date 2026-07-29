@@ -1114,6 +1114,7 @@ impl<'a> Parser<'a> {
             TokenKind::KwUnion => self.parse_union_def(span).map(Some),
             TokenKind::KwEnum => self.parse_enum_def(span).map(Some),
             TokenKind::KwVirtual => self.parse_function(span).map(Some),
+            TokenKind::KwFinal => self.parse_function(span).map(Some),
             TokenKind::KwFunction => self.parse_function(span).map(Some),
             TokenKind::KwTask => self.parse_task(span).map(Some),
             TokenKind::KwClass => self.parse_class_decl(span).map(Some),
@@ -1322,6 +1323,7 @@ impl<'a> Parser<'a> {
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
         let virtual_ = self.eat(TokenKind::KwVirtual);
+        let final_ = self.eat(TokenKind::KwFinal);
 
         self.advance();
         let automatic = self.eat(TokenKind::KwAutomatic);
@@ -1367,6 +1369,7 @@ impl<'a> Parser<'a> {
             stmts: stmts_slice,
             automatic,
             virtual_: virtual_,
+            final_: final_,
             span,
         };
         Ok(self.alloc_decl(decl))
