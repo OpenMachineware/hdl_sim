@@ -659,3 +659,18 @@ fn test_pure_virtual_method() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_extern_method() {
+    let src = r#"
+    module m;
+        class my_class;
+            extern function int compute(int a, int b);
+        endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

@@ -1113,9 +1113,10 @@ impl<'a> Parser<'a> {
             TokenKind::KwStruct => self.parse_struct_def(span).map(Some),
             TokenKind::KwUnion => self.parse_union_def(span).map(Some),
             TokenKind::KwEnum => self.parse_enum_def(span).map(Some),
+            TokenKind::KwPure => self.parse_function(span).map(Some),
+            TokenKind::KwExtern => self.parse_function(span).map(Some),
             TokenKind::KwVirtual => self.parse_function(span).map(Some),
             TokenKind::KwFinal => self.parse_function(span).map(Some),
-            TokenKind::KwPure => self.parse_function(span).map(Some),
             TokenKind::KwFunction => self.parse_function(span).map(Some),
             TokenKind::KwTask => self.parse_task(span).map(Some),
             TokenKind::KwClass => self.parse_class_decl(span).map(Some),
@@ -1324,6 +1325,7 @@ impl<'a> Parser<'a> {
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
         let pure = self.eat(TokenKind::KwPure);
+        let extern_ = self.eat(TokenKind::KwExtern);
         let virtual_ = self.eat(TokenKind::KwVirtual);
         let final_ = self.eat(TokenKind::KwFinal);
 
@@ -1351,8 +1353,8 @@ impl<'a> Parser<'a> {
 
         let params_slice = self.arena.alloc_slice(&params);
 
-        if pure {
-            // pure virtual function: 无函数体，直接返回
+        if pure || extern_ {
+            // 无函数体，直接返回
             let decl = AstDecl::Function {
                 name,
                 return_ty,
@@ -1362,6 +1364,7 @@ impl<'a> Parser<'a> {
                 virtual_: virtual_,
                 final_: final_,
                 pure,
+                extern_: extern_,
                 span,
             };
             return Ok(self.alloc_decl(decl));
@@ -1390,6 +1393,7 @@ impl<'a> Parser<'a> {
             virtual_: virtual_,
             final_: final_,
             pure,
+            extern_: false,
             span,
         };
         Ok(self.alloc_decl(decl))
