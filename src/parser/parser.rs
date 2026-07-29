@@ -1115,6 +1115,7 @@ impl<'a> Parser<'a> {
             TokenKind::KwEnum => self.parse_enum_def(span).map(Some),
             TokenKind::KwVirtual => self.parse_function(span).map(Some),
             TokenKind::KwFinal => self.parse_function(span).map(Some),
+            TokenKind::KwPure => self.parse_function(span).map(Some),
             TokenKind::KwFunction => self.parse_function(span).map(Some),
             TokenKind::KwTask => self.parse_task(span).map(Some),
             TokenKind::KwClass => self.parse_class_decl(span).map(Some),
@@ -1322,10 +1323,11 @@ impl<'a> Parser<'a> {
         &mut self,
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
+        let pure = self.eat(TokenKind::KwPure);
         let virtual_ = self.eat(TokenKind::KwVirtual);
         let final_ = self.eat(TokenKind::KwFinal);
 
-        self.advance();
+        self.advance(); // 吃掉 function
         let automatic = self.eat(TokenKind::KwAutomatic);
 
         let return_ty = if self.eat(TokenKind::KwVoid) {
@@ -1345,9 +1347,27 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(TokenKind::RParen)?;
-
         self.expect(TokenKind::Semicolon)?;
 
+        let params_slice = self.arena.alloc_slice(&params);
+
+        if pure {
+            // pure virtual function: 无函数体，直接返回
+            let decl = AstDecl::Function {
+                name,
+                return_ty,
+                params: params_slice,
+                stmts: &[],
+                automatic,
+                virtual_: virtual_,
+                final_: final_,
+                pure,
+                span,
+            };
+            return Ok(self.alloc_decl(decl));
+        }
+
+        // 非 pure：正常解析函数体
         let mut stmts = Vec::new();
         while !self.is(TokenKind::KwEndfunction) && !self.eof {
             if let Some(stmt) = self.parse_statement_opt()? {
@@ -1359,7 +1379,6 @@ impl<'a> Parser<'a> {
         }
         self.expect(TokenKind::KwEndfunction)?;
 
-        let params_slice = self.arena.alloc_slice(&params);
         let stmts_slice = self.arena.alloc_slice(&stmts);
 
         let decl = AstDecl::Function {
@@ -1370,6 +1389,7 @@ impl<'a> Parser<'a> {
             automatic,
             virtual_: virtual_,
             final_: final_,
+            pure,
             span,
         };
         Ok(self.alloc_decl(decl))

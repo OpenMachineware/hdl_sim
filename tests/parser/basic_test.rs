@@ -644,3 +644,18 @@ fn test_final_method() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_pure_virtual_method() {
+    let src = r#"
+    module m;
+        class Base;
+            pure virtual function int get();
+        endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

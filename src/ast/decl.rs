@@ -82,6 +82,7 @@ pub enum AstDecl<'a> {
         automatic: bool,
         virtual_: bool,
         final_: bool,
+        pure: bool,
         span: Span,
     },
     Task {
