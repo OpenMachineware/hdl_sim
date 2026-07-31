@@ -295,6 +295,16 @@ impl<'a> Parser<'a> {
                         span,
                     ));
                 }
+                TokenKind::KwClocking => {
+                    let (name, event, clocking_items, span) =
+                        self.parse_clocking_inner()?;
+                    items.push(AstModuleItem::Clocking {
+                        name,
+                        event,
+                        items: clocking_items,
+                        span,
+                    });
+                }
                 _ => {
                     if matches!(self.current_kind(), TokenKind::Identifier(_))
                         && matches!(
@@ -398,6 +408,113 @@ impl<'a> Parser<'a> {
         let items_slice = self.arena.alloc_slice(&items);
         let decl = AstDecl::Module { name, ports, items: items_slice, span };
         Ok(self.alloc_decl(decl))
+    }
+
+    fn parse_clocking_inner(
+        &mut self,
+    ) -> Result<
+        (SymbolId, &'a AstEvent<'a>, &'a [AstClockingItem<'a>], Span),
+        ParserError,
+    > {
+        let span = self.current_span();
+        self.advance(); // consume 'clocking'
+        let name = self.parse_identifier()?;
+
+        // 解析 @(posedge clk) —— AstEvent 是 struct，不是 enum
+        self.expect(TokenKind::At)?;
+        self.expect(TokenKind::LParen)?;
+        let edge = if self.eat(TokenKind::KwPosedge) {
+            Some(EdgeKind::Posedge)
+        } else if self.eat(TokenKind::KwNegedge) {
+            Some(EdgeKind::Negedge)
+        } else {
+            None // 没有 edge 关键字，比如 @(clk)
+        };
+        let expr = self.parse_expression()?;
+        self.expect(TokenKind::RParen)?;
+        let event = self.arena.alloc(AstEvent {
+            edge,
+            expr,
+            span: self.current_span(),
+        });
+
+        self.expect(TokenKind::Semicolon)?;
+
+        let mut items = Vec::new();
+        while !self.is(TokenKind::KwEndclocking) && !self.eof {
+            if self.eat(TokenKind::KwDefault) {
+                // default input #1ns output #2ns;
+                self.expect(TokenKind::KwInput)?; // ← 笔误：TokenKind::Input → TokenKind::KwInput
+                let input_skew = if self.eat(TokenKind::Hash) {
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
+                self.expect(TokenKind::KwOutput)?; // ← 笔误：TokenKind::Output → TokenKind::KwOutput
+                let output_skew = if self.eat(TokenKind::Hash) {
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
+                self.expect(TokenKind::Semicolon)?;
+                items.push(AstClockingItem::Default {
+                    input_skew,
+                    output_skew,
+                    span: self.current_span(),
+                });
+            } else if self.eat(TokenKind::KwInput) {
+                let name = self.parse_identifier()?;
+                let skew = if self.eat(TokenKind::Hash) {
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
+                let default_value = if self.eat(TokenKind::OpAssign) {
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
+                self.expect(TokenKind::Semicolon)?;
+                items.push(AstClockingItem::Input {
+                    name,
+                    skew,
+                    default_value,
+                    span: self.current_span(),
+                });
+            } else if self.eat(TokenKind::KwOutput) {
+                let name = self.parse_identifier()?;
+                let skew = if self.eat(TokenKind::Hash) {
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
+                let default_value = if self.eat(TokenKind::OpAssign) {
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
+                self.expect(TokenKind::Semicolon)?;
+                items.push(AstClockingItem::Output {
+                    name,
+                    skew,
+                    default_value,
+                    span: self.current_span(),
+                });
+            } else if self.eat(TokenKind::KwInout) {
+                let name = self.parse_identifier()?;
+                self.expect(TokenKind::Semicolon)?;
+                items.push(AstClockingItem::Inout {
+                    name,
+                    span: self.current_span(),
+                });
+            } else {
+                return Err(self.error(ParserErrorKind::InvalidModuleDecl));
+            }
+        }
+
+        self.expect(TokenKind::KwEndclocking)?;
+        let items_slice = self.arena.alloc_slice(&items);
+        Ok((name, event, items_slice, span))
     }
 
     // ========================================================================

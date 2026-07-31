@@ -303,6 +303,12 @@ pub enum AstModuleItem<'a> {
         value: TimeValue,
         span: Span,
     },
+    Clocking {
+        name: SymbolId,
+        event: &'a AstEvent<'a>,
+        items: &'a [AstClockingItem<'a>],
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone)]
