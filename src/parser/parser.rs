@@ -282,6 +282,19 @@ impl<'a> Parser<'a> {
                         span: tp_span,
                     });
                 }
+                TokenKind::KwFinal => {
+                    let span = self.current_span();
+                    self.advance();
+                    let body =
+                        self.parse_statement_opt()?.ok_or_else(|| {
+                            self.error(ParserErrorKind::InvalidModuleDecl)
+                        })?;
+                    let body = self.alloc_stmt(body);
+                    items.push(AstModuleItem::Stmt(
+                        self.alloc_stmt(AstStmt::Final { body, span }),
+                        span,
+                    ));
+                }
                 _ => {
                     if matches!(self.current_kind(), TokenKind::Identifier(_))
                         && matches!(
@@ -1961,6 +1974,15 @@ impl<'a> Parser<'a> {
                 })?;
                 let body = self.alloc_stmt(body);
                 Ok(Some(AstStmt::Initial { body, span }))
+            }
+            TokenKind::KwFinal => {
+                let span = self.current_span();
+                self.advance(); // consume 'final'
+                let body = self.parse_statement_opt()?.ok_or_else(|| {
+                    self.error(ParserErrorKind::InvalidStatement)
+                })?;
+                let body = self.alloc_stmt(body);
+                Ok(Some(AstStmt::Final { body, span }))
             }
             TokenKind::KwAssert => self.parse_immediate_assert(span).map(Some),
             TokenKind::KwAlwaysComb => self.parse_always_comb(span).map(Some),

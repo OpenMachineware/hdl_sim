@@ -1348,3 +1348,101 @@ fn test_if_else_statement() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_class_decl() {
+    let src = r#"
+    module m;
+        class my_class;
+            int x;
+            function void set_x(int v);
+                x = v;
+            endfunction
+        endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_modport_decl() {
+    let src = r#"
+    interface my_if;
+        logic valid;
+        logic [7:0] data;
+        modport master (output valid, input data);
+        modport slave (input valid, output data);
+    endinterface
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_constraint_block_2() {
+    let src = r#"
+    module m;
+        class my_class;
+            rand int x;
+            constraint c { x > 0; x < 10; }
+        endclass
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_covergroup_decl() {
+    let src = r#"
+    module m;
+        logic clk;
+        logic [7:0] addr;
+        covergroup cg @(posedge clk);
+            cp: coverpoint addr { bins b1 = {0, 1}; }
+        endgroup
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_final_block() {
+    let src = r#"
+    module m;
+        logic a;
+        final a = 1'b0;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_clocking_block_2() {
+    let src = r#"
+    module m;
+        logic clk;
+        logic data;
+        clocking cb @(posedge clk);
+            output data;
+        endclocking
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

@@ -28,6 +28,10 @@ pub enum AstStmt<'a> {
         body: &'a AstStmt<'a>,
         span: Span,
     },
+    Final {
+        body: &'a AstStmt<'a>,
+        span: Span,
+    },
     ImmediateAssert {
         cond: &'a AstExpr<'a>,
         then_branch: Option<&'a AstStmt<'a>>,
@@ -211,6 +215,7 @@ impl<'a> AstStmt<'a> {
             AstStmt::Fork { span, .. } => *span,
             AstStmt::Always { span, .. } => *span,
             AstStmt::Initial { span, .. } => *span,
+            AstStmt::Final { span, .. } => *span,
             AstStmt::ImmediateAssert { span, .. } => *span,
             AstStmt::AlwaysComb { span, .. } => *span,
             AstStmt::AlwaysFf { span, .. } => *span,
