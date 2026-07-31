@@ -1778,8 +1778,11 @@ impl<'a> Parser<'a> {
         };
 
         let ty = self.parse_type()?;
-        let name = self.parse_identifier()?;
-
+        let mut names = Vec::new();
+        names.push(self.parse_identifier()?);
+        while self.eat(TokenKind::Comma) {
+            names.push(self.parse_identifier()?);
+        }
         let init = if self.eat(TokenKind::OpAssign) {
             Some(self.parse_expression()?)
         } else {
@@ -1787,8 +1790,9 @@ impl<'a> Parser<'a> {
         };
 
         self.expect(TokenKind::Semicolon)?;
-
-        let decl = AstDecl::Var { name, ty, init, rand_modifier, span };
+        let names_slice = self.arena.alloc_slice(&names);
+        let decl =
+            AstDecl::Var { names: names_slice, ty, init, rand_modifier, span };
         Ok(self.alloc_decl(decl))
     }
 

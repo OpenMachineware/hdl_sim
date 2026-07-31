@@ -1297,3 +1297,54 @@ fn test_disable_statement_2() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_force_statement() {
+    let src = r#"
+    module m;
+        logic a;
+        logic b;
+        initial force a = b;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_release_statement() {
+    let src = r#"
+    module m;
+        logic a;
+        initial begin
+            force a = 1'b1;
+            release a;
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_if_else_statement() {
+    let src = r#"
+    module m;
+        logic a, b, sel;
+        always_comb begin
+            if (sel)
+                a = b;
+            else
+                a = 1'b0;
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
