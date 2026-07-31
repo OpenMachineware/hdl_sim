@@ -321,8 +321,10 @@ impl Lexer {
                     if let Some(unit) = TimeUnit::from_str(&unit_str) {
                         // 获取数字值
                         if let TokenKind::IntegerLiteral(int_val) = token.kind {
-                            let time_val =
-                                TimeValue { value: int_val.bits as f64, unit };
+                            // 从 digits 解析 f64（时间字面量一定是十进制数字，不会含 x/z/?）
+                            let value =
+                                int_val.digits.parse::<f64>().unwrap_or(0.0);
+                            let time_val = TimeValue { value, unit };
                             let token_start = byte_offset
                                 + chars[..start]
                                     .iter()
@@ -510,7 +512,7 @@ impl Lexer {
 
         let name: String = chars[start..start + len].iter().collect();
 
-        if let Some(&keyword) = self.keyword_map.get(&name) {
+        if let Some(keyword) = self.keyword_map.get(&name).cloned() {
             let token_start = byte_offset
                 + chars[..start].iter().map(|c| c.len_utf8()).sum::<usize>();
             let end = byte_offset
@@ -677,6 +679,7 @@ impl Lexer {
                             || c == 'X'
                             || c == 'z'
                             || c == 'Z'
+                            || c == '?'
                     }
                     IntegerBase::Octal => {
                         ('0'..='7').contains(&c)
@@ -685,6 +688,7 @@ impl Lexer {
                             || c == 'X'
                             || c == 'z'
                             || c == 'Z'
+                            || c == '?'
                     }
                     IntegerBase::Decimal => {
                         c.is_ascii_digit()
@@ -693,6 +697,7 @@ impl Lexer {
                             || c == 'X'
                             || c == 'z'
                             || c == 'Z'
+                            || c == '?'
                     }
                     IntegerBase::Hex => {
                         c.is_ascii_hexdigit()
@@ -701,6 +706,7 @@ impl Lexer {
                             || c == 'X'
                             || c == 'z'
                             || c == 'Z'
+                            || c == '?'
                     }
                     IntegerBase::Unbased => c.is_ascii_digit() || c == '_',
                 }
@@ -723,66 +729,27 @@ impl Lexer {
         let num_str: String =
             chars[pos..pos + num_len].iter().filter(|&&c| c != '_').collect();
 
-        // 特殊情况：x/z 填充
-        if num_str.chars().all(|c| c == 'x' || c == 'X' || c == 'z' || c == 'Z')
-        {
-            // 对于 x/z 填充，直接用宽度计算
-            let bits = !0u64; // 全 1，表示未知/高阻
-            let total_len = (pos + num_len) - start;
-            let token_start = byte_offset
-                + chars[..start].iter().map(|c| c.len_utf8()).sum::<usize>();
-            let end = token_start
-                + chars[start..start + total_len]
-                    .iter()
-                    .map(|c| c.len_utf8())
-                    .sum::<usize>();
-            let token = Token::new(
-                TokenKind::IntegerLiteral(IntegerValue {
-                    bits,
-                    width,
-                    signed,
-                    base,
-                }),
-                Span::new(file_id, token_start, end),
-            );
-            return Some((token, total_len));
-        }
+        // 所有数字统一存储，不做数值计算
+        // num_str 已经去除了下划线，保留了 x/z/? 等字符
+        let total_len = (pos + num_len) - start;
+        let token_start = byte_offset
+            + chars[..start].iter().map(|c| c.len_utf8()).sum::<usize>();
+        let end = token_start
+            + chars[start..start + total_len]
+                .iter()
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
 
-        // 正常解析
-        let value = match base {
-            IntegerBase::Binary => u64::from_str_radix(&num_str, 2),
-            IntegerBase::Octal => u64::from_str_radix(&num_str, 8),
-            IntegerBase::Decimal => u64::from_str_radix(&num_str, 10),
-            IntegerBase::Hex => u64::from_str_radix(&num_str, 16),
-            IntegerBase::Unbased => u64::from_str_radix(&num_str, 10),
-        };
-
-        match value {
-            Ok(v) => {
-                let total_len = (pos + num_len) - start;
-                let token_start = byte_offset
-                    + chars[..start]
-                        .iter()
-                        .map(|c| c.len_utf8())
-                        .sum::<usize>();
-                let end = token_start
-                    + chars[start..start + total_len]
-                        .iter()
-                        .map(|c| c.len_utf8())
-                        .sum::<usize>();
-                let token = Token::new(
-                    TokenKind::IntegerLiteral(IntegerValue {
-                        bits: v,
-                        width,
-                        signed,
-                        base,
-                    }),
-                    Span::new(file_id, token_start, end),
-                );
-                Some((token, total_len))
-            }
-            Err(_) => None,
-        }
+        let token = Token::new(
+            TokenKind::IntegerLiteral(IntegerValue {
+                width,
+                signed,
+                base,
+                digits: num_str, // 直接存字符串
+            }),
+            Span::new(file_id, token_start, end),
+        );
+        return Some((token, total_len));
     }
 
     // ========================================================================
@@ -877,93 +844,55 @@ impl Lexer {
             // 基指示符: 'b, 'B, 'o, 'O, 'd, 'D, 'h, 'H
             Some('b') | Some('B') | Some('o') | Some('O') | Some('d')
             | Some('D') | Some('h') | Some('H') => {
-                // 读取基指示符
                 let base_char = chars[start + 1];
-                // 读后续数字
                 let mut len = 2;
                 while start + len < chars.len() {
                     let c = chars[start + len];
-                    // 允许数字、下划线、部分字母
-                    if c.is_ascii_digit() || c == '_' {
+                    if c.is_ascii_alphanumeric() || c == '_' {
                         len += 1;
-                    } else if c.is_ascii_alphabetic() {
-                        // 字母可能表示无效的基字符，但有些工具允许
-                        // 暂不处理，交给调用方
-                        break;
                     } else {
                         break;
                     }
                 }
+                // 去下划线，存 digits
+                let digits: String = chars[start + 2..start + len]
+                    .iter()
+                    .filter(|&&c| c != '_')
+                    .collect();
 
-                // 如果数字还没结束，继续读取
-                let num_str: String =
-                    chars[start + 2..start + len].iter().collect();
+                let token_start = byte_offset
+                    + chars[..start]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
+                let end = token_start
+                    + chars[start..start + len]
+                        .iter()
+                        .map(|c| c.len_utf8())
+                        .sum::<usize>();
 
-                // 解析数字
-                let value = match base_char {
-                    'b' | 'B' => u64::from_str_radix(&num_str, 2),
-                    'o' | 'O' => u64::from_str_radix(&num_str, 8),
-                    'd' | 'D' => u64::from_str_radix(&num_str, 10),
-                    'h' | 'H' => u64::from_str_radix(&num_str, 16),
-                    _ => unreachable!(),
-                };
-
-                match value {
-                    Ok(val) => {
-                        let token_start = byte_offset
-                            + chars[..start]
-                                .iter()
-                                .map(|c| c.len_utf8())
-                                .sum::<usize>();
-                        let end = token_start
-                            + chars[start..start + len]
-                                .iter()
-                                .map(|c| c.len_utf8())
-                                .sum::<usize>();
-                        let token = Token::new(
-                            TokenKind::IntegerLiteral(IntegerValue {
-                                bits: val,
-                                width: None,
-                                signed: false,
-                                base: match base_char {
-                                    'b' | 'B' => IntegerBase::Binary,
-                                    'o' | 'O' => IntegerBase::Octal,
-                                    'd' | 'D' => IntegerBase::Decimal,
-                                    'h' | 'H' => IntegerBase::Hex,
-                                    _ => IntegerBase::Unbased,
-                                },
-                            }),
-                            Span::new(file_id, token_start, end),
-                        );
-                        Some((token, len))
-                    }
-                    Err(_) => {
-                        let token_start = byte_offset
-                            + chars[..start]
-                                .iter()
-                                .map(|c| c.len_utf8())
-                                .sum::<usize>();
-                        let end = token_start
-                            + chars[start..start + len]
-                                .iter()
-                                .map(|c| c.len_utf8())
-                                .sum::<usize>();
-                        // 解析失败，返回 Quote token
-                        Some((
-                            Token::new(
-                                TokenKind::Quote,
-                                Span::new(file_id, token_start, end),
-                            ),
-                            1,
-                        ))
-                    }
-                }
+                let token = Token::new(
+                    TokenKind::IntegerLiteral(IntegerValue {
+                        width: None,
+                        signed: false,
+                        base: match base_char {
+                            'b' | 'B' => IntegerBase::Binary,
+                            'o' | 'O' => IntegerBase::Octal,
+                            'd' | 'D' => IntegerBase::Decimal,
+                            'h' | 'H' => IntegerBase::Hex,
+                            _ => IntegerBase::Unbased,
+                        },
+                        digits,
+                    }),
+                    Span::new(file_id, token_start, end),
+                );
+                return Some((token, len));
             }
 
             // 类型转换/填充常量: '0, '1, 'z, 'x
             Some('0') | Some('1') | Some('z') | Some('Z') | Some('x')
-            | Some('X') => {
-                let val = chars[start + 1];
+            | Some('X') | Some('?') => {
+                let digit = chars[start + 1];
                 let token_start = byte_offset
                     + chars[..start]
                         .iter()
@@ -976,22 +905,15 @@ impl Lexer {
                         .sum::<usize>();
                 let token = Token::new(
                     TokenKind::IntegerLiteral(IntegerValue {
-                        bits: match val {
-                            '0' => 0,
-                            '1' => 1,
-                            'z' | 'Z' => 0, // 实际需要四值逻辑
-                            'x' | 'X' => 0, // 实际需要四值逻辑
-                            _ => 0,
-                        },
                         width: None,
                         signed: false,
                         base: IntegerBase::Unbased,
+                        digits: digit.to_string(), // 存 '0', '1', 'x', 'z', '?' 原样
                     }),
                     Span::new(file_id, token_start, end),
                 );
-                Some((token, 2))
+                return Some((token, 2));
             }
-
             // 空基指示符: ' 后无字符 (错误，但返回 Quote)
             _ => {
                 let token_start = byte_offset
@@ -1016,7 +938,7 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 运算符（完整）
+    // 运算符
     // ========================================================================
 
     fn tokenize_operator(

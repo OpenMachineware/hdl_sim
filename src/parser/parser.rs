@@ -1216,7 +1216,7 @@ impl<'a> Parser<'a> {
         stop_tokens: &[TokenKind],
     ) -> Result<Vec<AstGenItem<'a>>, ParserError> {
         let mut items = Vec::new();
-        while !self.eof && !stop_tokens.iter().any(|k| self.is(*k)) {
+        while !self.eof && !stop_tokens.iter().any(|k| self.is(k.clone())) {
             if let Some(decl) = self.parse_declaration_opt()? {
                 items.push(AstGenItem::Decl(decl, self.current_span()));
             } else if let Some(stmt) = self.parse_statement_opt()? {
@@ -2728,7 +2728,7 @@ impl<'a> Parser<'a> {
         match self.current_kind() {
             TokenKind::IntegerLiteral(iv) => {
                 let expr = AstExpr::LiteralInt {
-                    value: iv.bits,
+                    value: iv.digits,
                     width: iv.width,
                     signed: iv.signed,
                     base: match iv.base {
@@ -2926,7 +2926,7 @@ impl<'a> Grammar for Parser<'a> {
     }
 
     fn current_kind(&self) -> TokenKind {
-        self.current.kind
+        self.current.kind.clone()
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -2934,11 +2934,11 @@ impl<'a> Grammar for Parser<'a> {
     }
 
     fn peek_kind(&self) -> Option<TokenKind> {
-        self.next.as_ref().map(|t| t.kind)
+        self.next.as_ref().map(|t| t.kind.clone())
     }
 
     fn is(&self, kind: TokenKind) -> bool {
-        self.current_kind() == kind
+        self.current.kind == kind
     }
 
     fn is_next(&self, kind: TokenKind) -> bool {
@@ -2967,7 +2967,7 @@ impl<'a> Grammar for Parser<'a> {
     }
 
     fn expect(&mut self, kind: TokenKind) -> Result<Token, ParserError> {
-        if self.is(kind) {
+        if self.is(kind.clone()) {
             let token = self.current.clone();
             self.advance();
             Ok(token)
@@ -2980,8 +2980,8 @@ impl<'a> Grammar for Parser<'a> {
         &mut self,
         kinds: &[TokenKind],
     ) -> Result<Token, ParserError> {
-        for &kind in kinds {
-            if self.is(kind) {
+        for kind in kinds {
+            if self.is(kind.clone()) {
                 let token = self.current.clone();
                 self.advance();
                 return Ok(token);

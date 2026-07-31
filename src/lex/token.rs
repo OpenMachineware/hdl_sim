@@ -6,7 +6,7 @@ use crate::base::{Span, StringId, SymbolId};
 // TokenKind — 所有 token 类型
 // ============================================================================
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // ========================================================================
     // 标识符和字面量
@@ -385,12 +385,12 @@ pub enum TokenKind {
 // 字面量值类型
 // ============================================================================
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IntegerValue {
-    pub bits: u64,
     pub width: Option<u64>, // None 表示未指定位宽
     pub signed: bool,
     pub base: IntegerBase,
+    pub digits: String, // 原始数字字符串，已去除下划线，? 保留
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

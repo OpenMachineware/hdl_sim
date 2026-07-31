@@ -11,7 +11,7 @@ pub enum AstExpr<'a> {
     // 字面量
     // ========================================================================
     LiteralInt {
-        value: u64,
+        value: String, // digits
         width: Option<u64>,
         signed: bool,
         base: IntegerBase,

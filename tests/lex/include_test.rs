@@ -3,7 +3,6 @@ extern crate hdlsim;
 
 use super::common::{Tokens, with_lexer};
 use hdlsim::TokenKind;
-use hdlsim::lex::IntegerValue;
 
 #[test]
 fn test_include_after_eof_recovery_disk() {
@@ -116,10 +115,11 @@ endmodule
         // 2. `B 应该展开为 1
         let has_one =
             tokens.tokens.iter().filter_map(|r| r.as_ref().ok()).any(|tok| {
-                matches!(
-                    tok.kind,
-                    TokenKind::IntegerLiteral(IntegerValue { bits: 1, .. })
-                )
+                if let TokenKind::IntegerLiteral(iv) = &tok.kind {
+                    iv.digits == "1"
+                } else {
+                    false
+                }
             });
 
         assert!(has_one, "expected `B to expand to 1");

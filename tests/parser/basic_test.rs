@@ -285,7 +285,14 @@ fn test_immediate_assert() {
 #[test]
 fn test_generate_for() {
     // generate for (genvar i = 0; i < 8; i++) begin end endgenerate
-    let src = "module m; generate for (genvar i = 0; i < 8; i++) begin end endgenerate endmodule";
+    let src = r#"
+    module m;
+        generate
+            for (genvar i = 0; i < 8; i++) begin
+            end
+        endgenerate
+    endmodule
+    "#;
     with_parser_simple(src, |units, errors| {
         assert_no_errors(&errors);
         assert_node_count(&units, 1);
@@ -315,7 +322,13 @@ fn test_wait_statement() {
 #[test]
 fn test_break_and_continue() {
     // for (i = 0; i < 10; i++) begin if (i == 5) break; else continue; end
-    let src = "module m; for (i = 0; i < 10; i++) begin if (i == 5) break; else continue; end endmodule";
+    let src = r#"
+    module m;
+        for (i = 0; i < 10; i++) begin
+            if (i == 5) break;
+            else continue;
+    end endmodule
+    "#;
     with_parser_simple(src, |units, errors| {
         assert_no_errors(&errors);
         assert_node_count(&units, 1);
@@ -467,7 +480,15 @@ fn test_package_declaration() {
 
 #[test]
 fn test_initial_case_statement() {
-    let src = "module m; initial case (sel) 1'b0: a = b; 1'b1: a = c; default: a = d; endcase endmodule";
+    let src = r#"
+    module m;
+        initial case (sel)
+            1'b0: a = b;
+            1'b1: a = c;
+            default: a = d;
+        endcase
+    endmodule
+    "#;
     with_parser_simple(src, |units, errors| {
         assert_no_errors(&errors);
         assert_node_count(&units, 1);
@@ -716,6 +737,72 @@ fn test_generate_case2() {
                 default: begin end
             endcase
         endgenerate
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_casez_statement() {
+    let src = r#"
+    module m;
+    initial
+        casez (sel)
+            3'b001: a = b;
+            default: a = c;
+        endcase
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_casez_statement_z() {
+    let src = r#"
+    module m;
+    initial
+        casez (sel)
+            3'b??1: a = b;
+            default: a = c;
+        endcase
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_casex_statement() {
+    let src = r#"
+    module m;
+        initial casex (sel)
+            4'b001z: a = b;
+            default: a = c;
+        endcase
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_casex_statement_z() {
+    let src = r#"
+    module m;
+        initial casex (sel)
+            4'b001?: a = b;
+            default: a = c;
+        endcase
     endmodule
     "#;
     with_parser_simple(src, |units, errors| {
