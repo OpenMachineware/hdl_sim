@@ -214,6 +214,7 @@ pub enum TokenKind {
     KwDefparam,
     KwAlias,
     KwLets,
+    KwLet,
     KwMatches,
     KwFirstMatch,
     KwNettype,
@@ -608,6 +609,7 @@ impl Token {
                 | KwTimePrecision
                 | KwAlias
                 | KwLets
+                | KwLet
                 | KwMatches
                 | KwFirstMatch
                 | KwNettype

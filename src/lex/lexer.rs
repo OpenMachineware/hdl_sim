@@ -212,6 +212,7 @@ impl Lexer {
         map.insert("distribution".to_string(), KwDistribution);
         map.insert("force".to_string(), KwForce);
         map.insert("release".to_string(), KwRelease);
+        map.insert("let".to_string(), KwLet);
         // 这三个关键字只在一个特定上下文里有意义：
         // covergroup 内部的 bins / illegal_bins / ignore_bins 块里。
         // 所以它们本身还是关键字，只是不再作为裸关键字拦截标识

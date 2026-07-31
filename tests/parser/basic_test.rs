@@ -674,3 +674,12 @@ fn test_extern_method() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_let_declaration() {
+    let src = "module m; let MAX = 10; endmodule";
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

@@ -1150,8 +1150,22 @@ impl<'a> Parser<'a> {
             TokenKind::KwRand | TokenKind::KwRandc => {
                 self.parse_var_decl(span).map(Some)
             }
+            TokenKind::KwLet => self.parse_let(span).map(Some),
             _ => Ok(None),
         }
+    }
+
+    fn parse_let(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume 'let'
+        let name = self.parse_identifier()?;
+        self.expect(TokenKind::OpAssign)?;
+        let expr = self.parse_expression()?;
+        self.expect(TokenKind::Semicolon)?;
+        let decl = AstDecl::Let { name, expr, span };
+        Ok(self.alloc_decl(decl))
     }
 
     fn parse_constraint(
