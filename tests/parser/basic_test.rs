@@ -1010,3 +1010,41 @@ fn test_task_decl() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_generate_if_2() {
+    let src = r#"
+    module m;
+        parameter WIDTH = 8;
+        generate
+            if (WIDTH == 8) begin
+                logic a;
+            end else begin
+                logic b;
+            end
+        endgenerate
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_generate_for_2() {
+    let src = r#"
+    module m;
+        parameter WIDTH = 4;
+        generate
+            for (genvar i = 0; i < WIDTH; i = i + 1) begin
+                logic a;
+            end
+        endgenerate
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

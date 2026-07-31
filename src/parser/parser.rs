@@ -1055,20 +1055,30 @@ impl<'a> Parser<'a> {
 
                     self.expect(TokenKind::Semicolon)?;
 
-                    // step: i++
-                    let step_expr = self.parse_expression()?;
-                    let step_expr = if self.eat(TokenKind::OpIncrement) {
-                        self.alloc_expr(AstExpr::PostIncrement {
-                            operand: step_expr,
+                    // step: i = i + 1 或 i++
+                    let step_lhs = self.parse_expression()?;
+                    let step = if self.eat(TokenKind::OpAssign) {
+                        let rhs = self.parse_expression()?;
+                        self.alloc_stmt(AstStmt::BlockingAssign {
+                            lhs: step_lhs,
+                            rhs,
+                            span: self.current_span(),
+                        })
+                    } else if self.eat(TokenKind::OpIncrement) {
+                        let inc = self.alloc_expr(AstExpr::PostIncrement {
+                            operand: step_lhs,
+                            span: self.current_span(),
+                        });
+                        self.alloc_stmt(AstStmt::ExprStmt {
+                            expr: inc,
                             span: self.current_span(),
                         })
                     } else {
-                        step_expr
+                        self.alloc_stmt(AstStmt::ExprStmt {
+                            expr: step_lhs,
+                            span: self.current_span(),
+                        })
                     };
-                    let step = self.alloc_stmt(AstStmt::ExprStmt {
-                        expr: step_expr,
-                        span: self.current_span(),
-                    });
 
                     self.expect(TokenKind::RParen)?;
 
