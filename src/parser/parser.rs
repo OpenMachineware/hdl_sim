@@ -1549,15 +1549,18 @@ impl<'a> Parser<'a> {
 
         let name = self.parse_identifier()?;
 
-        self.expect(TokenKind::LParen)?;
+        // 可选参数列表
         let mut params = Vec::new();
-        while !self.is(TokenKind::RParen) && !self.eof {
-            params.push(self.parse_param_decl()?);
-            if !self.eat(TokenKind::Comma) {
-                break;
+        if self.eat(TokenKind::LParen) {
+            while !self.is(TokenKind::RParen) && !self.eof {
+                params.push(self.parse_param_decl()?);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
             }
+            self.expect(TokenKind::RParen)?;
         }
-        self.expect(TokenKind::RParen)?;
+
         self.expect(TokenKind::Semicolon)?;
 
         let params_slice = self.arena.alloc_slice(&params);
@@ -1617,15 +1620,17 @@ impl<'a> Parser<'a> {
 
         let name = self.parse_identifier()?;
 
-        self.expect(TokenKind::LParen)?;
+        // 可选参数列表
         let mut params = Vec::new();
-        while !self.is(TokenKind::RParen) && !self.eof {
-            params.push(self.parse_param_decl()?);
-            if !self.eat(TokenKind::Comma) {
-                break;
+        if self.eat(TokenKind::LParen) {
+            while !self.is(TokenKind::RParen) && !self.eof {
+                params.push(self.parse_param_decl()?);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
             }
+            self.expect(TokenKind::RParen)?;
         }
-        self.expect(TokenKind::RParen)?;
 
         self.expect(TokenKind::Semicolon)?;
 

@@ -937,3 +937,76 @@ fn test_for_loop_2() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_while_loop_2() {
+    let src = r#"
+    module m;
+        integer i;
+        initial while (i < 10) i = i + 1;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_repeat_loop_2() {
+    let src = r#"
+    module m;
+        integer i;
+        initial repeat (5) i = i + 1;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_forever_loop_2() {
+    let src = r#"
+    module m;
+        integer i;
+        initial forever i = i + 1;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_wait_statement_2() {
+    let src = r#"
+    module m;
+        logic clk;
+        logic a;
+        initial wait (clk) a = 1'b1;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_task_decl() {
+    let src = r#"
+    module m;
+        logic a;
+        task set_a;
+            a = 1'b1;
+        endtask
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
