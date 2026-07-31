@@ -1244,3 +1244,56 @@ fn test_part_select() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_do_while_loop_2() {
+    let src = r#"
+    module m;
+        integer i;
+        initial do i = i + 1; while (i < 10);
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_disable_statement() {
+    let src = r#"
+    module m;
+        initial begin
+            fork
+                : label
+                #10 $display("hello");
+            join_none
+            disable label;
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_disable_statement_2() {
+    let src = r#"
+    module m;
+        logic a;
+        initial begin
+            fork
+                : label
+                a = 1'b1;
+            join_none
+            disable label;
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

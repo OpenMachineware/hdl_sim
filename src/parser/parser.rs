@@ -2149,6 +2149,13 @@ impl<'a> Parser<'a> {
     fn parse_fork(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
         self.advance();
 
+        // 可选标签: fork : label
+        let _label = if self.eat(TokenKind::Colon) {
+            Some(self.parse_identifier()?)
+        } else {
+            None
+        };
+
         let mut items = Vec::new();
         while !self.eof
             && !self.is(TokenKind::KwJoin)
