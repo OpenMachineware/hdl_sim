@@ -810,3 +810,17 @@ fn test_casex_statement_z() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_timeunit_and_timeprecision() {
+    let src = r#"
+    module m;
+        timeunit 1ns;
+        timeprecision 1ps;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

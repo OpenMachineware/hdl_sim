@@ -6,6 +6,7 @@ use crate::ast::r#type::{
     AstEnumValue, AstStructField, AstType, AstUnionField,
 };
 use crate::base::{Span, SymbolId};
+use crate::lex::token::TimeValue;
 
 /// 声明节点（带生命周期，在 Arena 中分配）
 #[derive(Debug, Clone)]
@@ -292,6 +293,16 @@ pub enum AstModuleItem<'a> {
     Decl(&'a AstDecl<'a>, Span),
     Stmt(&'a AstStmt<'a>, Span),
     Generate(&'a AstDecl<'a>, Span),
+    /// `timeunit 1ns;`
+    TimeUnit {
+        value: TimeValue,
+        span: Span,
+    },
+    /// `timeprecision 1ps;`
+    TimePrecision {
+        value: TimeValue,
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -438,12 +449,12 @@ pub enum AstProgramItem<'a> {
     Stmt(&'a AstStmt<'a>, Span),
     /// `timeunit 1ns;`
     TimeUnit {
-        unit: SymbolId,
+        value: TimeValue,
         span: Span,
     },
     /// `timeprecision 1ps;`
     TimePrecision {
-        precision: SymbolId,
+        value: TimeValue,
         span: Span,
     },
 }

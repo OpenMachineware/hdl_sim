@@ -242,6 +242,46 @@ impl<'a> Parser<'a> {
                         self.current_span(),
                     ));
                 }
+                TokenKind::KwTimeUnit => {
+                    let tu_span = self.current_span();
+                    self.advance();
+                    let value = if let TokenKind::TimeLiteral(tv) =
+                        self.current_kind()
+                    {
+                        tv
+                    } else {
+                        return Err(self.error(
+                            ParserErrorKind::UnexpectedToken {
+                                found: self.current_kind(),
+                            },
+                        ));
+                    };
+                    self.advance();
+                    self.expect(TokenKind::Semicolon)?;
+                    items
+                        .push(AstModuleItem::TimeUnit { value, span: tu_span });
+                }
+                TokenKind::KwTimePrecision => {
+                    let tp_span = self.current_span();
+                    self.advance();
+                    let value = if let TokenKind::TimeLiteral(tv) =
+                        self.current_kind()
+                    {
+                        tv
+                    } else {
+                        return Err(self.error(
+                            ParserErrorKind::UnexpectedToken {
+                                found: self.current_kind(),
+                            },
+                        ));
+                    };
+                    self.advance();
+                    self.expect(TokenKind::Semicolon)?;
+                    items.push(AstModuleItem::TimePrecision {
+                        value,
+                        span: tp_span,
+                    });
+                }
                 _ => {
                     if matches!(self.current_kind(), TokenKind::Identifier(_))
                         && matches!(
@@ -444,21 +484,42 @@ impl<'a> Parser<'a> {
                 TokenKind::KwTimeUnit => {
                     let unit_span = self.current_span();
                     self.advance();
-                    // 简单形式：identifier 如 "1ns"
-                    let unit = self.parse_identifier()?;
+                    let value = if let TokenKind::TimeLiteral(tv) =
+                        self.current_kind()
+                    {
+                        tv
+                    } else {
+                        return Err(self.error(
+                            ParserErrorKind::UnexpectedToken {
+                                found: self.current_kind(),
+                            },
+                        ));
+                    };
+                    self.advance();
                     self.expect(TokenKind::Semicolon)?;
                     items.push(AstProgramItem::TimeUnit {
-                        unit,
+                        value,
                         span: unit_span,
                     });
                 }
                 TokenKind::KwTimePrecision => {
                     let prec_span = self.current_span();
                     self.advance();
-                    let precision = self.parse_identifier()?;
+                    let value = if let TokenKind::TimeLiteral(tv) =
+                        self.current_kind()
+                    {
+                        tv
+                    } else {
+                        return Err(self.error(
+                            ParserErrorKind::UnexpectedToken {
+                                found: self.current_kind(),
+                            },
+                        ));
+                    };
+                    self.advance();
                     self.expect(TokenKind::Semicolon)?;
                     items.push(AstProgramItem::TimePrecision {
-                        precision,
+                        value,
                         span: prec_span,
                     });
                 }
