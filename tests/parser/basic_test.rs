@@ -479,7 +479,7 @@ fn test_package_declaration() {
 }
 
 #[test]
-fn test_initial_case_statement() {
+fn test_case_statement_2() {
     let src = r#"
     module m;
         initial case (sel)
@@ -496,7 +496,7 @@ fn test_initial_case_statement() {
 }
 
 #[test]
-fn test_initial_repeat_loop() {
+fn test_repeat_loop_2() {
     let src = "module m; initial repeat (8) a = a + 1; endmodule";
     with_parser_simple(src, |units, errors| {
         assert_no_errors(&errors);
@@ -505,7 +505,7 @@ fn test_initial_repeat_loop() {
 }
 
 #[test]
-fn test_initial_fork_join() {
+fn test_fork_join_2() {
     let src = "module m; initial fork a = b; #10 c = d; join endmodule";
     with_parser_simple(src, |units, errors| {
         assert_no_errors(&errors);
@@ -514,7 +514,7 @@ fn test_initial_fork_join() {
 }
 
 #[test]
-fn test_initial_do_while_loop() {
+fn test_do_while_loop_2() {
     let src = "module m; initial do a = a + 1; while (a < 10); endmodule";
     with_parser_simple(src, |units, errors| {
         assert_no_errors(&errors);
@@ -726,7 +726,7 @@ fn test_generate_case() {
 }
 
 #[test]
-fn test_generate_case2() {
+fn test_generate_case_2() {
     let src = r#"
     module m;
         localparam TYPE = 1;
@@ -763,7 +763,7 @@ fn test_casez_statement() {
 }
 
 #[test]
-fn test_casez_statement_z() {
+fn test_casez_statement_2() {
     let src = r#"
     module m;
     initial
@@ -796,7 +796,7 @@ fn test_casex_statement() {
 }
 
 #[test]
-fn test_casex_statement_z() {
+fn test_casex_statement_2() {
     let src = r#"
     module m;
         initial casex (sel)
@@ -909,7 +909,7 @@ fn test_initial_block() {
 }
 
 #[test]
-fn test_fork_join_2() {
+fn test_fork_join_3() {
     let src = r#"
     module m;
         logic a;
@@ -953,7 +953,7 @@ fn test_while_loop_2() {
 }
 
 #[test]
-fn test_repeat_loop_2() {
+fn test_repeat_loop_3() {
     let src = r#"
     module m;
         integer i;
@@ -1246,7 +1246,7 @@ fn test_part_select() {
 }
 
 #[test]
-fn test_do_while_loop_2() {
+fn test_do_while_loop_3() {
     let src = r#"
     module m;
         integer i;
@@ -1439,6 +1439,100 @@ fn test_clocking_block_2() {
         clocking cb @(posedge clk);
             output data;
         endclocking
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_interface_instantiation() {
+    let src = r#"
+    interface my_if;
+        logic valid;
+        logic data;
+    endinterface
+    module m;
+        my_if inst_if();
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 2); // interface 定义 + module 定义
+    });
+}
+
+#[test]
+fn test_case_statement_3() {
+    let src = r#"
+    module m;
+        logic [1:0] sel;
+        logic a;
+        always_comb begin
+            case (sel)
+                2'b00: a = 1'b0;
+                2'b01: a = 1'b1;
+                default: a = 1'b0;
+            endcase
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_localparam_decl() {
+    let src = r#"
+    module m;
+        localparam WIDTH = 8;
+        logic [WIDTH-1:0] a;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_unique_case_statement() {
+    let src = r#"
+    module m;
+        logic [1:0] sel;
+        logic a;
+        always_comb begin
+            unique case (sel)
+                2'b00: a = 1'b0;
+                2'b01: a = 1'b1;
+                default: a = 1'b0;
+            endcase
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_priority_case_statement() {
+    let src = r#"
+    module m;
+        logic [1:0] sel;
+        logic a;
+        always_comb begin
+            priority case (sel)
+                2'b00: a = 1'b0;
+                2'b01: a = 1'b1;
+                default: a = 1'b0;
+            endcase
+        end
     endmodule
     "#;
     with_parser_simple(src, |units, errors| {
