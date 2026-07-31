@@ -1048,3 +1048,169 @@ fn test_generate_for_2() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_package_decl() {
+    let src = r#"
+    package my_pkg;
+        parameter WIDTH = 8;
+    endpackage
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_interface_decl() {
+    let src = r#"
+    interface my_if;
+        logic valid;
+        logic ready;
+    endinterface
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_program_decl() {
+    let src = r#"
+    program my_prog;
+        logic a;
+        initial a = 1'b0;
+    endprogram
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_assert_statement() {
+    let src = r#"
+    module m;
+        logic a;
+        initial assert (a);
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_import_statement_2() {
+    let src = r#"
+    module m;
+        import my_pkg::WIDTH;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_typedef() {
+    let src = r#"
+    module m;
+        typedef logic [7:0] byte_t;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_enum_decl() {
+    let src = r#"
+    module m;
+        enum logic [1:0] { RED, GREEN, BLUE } color_t;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_struct_decl() {
+    let src = r#"
+    module m;
+        struct { logic valid; logic [7:0] data; } my_struct;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_union_decl() {
+    let src = r#"
+    module m;
+        union { logic [7:0] a; logic [15:0] b; } my_union;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_return_statement_2() {
+    let src = r#"
+    module m;
+        function logic foo;
+            return 1'b1;
+        endfunction
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_concatenation() {
+    let src = r#"
+    module m;
+        logic [1:0] a;
+        logic b;
+        logic c;
+        assign a = {b, c};
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_replication() {
+    let src = r#"
+    module m;
+        logic [3:0] a;
+        logic b;
+        assign a = {4{b}};
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

@@ -2912,17 +2912,30 @@ impl<'a> Parser<'a> {
             }
             TokenKind::LBrace => {
                 self.advance();
-                let mut elems = Vec::new();
-                while !self.is(TokenKind::RBrace) && !self.eof {
-                    elems.push(self.parse_expression()?);
-                    if !self.eat(TokenKind::Comma) {
-                        break;
+                let first = self.parse_expression()?;
+                if self.eat(TokenKind::LBrace) {
+                    // 复制拼接: {count {expr}}
+                    let expr = self.parse_expression()?;
+                    self.expect(TokenKind::RBrace)?; // 内层 }
+                    self.expect(TokenKind::RBrace)?; // 外层 }
+                    let replicate =
+                        AstExpr::Replicate { count: first, expr, span };
+                    Ok(self.alloc_expr(replicate))
+                } else {
+                    // 普通拼接: {a, b, c}
+                    let mut elems = vec![first];
+                    while !self.is(TokenKind::RBrace) && !self.eof {
+                        if !self.eat(TokenKind::Comma) {
+                            break;
+                        }
+                        elems.push(self.parse_expression()?);
                     }
+                    self.expect(TokenKind::RBrace)?;
+                    let elems_slice = self.arena.alloc_slice(&elems);
+                    let expr =
+                        AstExpr::Concatenate { elems: elems_slice, span };
+                    Ok(self.alloc_expr(expr))
                 }
-                self.expect(TokenKind::RBrace)?;
-                let elems_slice = self.arena.alloc_slice(&elems);
-                let expr = AstExpr::Concatenate { elems: elems_slice, span };
-                Ok(self.alloc_expr(expr))
             }
             TokenKind::Quote => {
                 self.advance();
