@@ -2244,44 +2244,69 @@ impl<'a> Parser<'a> {
         self.advance();
         self.expect(TokenKind::LParen)?;
 
+        // ---- init ----
         let init = if self.is(TokenKind::Semicolon) {
-            self.advance(); // 只消耗分号，不解析语句
+            self.advance();
             None
         } else {
-            let stmt = self
-                .parse_statement_opt()?
-                .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
-            Some(self.alloc_stmt(stmt))
+            let lhs = self.parse_expression()?;
+            let stmt = if self.eat(TokenKind::OpAssign) {
+                let rhs = self.parse_expression()?;
+                self.alloc_stmt(AstStmt::BlockingAssign {
+                    lhs,
+                    rhs,
+                    span: self.current_span(),
+                })
+            } else {
+                self.alloc_stmt(AstStmt::ExprStmt {
+                    expr: lhs,
+                    span: self.current_span(),
+                })
+            };
+            Some(stmt)
         };
+        self.expect(TokenKind::Semicolon)?;
 
+        // ---- cond ----
         let cond = if self.is(TokenKind::Semicolon) {
             None
         } else {
             Some(self.parse_expression()?)
         };
-
-        // step 前面的分号
         self.expect(TokenKind::Semicolon)?;
 
+        // ---- step ----
         let step = if self.is(TokenKind::RParen) {
             None
         } else {
-            let mut expr = self.parse_expression()?;
-            // 如果后面跟 ++，手动构建 PostIncrement
-            if self.eat(TokenKind::OpIncrement) {
-                expr = self.alloc_expr(AstExpr::PostIncrement {
-                    operand: expr,
+            let lhs = self.parse_expression()?;
+            let stmt = if self.eat(TokenKind::OpAssign) {
+                let rhs = self.parse_expression()?;
+                self.alloc_stmt(AstStmt::BlockingAssign {
+                    lhs,
+                    rhs,
+                    span: self.current_span(),
+                })
+            } else if self.eat(TokenKind::OpIncrement) {
+                let inc = self.alloc_expr(AstExpr::PostIncrement {
+                    operand: lhs,
                     span: self.current_span(),
                 });
-            }
-            Some(self.alloc_stmt(AstStmt::ExprStmt {
-                expr,
-                span: self.current_span(),
-            }))
+                self.alloc_stmt(AstStmt::ExprStmt {
+                    expr: inc,
+                    span: self.current_span(),
+                })
+            } else {
+                self.alloc_stmt(AstStmt::ExprStmt {
+                    expr: lhs,
+                    span: self.current_span(),
+                })
+            };
+            Some(stmt)
         };
-
         self.expect(TokenKind::RParen)?;
 
+        // ---- body ----
         let body = self
             .parse_statement_opt()?
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;

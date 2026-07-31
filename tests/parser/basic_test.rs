@@ -824,3 +824,116 @@ fn test_timeunit_and_timeprecision() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_always_comb_2() {
+    let src = r#"
+    module m;
+        logic a;
+        logic b;
+        always_comb begin
+            a = b;
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_always_ff_2() {
+    let src = r#"
+    module m;
+        logic clk;
+        logic d;
+        logic q;
+        always_ff @(posedge clk) begin
+            q <= d;
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_always_latch_2() {
+    let src = r#"
+    module m;
+        logic en;
+        logic q;
+        always_latch begin
+            if (en) q <= 1'b1;
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_continuous_assign_3() {
+    let src = r#"
+    module m;
+        logic a;
+        logic b;
+        assign a = b;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_initial_block() {
+    let src = r#"
+    module m;
+        logic a;
+        initial begin
+            a = 1'b0;
+        end
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_fork_join_2() {
+    let src = r#"
+    module m;
+        logic a;
+        initial fork
+            #10 a = 1'b1;
+        join
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_for_loop_2() {
+    let src = r#"
+    module m;
+        integer i;
+        initial for (i = 0; i < 5; i = i + 1) i = i + 1;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
