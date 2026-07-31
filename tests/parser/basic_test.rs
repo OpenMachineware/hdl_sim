@@ -1214,3 +1214,33 @@ fn test_replication() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_bit_select() {
+    let src = r#"
+    module m;
+        logic [7:0] a;
+        logic b;
+        assign b = a[3];
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_part_select() {
+    let src = r#"
+    module m;
+        logic [7:0] a;
+        logic [3:0] b;
+        assign b = a[3:0];
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

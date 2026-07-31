@@ -2395,9 +2395,18 @@ impl<'a> Parser<'a> {
         span: Span,
     ) -> Result<AstStmt<'a>, ParserError> {
         self.advance(); // consume 'foreach'
+
         self.expect(TokenKind::LParen)?;
-        let array = self.parse_expression()?;
-        self.expect(TokenKind::LBrack)?; // 方括号，不是直接 RParen
+
+        let array_span = self.current_span();
+        let array_name = self.parse_identifier()?; // 只吃标识符，不吃 [i]
+        let array = self.alloc_expr(AstExpr::Identifier {
+            name: array_name,
+            span: array_span,
+        });
+
+        self.expect(TokenKind::LBrack)?; // 吃 [
+
         let mut vars = Vec::new();
         while !self.is(TokenKind::RBrack) && !self.eof {
             vars.push(self.parse_identifier()?);
@@ -2405,6 +2414,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
+
         self.expect(TokenKind::RBrack)?;
         self.expect(TokenKind::RParen)?;
 
@@ -2818,6 +2828,38 @@ impl<'a> Parser<'a> {
                 right,
                 span: self.current_span(),
             });
+        }
+
+        // 后缀索引: a[3], a[3][2]（多维数组）
+        while self.eat(TokenKind::LBrack) {
+            let msb = self.parse_expression()?;
+            if self.eat(TokenKind::Colon) {
+                // 范围选取: a[3:0]
+                let lsb = self.parse_expression()?;
+                self.expect(TokenKind::RBrack)?;
+                let range = self.arena.alloc(AstRange {
+                    msb,
+                    lsb,
+                    span: self.current_span(),
+                });
+                let idx = self.alloc_expr(AstExpr::Range {
+                    range,
+                    span: self.current_span(),
+                });
+                left = self.alloc_expr(AstExpr::Index {
+                    array: left,
+                    index: idx,
+                    span: self.current_span(),
+                });
+            } else {
+                // 单比特选取: a[3]
+                self.expect(TokenKind::RBrack)?;
+                left = self.alloc_expr(AstExpr::Index {
+                    array: left,
+                    index: msb,
+                    span: self.current_span(),
+                });
+            }
         }
 
         Ok(left)
