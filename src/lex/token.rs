@@ -170,6 +170,7 @@ pub enum TokenKind {
     KwImport,
     KwExport,
     KwParam,
+    KwParameter,
     KwLocalparam,
 
     // ----- 函数/任务关键字 -----

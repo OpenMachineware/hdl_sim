@@ -944,12 +944,18 @@ impl<'a> Parser<'a> {
                     let cond = self.parse_expression()?;
                     self.expect(TokenKind::RParen)?;
 
-                    let then_items = self.parse_generate_items()?;
+                    // then 块：遇到 else 或 endgenerate 就停
+                    let then_items = self.parse_generate_items_until(&[
+                        TokenKind::KwElse,
+                        TokenKind::KwEndgenerate,
+                    ])?;
                     let then_items_slice: &[AstGenItem<'a>] =
                         self.arena.alloc_slice(&then_items);
 
                     let else_items = if self.eat(TokenKind::KwElse) {
-                        let else_items = self.parse_generate_items()?;
+                        let else_items = self.parse_generate_items_until(&[
+                            TokenKind::KwEndgenerate,
+                        ])?;
                         let slice: &[AstGenItem<'a>] =
                             self.arena.alloc_slice(&else_items);
                         Some(slice)
@@ -1054,11 +1060,136 @@ impl<'a> Parser<'a> {
                     });
                 }
                 TokenKind::KwCase => {
-                    self.advance();
+                    let case_span = self.current_span();
+                    self.advance(); // consume 'case'
+                    self.expect(TokenKind::LParen)?;
+                    let expr = self.parse_expression()?;
+                    self.expect(TokenKind::RParen)?;
+
+                    let mut case_items = Vec::new();
                     while !self.is(TokenKind::KwEndcase) && !self.eof {
-                        self.advance();
+                        if self.eat(TokenKind::KwDefault) {
+                            self.expect(TokenKind::Colon)?; // ← default 后面是冒号
+                            // body: 单个 generate item 或 begin-end 块
+                            let body = if self.eat(TokenKind::KwBegin) {
+                                let mut body_items = Vec::new();
+                                while !self.is(TokenKind::KwEnd) && !self.eof {
+                                    if let Some(decl) =
+                                        self.parse_declaration_opt()?
+                                    {
+                                        body_items.push(AstGenItem::Decl(
+                                            decl,
+                                            self.current_span(),
+                                        ));
+                                    } else if let Some(stmt) =
+                                        self.parse_statement_opt()?
+                                    {
+                                        body_items.push(AstGenItem::Stmt(
+                                            self.alloc_stmt(stmt),
+                                            self.current_span(),
+                                        ));
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                self.expect(TokenKind::KwEnd)?;
+                                self.arena.alloc_slice(&body_items)
+                            } else {
+                                // 单条 generate item
+                                let item = if let Some(decl) =
+                                    self.parse_declaration_opt()?
+                                {
+                                    AstGenItem::Decl(decl, self.current_span())
+                                } else if let Some(stmt) =
+                                    self.parse_statement_opt()?
+                                {
+                                    AstGenItem::Stmt(
+                                        self.alloc_stmt(stmt),
+                                        self.current_span(),
+                                    )
+                                } else {
+                                    return Err(self.error(
+                                        ParserErrorKind::InvalidModuleDecl,
+                                    ));
+                                };
+                                self.arena.alloc_slice(&[item])
+                            };
+                            let branch = AstGenCaseItem {
+                                patterns: &[],
+                                items: self.arena.alloc_slice(&body),
+                                span: self.current_span(),
+                            };
+                            case_items.push(branch);
+                        } else {
+                            let mut patterns = Vec::new();
+                            patterns.push(self.parse_expression()?); // 吃掉 0
+                            while self.eat(TokenKind::Comma) {
+                                patterns.push(self.parse_expression()?);
+                            }
+                            self.expect(TokenKind::Colon)?; // ← 这里必须是 Colon，不是 Semicolon！
+                            // body: 单个 generate item 或 begin-end 块
+                            let body = if self.eat(TokenKind::KwBegin) {
+                                let mut body_items = Vec::new();
+                                while !self.is(TokenKind::KwEnd) && !self.eof {
+                                    if let Some(decl) =
+                                        self.parse_declaration_opt()?
+                                    {
+                                        body_items.push(AstGenItem::Decl(
+                                            decl,
+                                            self.current_span(),
+                                        ));
+                                    } else if let Some(stmt) =
+                                        self.parse_statement_opt()?
+                                    {
+                                        body_items.push(AstGenItem::Stmt(
+                                            self.alloc_stmt(stmt),
+                                            self.current_span(),
+                                        ));
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                self.expect(TokenKind::KwEnd)?;
+                                self.arena.alloc_slice(&body_items)
+                            } else {
+                                // 单条 generate item
+                                let item = if let Some(decl) =
+                                    self.parse_declaration_opt()?
+                                {
+                                    AstGenItem::Decl(decl, self.current_span())
+                                } else if let Some(stmt) =
+                                    self.parse_statement_opt()?
+                                {
+                                    AstGenItem::Stmt(
+                                        self.alloc_stmt(stmt),
+                                        self.current_span(),
+                                    )
+                                } else {
+                                    return Err(self.error(
+                                        ParserErrorKind::InvalidModuleDecl,
+                                    ));
+                                };
+                                self.arena.alloc_slice(&[item])
+                            };
+                            let branch = AstGenCaseItem {
+                                patterns: self.arena.alloc_slice(&patterns),
+                                items: self.arena.alloc_slice(&body),
+                                span: self.current_span(),
+                            };
+                            case_items.push(branch);
+                        }
                     }
-                    self.advance();
+                    self.expect(TokenKind::KwEndcase)?;
+
+                    let case_decl = AstDecl::GenerateCase {
+                        expr,
+                        items: self.arena.alloc_slice(&case_items),
+                        span: case_span,
+                    };
+                    items.push(AstGenItem::Generate(
+                        self.alloc_decl(case_decl),
+                        case_span,
+                    ));
                 }
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
@@ -1080,11 +1211,12 @@ impl<'a> Parser<'a> {
         Ok(self.alloc_decl(decl))
     }
 
-    fn parse_generate_items(
+    fn parse_generate_items_until(
         &mut self,
+        stop_tokens: &[TokenKind],
     ) -> Result<Vec<AstGenItem<'a>>, ParserError> {
         let mut items = Vec::new();
-        while !self.eof && !self.is(TokenKind::KwEndgenerate) {
+        while !self.eof && !stop_tokens.iter().any(|k| self.is(*k)) {
             if let Some(decl) = self.parse_declaration_opt()? {
                 items.push(AstGenItem::Decl(decl, self.current_span()));
             } else if let Some(stmt) = self.parse_statement_opt()? {
@@ -1128,7 +1260,9 @@ impl<'a> Parser<'a> {
             | TokenKind::KwRestrict => self.parse_assertion(span).map(Some),
             TokenKind::KwCovergroup => self.parse_covergroup(span).map(Some),
             TokenKind::KwVar => self.parse_var_decl(span).map(Some),
-            TokenKind::KwParam => self.parse_param(span).map(Some),
+            TokenKind::KwParam | TokenKind::KwParameter => {
+                self.parse_param(span).map(Some)
+            }
             TokenKind::KwLocalparam => self.parse_localparam(span).map(Some),
             TokenKind::KwConstraint => self.parse_constraint(span).map(Some),
             TokenKind::KwLogic

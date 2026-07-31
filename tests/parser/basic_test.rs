@@ -683,3 +683,43 @@ fn test_let_declaration() {
         assert_node_count(&units, 1);
     });
 }
+
+#[test]
+fn test_generate_case() {
+    let src = r#"
+    module m;
+        parameter TYPE = 1;
+        generate
+            case (TYPE)
+                0: begin end
+                1: begin end
+                default: begin end
+            endcase
+        endgenerate
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_generate_case2() {
+    let src = r#"
+    module m;
+        localparam TYPE = 1;
+        generate
+            case (TYPE)
+                0: begin end
+                1: begin end
+                default: begin end
+            endcase
+        endgenerate
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}

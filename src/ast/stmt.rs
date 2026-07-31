@@ -283,7 +283,8 @@ pub enum AssignOp {
 
 #[derive(Debug, Clone)]
 pub struct AstGenCaseItem<'a> {
-    pub pattern: &'a AstExpr<'a>,
+    // 空切片 = default 分支
+    pub patterns: &'a [&'a AstExpr<'a>],
     pub items: &'a [AstGenItem<'a>],
     pub span: Span,
 }
