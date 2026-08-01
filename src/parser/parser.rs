@@ -1119,44 +1119,7 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RParen)?;
 
                     // body
-                    let body = if self.eat(TokenKind::KwBegin) {
-                        let mut body_items = Vec::new();
-                        while !self.is(TokenKind::KwEnd) && !self.eof {
-                            if let Some(decl) = self.parse_declaration_opt()? {
-                                body_items.push(AstGenItem::Decl(
-                                    decl,
-                                    self.current_span(),
-                                ));
-                            } else if let Some(stmt) =
-                                self.parse_statement_opt()?
-                            {
-                                body_items.push(AstGenItem::Stmt(
-                                    self.alloc_stmt(stmt),
-                                    self.current_span(),
-                                ));
-                            } else {
-                                break;
-                            }
-                        }
-                        self.expect(TokenKind::KwEnd)?;
-                        self.arena.alloc_slice(&body_items)
-                    } else {
-                        let item = if let Some(decl) =
-                            self.parse_declaration_opt()?
-                        {
-                            AstGenItem::Decl(decl, self.current_span())
-                        } else if let Some(stmt) = self.parse_statement_opt()? {
-                            AstGenItem::Stmt(
-                                self.alloc_stmt(stmt),
-                                self.current_span(),
-                            )
-                        } else {
-                            return Err(
-                                self.error(ParserErrorKind::InvalidModuleDecl)
-                            );
-                        };
-                        self.arena.alloc_slice(&[item])
-                    };
+                    let body = self.parse_generate_body()?;
 
                     items.push(AstGenItem::For {
                         init,
@@ -1176,51 +1139,10 @@ impl<'a> Parser<'a> {
                     let mut case_items = Vec::new();
                     while !self.is(TokenKind::KwEndcase) && !self.eof {
                         if self.eat(TokenKind::KwDefault) {
-                            self.expect(TokenKind::Colon)?; // ← default 后面是冒号
+                            // default 后面是冒号
+                            self.expect(TokenKind::Colon)?;
                             // body: 单个 generate item 或 begin-end 块
-                            let body = if self.eat(TokenKind::KwBegin) {
-                                let mut body_items = Vec::new();
-                                while !self.is(TokenKind::KwEnd) && !self.eof {
-                                    if let Some(decl) =
-                                        self.parse_declaration_opt()?
-                                    {
-                                        body_items.push(AstGenItem::Decl(
-                                            decl,
-                                            self.current_span(),
-                                        ));
-                                    } else if let Some(stmt) =
-                                        self.parse_statement_opt()?
-                                    {
-                                        body_items.push(AstGenItem::Stmt(
-                                            self.alloc_stmt(stmt),
-                                            self.current_span(),
-                                        ));
-                                    } else {
-                                        break;
-                                    }
-                                }
-                                self.expect(TokenKind::KwEnd)?;
-                                self.arena.alloc_slice(&body_items)
-                            } else {
-                                // 单条 generate item
-                                let item = if let Some(decl) =
-                                    self.parse_declaration_opt()?
-                                {
-                                    AstGenItem::Decl(decl, self.current_span())
-                                } else if let Some(stmt) =
-                                    self.parse_statement_opt()?
-                                {
-                                    AstGenItem::Stmt(
-                                        self.alloc_stmt(stmt),
-                                        self.current_span(),
-                                    )
-                                } else {
-                                    return Err(self.error(
-                                        ParserErrorKind::InvalidModuleDecl,
-                                    ));
-                                };
-                                self.arena.alloc_slice(&[item])
-                            };
+                            let body = self.parse_generate_body()?;
                             let branch = AstGenCaseItem {
                                 patterns: &[],
                                 items: self.arena.alloc_slice(&body),
@@ -1229,55 +1151,15 @@ impl<'a> Parser<'a> {
                             case_items.push(branch);
                         } else {
                             let mut patterns = Vec::new();
-                            patterns.push(self.parse_expression()?); // 吃掉 0
+                            // 吃掉 0
+                            patterns.push(self.parse_expression()?);
                             while self.eat(TokenKind::Comma) {
                                 patterns.push(self.parse_expression()?);
                             }
-                            self.expect(TokenKind::Colon)?; // ← 这里必须是 Colon，不是 Semicolon！
+                            // 这里必须是 Colon，不是 Semicolon！
+                            self.expect(TokenKind::Colon)?;
                             // body: 单个 generate item 或 begin-end 块
-                            let body = if self.eat(TokenKind::KwBegin) {
-                                let mut body_items = Vec::new();
-                                while !self.is(TokenKind::KwEnd) && !self.eof {
-                                    if let Some(decl) =
-                                        self.parse_declaration_opt()?
-                                    {
-                                        body_items.push(AstGenItem::Decl(
-                                            decl,
-                                            self.current_span(),
-                                        ));
-                                    } else if let Some(stmt) =
-                                        self.parse_statement_opt()?
-                                    {
-                                        body_items.push(AstGenItem::Stmt(
-                                            self.alloc_stmt(stmt),
-                                            self.current_span(),
-                                        ));
-                                    } else {
-                                        break;
-                                    }
-                                }
-                                self.expect(TokenKind::KwEnd)?;
-                                self.arena.alloc_slice(&body_items)
-                            } else {
-                                // 单条 generate item
-                                let item = if let Some(decl) =
-                                    self.parse_declaration_opt()?
-                                {
-                                    AstGenItem::Decl(decl, self.current_span())
-                                } else if let Some(stmt) =
-                                    self.parse_statement_opt()?
-                                {
-                                    AstGenItem::Stmt(
-                                        self.alloc_stmt(stmt),
-                                        self.current_span(),
-                                    )
-                                } else {
-                                    return Err(self.error(
-                                        ParserErrorKind::InvalidModuleDecl,
-                                    ));
-                                };
-                                self.arena.alloc_slice(&[item])
-                            };
+                            let body = self.parse_generate_body()?;
                             let branch = AstGenCaseItem {
                                 patterns: self.arena.alloc_slice(&patterns),
                                 items: self.arena.alloc_slice(&body),
@@ -1316,6 +1198,39 @@ impl<'a> Parser<'a> {
         let items_slice = self.arena.alloc_slice(&items);
         let decl = AstDecl::Generate { items: items_slice, span };
         Ok(self.alloc_decl(decl))
+    }
+
+    fn parse_generate_body(
+        &mut self,
+    ) -> Result<&'a [AstGenItem<'a>], ParserError> {
+        if self.eat(TokenKind::KwBegin) {
+            let mut body_items = Vec::new();
+            while !self.is(TokenKind::KwEnd) && !self.eof {
+                if let Some(decl) = self.parse_declaration_opt()? {
+                    body_items
+                        .push(AstGenItem::Decl(decl, self.current_span()));
+                } else if let Some(stmt) = self.parse_statement_opt()? {
+                    body_items.push(AstGenItem::Stmt(
+                        self.alloc_stmt(stmt),
+                        self.current_span(),
+                    ));
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::KwEnd)?;
+            Ok(self.arena.alloc_slice(&body_items))
+        } else {
+            // 单行 generate item
+            let item = if let Some(decl) = self.parse_declaration_opt()? {
+                AstGenItem::Decl(decl, self.current_span())
+            } else if let Some(stmt) = self.parse_statement_opt()? {
+                AstGenItem::Stmt(self.alloc_stmt(stmt), self.current_span())
+            } else {
+                return Err(self.error(ParserErrorKind::InvalidModuleDecl));
+            };
+            Ok(self.arena.alloc_slice(&[item]))
+        }
     }
 
     fn parse_generate_items_until(
