@@ -16,12 +16,14 @@ pub enum AstDecl<'a> {
     // ========================================================================
     Module {
         name: SymbolId,
+        params: &'a [(SymbolId, Option<&'a AstExpr<'a>>)],
         ports: &'a [AstPort<'a>],
         items: &'a [AstModuleItem<'a>],
         span: Span,
     },
     Interface {
         name: SymbolId,
+        params: &'a [(SymbolId, Option<&'a AstExpr<'a>>)],
         ports: &'a [AstPort<'a>],
         items: &'a [AstInterfaceItem<'a>],
         span: Span,
@@ -268,6 +270,7 @@ pub enum PortDirection {
     Output,
     Inout,
     Ref,
+    Clocking,
 }
 
 #[derive(Debug, Clone)]

@@ -219,6 +219,44 @@ impl<'a> Parser<'a> {
         self.advance();
 
         let name = self.parse_identifier()?;
+
+        // 解析参数端口列表 #(parameter W = 8, parameter D = 1) 或 #(.W(8))
+        let params: &'a [(SymbolId, Option<&'a AstExpr<'a>>)] =
+            if self.eat(TokenKind::Hash) {
+                self.expect(TokenKind::LParen)?;
+                let mut ps = Vec::new();
+                while !self.is(TokenKind::RParen) && !self.eof {
+                    // 跳过可选的 'parameter' 关键字
+                    self.eat(TokenKind::KwParameter);
+                    // 也支持 #(.W(8)) 这种位置参数形式
+                    if self.is(TokenKind::Dot) {
+                        // #(.W(8)) 形式：吃掉 .W(8)
+                        self.advance(); // 吃 .
+                        let pname = self.parse_identifier()?;
+                        self.expect(TokenKind::LParen)?;
+                        let pexpr = self.parse_expression()?;
+                        self.expect(TokenKind::RParen)?;
+                        ps.push((pname, Some(pexpr)));
+                    } else {
+                        // #(parameter W = 8) 形式
+                        let pname = self.parse_identifier()?;
+                        let init = if self.eat(TokenKind::OpAssign) {
+                            Some(self.parse_expression()?)
+                        } else {
+                            None
+                        };
+                        ps.push((pname, init));
+                    }
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen)?;
+                self.arena.alloc_slice(&ps)
+            } else {
+                &[]
+            };
+
         let ports = if self.is(TokenKind::LParen) {
             self.parse_port_list()?
         } else {
@@ -305,6 +343,23 @@ impl<'a> Parser<'a> {
                         span,
                     });
                 }
+                TokenKind::KwGenvar => {
+                    self.advance(); // 吃掉 genvar
+                    loop {
+                        self.parse_identifier()?;
+                        if !self.eat(TokenKind::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::Semicolon)?;
+                    continue;
+                }
+                TokenKind::KwModule => {
+                    let nested = self.parse_module(self.current_span())?;
+                    items
+                        .push(AstModuleItem::Decl(nested, self.current_span()));
+                    continue;
+                }
                 // ========== 显式拦截模块实例化 ==========
                 TokenKind::Identifier(sym) => {
                     if matches!(
@@ -361,7 +416,8 @@ impl<'a> Parser<'a> {
         }
 
         let items_slice = self.arena.alloc_slice(&items);
-        let decl = AstDecl::Module { name, ports, items: items_slice, span };
+        let decl =
+            AstDecl::Module { name, params, ports, items: items_slice, span };
         Ok(self.alloc_decl(decl))
     }
 
@@ -454,13 +510,34 @@ impl<'a> Parser<'a> {
             if self.eat(TokenKind::KwDefault) {
                 self.expect(TokenKind::KwInput)?;
                 let input_skew = if self.eat(TokenKind::Hash) {
-                    Some(self.parse_expression()?)
+                    if let TokenKind::TimeLiteral(tv) = self.current_kind() {
+                        let time_val = tv;
+                        self.advance();
+                        Some(self.alloc_expr(AstExpr::LiteralTime {
+                            value: time_val.value,
+                            unit: self.token_time_unit_to_ast(time_val.unit),
+                            span: self.current_span(),
+                        }))
+                    } else {
+                        Some(self.parse_expression()?)
+                    }
                 } else {
                     None
                 };
+
                 self.expect(TokenKind::KwOutput)?;
                 let output_skew = if self.eat(TokenKind::Hash) {
-                    Some(self.parse_expression()?)
+                    if let TokenKind::TimeLiteral(tv) = self.current_kind() {
+                        let time_val = tv;
+                        self.advance();
+                        Some(self.alloc_expr(AstExpr::LiteralTime {
+                            value: time_val.value,
+                            unit: self.token_time_unit_to_ast(time_val.unit),
+                            span: self.current_span(),
+                        }))
+                    } else {
+                        Some(self.parse_expression()?)
+                    }
                 } else {
                     None
                 };
@@ -471,12 +548,22 @@ impl<'a> Parser<'a> {
                     span: self.current_span(),
                 });
             } else if self.eat(TokenKind::KwInput) {
-                let name = self.parse_identifier()?;
                 let skew = if self.eat(TokenKind::Hash) {
-                    Some(self.parse_expression()?)
+                    if let TokenKind::TimeLiteral(tv) = self.current_kind() {
+                        let time_val = tv;
+                        self.advance();
+                        Some(self.alloc_expr(AstExpr::LiteralTime {
+                            value: time_val.value,
+                            unit: self.token_time_unit_to_ast(time_val.unit),
+                            span: self.current_span(),
+                        }))
+                    } else {
+                        Some(self.parse_expression()?)
+                    }
                 } else {
                     None
                 };
+                let name = self.parse_identifier()?;
                 let default_value = if self.eat(TokenKind::OpAssign) {
                     Some(self.parse_expression()?)
                 } else {
@@ -490,12 +577,22 @@ impl<'a> Parser<'a> {
                     span: self.current_span(),
                 });
             } else if self.eat(TokenKind::KwOutput) {
-                let name = self.parse_identifier()?;
                 let skew = if self.eat(TokenKind::Hash) {
-                    Some(self.parse_expression()?)
+                    if let TokenKind::TimeLiteral(tv) = self.current_kind() {
+                        let time_val = tv;
+                        self.advance();
+                        Some(self.alloc_expr(AstExpr::LiteralTime {
+                            value: time_val.value,
+                            unit: self.token_time_unit_to_ast(time_val.unit),
+                            span: self.current_span(),
+                        }))
+                    } else {
+                        Some(self.parse_expression()?)
+                    }
                 } else {
                     None
                 };
+                let name = self.parse_identifier()?;
                 let default_value = if self.eat(TokenKind::OpAssign) {
                     Some(self.parse_expression()?)
                 } else {
@@ -524,6 +621,23 @@ impl<'a> Parser<'a> {
         Ok((name, event, items_slice, span))
     }
 
+    fn token_time_unit_to_ast(
+        &self,
+        tu: crate::lex::token::TimeUnit,
+    ) -> crate::ast::literal::TimeUnit {
+        use crate::ast::literal::TimeUnit as L;
+        use crate::lex::token::TimeUnit as T;
+        match tu {
+            T::S => L::S,
+            T::Ms => L::Ms,
+            T::Us => L::Us,
+            T::Ns => L::Ns,
+            T::Ps => L::Ps,
+            T::Fs => L::Fs,
+            T::Step => L::Step,
+        }
+    }
+
     // ========================================================================
     // 接口解析
     // ========================================================================
@@ -534,7 +648,45 @@ impl<'a> Parser<'a> {
     ) -> Result<&'a AstDecl<'a>, ParserError> {
         self.advance();
         let name = self.parse_identifier()?;
-        let ports = if self.is(TokenKind::LParen) {
+
+        // 解析参数端口列表 #(parameter W = 8, parameter D = 1) 或 #(.W(8))
+        let params: &'a [(SymbolId, Option<&'a AstExpr<'a>>)] =
+            if self.eat(TokenKind::Hash) {
+                self.expect(TokenKind::LParen)?;
+                let mut ps = Vec::new();
+                while !self.is(TokenKind::RParen) && !self.eof {
+                    // 跳过可选的 'parameter' 关键字
+                    self.eat(TokenKind::KwParameter);
+                    // 也支持 #(.W(8)) 这种位置参数形式
+                    if self.is(TokenKind::Dot) {
+                        // #(.W(8)) 形式：吃掉 .W(8)
+                        self.advance(); // 吃 .
+                        let pname = self.parse_identifier()?;
+                        self.expect(TokenKind::LParen)?;
+                        let pexpr = self.parse_expression()?;
+                        self.expect(TokenKind::RParen)?;
+                        ps.push((pname, Some(pexpr)));
+                    } else {
+                        // #(parameter W = 8) 形式
+                        let pname = self.parse_identifier()?;
+                        let init = if self.eat(TokenKind::OpAssign) {
+                            Some(self.parse_expression()?)
+                        } else {
+                            None
+                        };
+                        ps.push((pname, init));
+                    }
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen)?;
+                self.arena.alloc_slice(&ps)
+            } else {
+                &[]
+            };
+
+        let ports = if self.eat(TokenKind::LParen) {
             self.parse_port_list()?
         } else {
             &[]
@@ -589,7 +741,13 @@ impl<'a> Parser<'a> {
         }
 
         let items_slice = self.arena.alloc_slice(&items);
-        let decl = AstDecl::Interface { name, ports, items: items_slice, span };
+        let decl = AstDecl::Interface {
+            name,
+            params,
+            ports,
+            items: items_slice,
+            span,
+        };
         Ok(self.alloc_decl(decl))
     }
 
@@ -715,6 +873,10 @@ impl<'a> Parser<'a> {
                 TokenKind::KwInout => {
                     self.advance();
                     PortDirection::Inout
+                }
+                TokenKind::KwClocking => {
+                    self.advance();
+                    PortDirection::Clocking
                 }
                 _ => {
                     let found = self.current_kind();
@@ -1031,63 +1193,84 @@ impl<'a> Parser<'a> {
         let mut items = Vec::new();
         while !self.is(TokenKind::KwEndgenerate) && !self.eof {
             match self.current_kind() {
+                // ========== generate begin ... end ==========
+                TokenKind::KwBegin => {
+                    let body = self.parse_generate_body()?;
+                    let decl = AstDecl::Generate {
+                        items: body,
+                        span: self.current_span(),
+                    };
+                    items.push(AstGenItem::Generate(
+                        self.alloc_decl(decl),
+                        self.current_span(),
+                    ));
+                }
+
                 TokenKind::KwIf => {
                     self.advance();
                     self.expect(TokenKind::LParen)?;
                     let cond = self.parse_expression()?;
                     self.expect(TokenKind::RParen)?;
 
-                    // then 块：遇到 else 或 endgenerate 就停
-                    let then_items = self.parse_generate_items_until(&[
-                        TokenKind::KwElse,
-                        TokenKind::KwEndgenerate,
-                    ])?;
-                    let then_items_slice: &[AstGenItem<'a>] =
-                        self.arena.alloc_slice(&then_items);
-
+                    let then_items = self.parse_generate_body()?;
                     let else_items = if self.eat(TokenKind::KwElse) {
-                        let else_items = self.parse_generate_items_until(&[
-                            TokenKind::KwEndgenerate,
-                        ])?;
-                        let slice: &[AstGenItem<'a>] =
-                            self.arena.alloc_slice(&else_items);
-                        Some(slice)
+                        Some(self.parse_generate_body()?)
                     } else {
                         None
                     };
 
                     items.push(AstGenItem::If {
                         cond,
-                        then_items: then_items_slice,
+                        then_items,
                         else_items,
                         span: self.current_span(),
                     });
                 }
+
+                // ========== KwFor：支持 i = 0（无类型）和 genvar i = 0（有类型）==========
                 TokenKind::KwFor => {
                     let for_span = self.current_span();
                     self.advance(); // consume 'for'
                     self.expect(TokenKind::LParen)?;
 
-                    // init: genvar i = 0
-                    let var_type = self.parse_type()?;
-                    let name = self.parse_identifier()?;
-                    self.expect(TokenKind::OpAssign)?;
-                    let init_val = self.parse_expression()?;
-                    let init = AstGenForInit {
-                        var_type,
-                        name,
-                        init: init_val,
-                        span: self.current_span(),
+                    // init: 判断是有类型(genvar/int)还是无类型(i)
+                    let init = if self.is_type_keyword()
+                        || self.is(TokenKind::KwGenvar)
+                    {
+                        // for (genvar i = 0; ...) 或 for (int i = 0; ...)
+                        let var_type = self.parse_type()?;
+                        let name = self.parse_identifier()?;
+                        self.expect(TokenKind::OpAssign)?;
+                        let init_val = self.parse_expression()?;
+                        AstGenForInit {
+                            var_type,
+                            name,
+                            init: init_val,
+                            span: self.current_span(),
+                        }
+                    } else {
+                        // for (i = 0; ...) — i 已在外部声明为 genvar
+                        let name = self.parse_identifier()?;
+                        self.expect(TokenKind::OpAssign)?;
+                        let init_val = self.parse_expression()?;
+                        let var_type = self.alloc_type(AstType::Logic {
+                            signed: false,
+                            width: None,
+                            span: self.current_span(),
+                        });
+                        AstGenForInit {
+                            var_type,
+                            name,
+                            init: init_val,
+                            span: self.current_span(),
+                        }
                     };
 
                     self.expect(TokenKind::Semicolon)?;
-
-                    // cond: i < 8
                     let cond = self.parse_expression()?;
-
                     self.expect(TokenKind::Semicolon)?;
 
-                    // step: i = i + 1 或 i++
+                    // step: i++ 或 i = i + 1
                     let step_lhs = self.parse_expression()?;
                     let step = if self.eat(TokenKind::OpAssign) {
                         let rhs = self.parse_expression()?;
@@ -1113,8 +1296,6 @@ impl<'a> Parser<'a> {
                     };
 
                     self.expect(TokenKind::RParen)?;
-
-                    // body
                     let body = self.parse_generate_body()?;
 
                     items.push(AstGenItem::For {
@@ -1125,9 +1306,11 @@ impl<'a> Parser<'a> {
                         span: for_span,
                     });
                 }
+
+                // ========== KwCase：保持不变 ==========
                 TokenKind::KwCase => {
                     let case_span = self.current_span();
-                    self.advance(); // consume 'case'
+                    self.advance();
                     self.expect(TokenKind::LParen)?;
                     let expr = self.parse_expression()?;
                     self.expect(TokenKind::RParen)?;
@@ -1135,9 +1318,7 @@ impl<'a> Parser<'a> {
                     let mut case_items = Vec::new();
                     while !self.is(TokenKind::KwEndcase) && !self.eof {
                         if self.eat(TokenKind::KwDefault) {
-                            // default 后面是冒号
                             self.expect(TokenKind::Colon)?;
-                            // body: 单个 generate item 或 begin-end 块
                             let body = self.parse_generate_body()?;
                             let branch = AstGenCaseItem {
                                 patterns: &[],
@@ -1147,14 +1328,11 @@ impl<'a> Parser<'a> {
                             case_items.push(branch);
                         } else {
                             let mut patterns = Vec::new();
-                            // 吃掉 0
                             patterns.push(self.parse_expression()?);
                             while self.eat(TokenKind::Comma) {
                                 patterns.push(self.parse_expression()?);
                             }
-                            // 这里必须是 Colon，不是 Semicolon！
                             self.expect(TokenKind::Colon)?;
-                            // body: 单个 generate item 或 begin-end 块
                             let body = self.parse_generate_body()?;
                             let branch = AstGenCaseItem {
                                 patterns: self.arena.alloc_slice(&patterns),
@@ -1176,6 +1354,8 @@ impl<'a> Parser<'a> {
                         case_span,
                     ));
                 }
+
+                // ========== 兜底 ==========
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstGenItem::Decl(decl, self.current_span()));
@@ -1227,26 +1407,6 @@ impl<'a> Parser<'a> {
             };
             Ok(self.arena.alloc_slice(&[item]))
         }
-    }
-
-    fn parse_generate_items_until(
-        &mut self,
-        stop_tokens: &[TokenKind],
-    ) -> Result<Vec<AstGenItem<'a>>, ParserError> {
-        let mut items = Vec::new();
-        while !self.eof && !stop_tokens.iter().any(|k| self.is(k.clone())) {
-            if let Some(decl) = self.parse_declaration_opt()? {
-                items.push(AstGenItem::Decl(decl, self.current_span()));
-            } else if let Some(stmt) = self.parse_statement_opt()? {
-                items.push(AstGenItem::Stmt(
-                    self.alloc_stmt(stmt),
-                    self.current_span(),
-                ));
-            } else {
-                break;
-            }
-        }
-        Ok(items)
     }
 
     // ========================================================================
@@ -2513,30 +2673,88 @@ impl<'a> Parser<'a> {
             TokenKind::KwBit => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let width = self.parse_range()?;
-                let ty = AstType::Bit { signed, width, span };
-                Ok(self.alloc_type(ty))
+                let mut ty =
+                    self.alloc_type(AstType::Bit { signed, width: None, span });
+                while self.is(TokenKind::LBrack) {
+                    self.expect(TokenKind::LBrack)?;
+                    let msb = self.parse_expression()?;
+                    self.expect(TokenKind::Colon)?;
+                    let lsb = self.parse_expression()?;
+                    self.expect(TokenKind::RBrack)?;
+                    ty = self.alloc_type(AstType::PackedArray {
+                        elem_ty: ty,
+                        msb,
+                        lsb,
+                        span,
+                    });
+                }
+                Ok(ty)
             }
             TokenKind::KwLogic => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let width = self.parse_range()?;
-                let ty = AstType::Logic { signed, width, span };
-                Ok(self.alloc_type(ty))
+                let mut ty = self.alloc_type(AstType::Logic {
+                    signed,
+                    width: None,
+                    span,
+                });
+                while self.is(TokenKind::LBrack) {
+                    self.expect(TokenKind::LBrack)?;
+                    let msb = self.parse_expression()?;
+                    self.expect(TokenKind::Colon)?;
+                    let lsb = self.parse_expression()?;
+                    self.expect(TokenKind::RBrack)?;
+                    ty = self.alloc_type(AstType::PackedArray {
+                        elem_ty: ty,
+                        msb,
+                        lsb,
+                        span,
+                    });
+                }
+                Ok(ty)
             }
             TokenKind::KwReg => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let width = self.parse_range()?;
-                let ty = AstType::Reg { signed, width, span };
-                Ok(self.alloc_type(ty))
+                let mut ty =
+                    self.alloc_type(AstType::Reg { signed, width: None, span });
+                while self.is(TokenKind::LBrack) {
+                    self.expect(TokenKind::LBrack)?;
+                    let msb = self.parse_expression()?;
+                    self.expect(TokenKind::Colon)?;
+                    let lsb = self.parse_expression()?;
+                    self.expect(TokenKind::RBrack)?;
+                    ty = self.alloc_type(AstType::PackedArray {
+                        elem_ty: ty,
+                        msb,
+                        lsb,
+                        span,
+                    });
+                }
+                Ok(ty)
             }
             TokenKind::KwWire => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let width = self.parse_range()?;
-                let ty = AstType::Wire { signed, width, span };
-                Ok(self.alloc_type(ty))
+                let mut ty = self.alloc_type(AstType::Wire {
+                    signed,
+                    width: None,
+                    span,
+                });
+                while self.is(TokenKind::LBrack) {
+                    self.expect(TokenKind::LBrack)?;
+                    let msb = self.parse_expression()?;
+                    self.expect(TokenKind::Colon)?;
+                    let lsb = self.parse_expression()?;
+                    self.expect(TokenKind::RBrack)?;
+                    ty = self.alloc_type(AstType::PackedArray {
+                        elem_ty: ty,
+                        msb,
+                        lsb,
+                        span,
+                    });
+                }
+                Ok(ty)
             }
             TokenKind::KwInt => {
                 self.advance();
@@ -2716,29 +2934,6 @@ impl<'a> Parser<'a> {
                 Ok(self.alloc_type(ty))
             }
         }
-    }
-
-    /// 解析 `[msb:lsb]` 范围，返回 `Some(&'a AstExpr)` 或直接 `None`
-    fn parse_range(&mut self) -> Result<Option<&'a AstExpr<'a>>, ParserError> {
-        if !self.is(TokenKind::LBrack) {
-            return Ok(None);
-        }
-        let lbrack_span = self.bump_span(); // consume `[`，拿到 Span
-        let msb = self.parse_expression()?;
-        self.expect(TokenKind::Colon)?;
-        let lsb = self.parse_expression()?;
-        let rbrack_span = self.bump_span(); // consume `]`，拿到 Span
-
-        // merge 返回 Option<Span>，需要 unwrap 或处理
-        // 同一个文件里 merge 不可能失败，直接 unwrap
-        let range_span = lbrack_span
-            .merge(&rbrack_span)
-            .expect("merge spans from same file should never fail");
-
-        let range = self.arena.alloc(AstRange { msb, lsb, span: range_span });
-
-        // AstExpr::Range 是结构体变体，必须带字段名构造
-        Ok(Some(self.alloc_expr(AstExpr::Range { range, span: range_span })))
     }
 
     // ========================================================================

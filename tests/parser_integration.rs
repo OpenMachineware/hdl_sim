@@ -5,3 +5,21 @@ mod common;
 
 #[path = "parser/basic_test.rs"]
 mod basic_test;
+
+#[path = "parser/test_always_variants.rs"]
+mod always_variants_test;
+
+#[path = "parser/test_clocking_extended.rs"]
+mod clocking_extended_test;
+
+#[path = "parser/test_generate_extended.rs"]
+mod generate_extended_test;
+
+#[path = "parser/test_interface_extended.rs"]
+mod interface_extended_test;
+
+#[path = "parser/test_nested_module.rs"]
+mod nested_module_test;
+
+#[path = "parser/test_typedef_extended.rs"]
+mod typedef_extended_test;
