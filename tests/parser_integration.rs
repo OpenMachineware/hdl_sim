@@ -23,3 +23,9 @@ mod nested_module_test;
 
 #[path = "parser/test_typedef_extended.rs"]
 mod typedef_extended_test;
+
+#[path = "parser/test_virtual.rs"]
+mod virtual_test;
+
+#[path = "parser/test_assert.rs"]
+mod assert_test;

@@ -190,6 +190,39 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
+    // 并发断言 (property)
+    // ========================================================================
+    AssertProperty {
+        expr: &'a AstExpr<'a>,
+        label: Option<SymbolId>,
+        span: Span,
+    },
+    AssumeProperty {
+        expr: &'a AstExpr<'a>,
+        label: Option<SymbolId>,
+        span: Span,
+    },
+    CoverProperty {
+        expr: &'a AstExpr<'a>,
+        label: Option<SymbolId>,
+        span: Span,
+    },
+
+    // ========================================================================
+    // 序列 / 属性定义
+    // ========================================================================
+    Sequence {
+        name: SymbolId,
+        expr: Option<&'a AstExpr<'a>>,
+        span: Span,
+    },
+    Property {
+        name: SymbolId,
+        expr: Option<&'a AstExpr<'a>>,
+        span: Span,
+    },
+
+    // ========================================================================
     // 覆盖率
     // ========================================================================
     Covergroup {
@@ -252,6 +285,11 @@ impl<'a> AstDecl<'a> {
             AstDecl::Assume { span, .. } => *span,
             AstDecl::Cover { span, .. } => *span,
             AstDecl::Restrict { span, .. } => *span,
+            AstDecl::AssertProperty { span, .. } => *span,
+            AstDecl::AssumeProperty { span, .. } => *span,
+            AstDecl::CoverProperty { span, .. } => *span,
+            AstDecl::Sequence { span, .. } => *span,
+            AstDecl::Property { span, .. } => *span,
             AstDecl::Covergroup { span, .. } => *span,
             AstDecl::Generate { span, .. } => *span,
             AstDecl::GenerateIf { span, .. } => *span,

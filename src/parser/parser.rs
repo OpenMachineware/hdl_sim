@@ -1455,6 +1455,8 @@ impl<'a> Parser<'a> {
             | TokenKind::KwAssume
             | TokenKind::KwCover
             | TokenKind::KwRestrict => self.parse_assertion(span).map(Some),
+            TokenKind::KwSequence => self.parse_sequence(span).map(Some),
+            TokenKind::KwProperty => self.parse_property_decl(span).map(Some),
             TokenKind::KwCovergroup => self.parse_covergroup(span).map(Some),
             TokenKind::KwVar => self.parse_var_decl(span).map(Some),
             TokenKind::KwParam | TokenKind::KwParameter => {
@@ -1484,6 +1486,275 @@ impl<'a> Parser<'a> {
             TokenKind::KwLet => self.parse_let(span).map(Some),
             _ => Ok(None),
         }
+    }
+
+    fn parse_assertion(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        let kind = self.current_kind();
+        self.advance(); // 吃掉 assert / assume / cover
+
+        // ===== 并发断言: assert property (...) =====
+        if self.eat(TokenKind::KwProperty) {
+            let label = if self.eat(TokenKind::Colon) {
+                let id = self.parse_identifier()?;
+                Some(id)
+            } else {
+                None
+            };
+
+            let has_parens = self.eat(TokenKind::LParen);
+            // 跳过可选的 @(posedge clk)
+            if self.eat(TokenKind::At) {
+                self.expect(TokenKind::LParen)?;
+                let _ = self.eat(TokenKind::KwPosedge)
+                    || self.eat(TokenKind::KwNegedge);
+                let _ = self.parse_expression()?;
+                self.expect(TokenKind::RParen)?;
+            }
+
+            // 解析蕴含表达式，支持 req |-> ack 或 req |=| ack
+            let mut expr = self.parse_primary_expr()?;
+            while self.is(TokenKind::OpArrow)
+                || self.is(TokenKind::OpImpl)
+                || self.is(TokenKind::OpBitOr)
+            {
+                let op = if self.eat(TokenKind::OpArrow) {
+                    BinaryOp::Implication
+                } else if self.eat(TokenKind::OpImpl) {
+                    BinaryOp::Implication
+                } else if self.eat(TokenKind::OpBitOr) {
+                    // 处理 |-> 或 |=>
+                    if self.eat(TokenKind::OpArrow)
+                        || self.eat(TokenKind::OpImpl)
+                    {
+                        BinaryOp::Implication
+                    } else {
+                        return Err(self.error(
+                            ParserErrorKind::UnexpectedToken {
+                                found: self.current_kind(),
+                            },
+                        ));
+                    }
+                } else {
+                    unreachable!()
+                };
+
+                let right = self.parse_primary_expr()?;
+                expr = self.alloc_expr(AstExpr::BinaryOp {
+                    op,
+                    left: expr,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
+            if has_parens {
+                self.expect(TokenKind::RParen)?;
+            }
+
+            self.expect(TokenKind::Semicolon)?;
+            let decl = match kind {
+                TokenKind::KwAssert => {
+                    AstDecl::AssertProperty { expr, label, span }
+                }
+                TokenKind::KwAssume => {
+                    AstDecl::AssumeProperty { expr, label, span }
+                }
+                TokenKind::KwCover => {
+                    AstDecl::CoverProperty { expr, label, span }
+                }
+                _ => unreachable!(),
+            };
+            return Ok(self.alloc_decl(decl));
+        }
+
+        // ===== 即时断言: assert (a == b); =====
+        let label = if self.eat(TokenKind::Colon) {
+            Some(self.parse_identifier()?)
+        } else {
+            None
+        };
+        let expr = self.parse_expression()?;
+        self.expect(TokenKind::Semicolon)?;
+        let decl = match kind {
+            TokenKind::KwAssert => AstDecl::Assert { expr, label, span },
+            TokenKind::KwAssume => AstDecl::Assume { expr, label, span },
+            TokenKind::KwCover => AstDecl::Cover { expr, label, span },
+            TokenKind::KwRestrict => AstDecl::Restrict { expr, label, span },
+            _ => unreachable!(),
+        };
+        Ok(self.alloc_decl(decl))
+    }
+
+    fn parse_property_decl(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume 'property'
+        let name = self.parse_identifier()?;
+        self.expect(TokenKind::Semicolon)?;
+
+        if self.eat(TokenKind::At) {
+            self.expect(TokenKind::LParen)?;
+            let _ = self.eat(TokenKind::KwPosedge)
+                || self.eat(TokenKind::KwNegedge);
+            let _ = self.parse_expression()?;
+            self.expect(TokenKind::RParen)?;
+        }
+
+        let expr = if !self.is(TokenKind::KwEndproperty) {
+            let mut e = self.parse_primary_expr()?;
+
+            while matches!(
+                self.current_kind(),
+                TokenKind::OpLogicalAnd | TokenKind::OpLogicalOr
+            ) {
+                let op = if self.eat(TokenKind::OpLogicalAnd) {
+                    BinaryOp::LogicalAnd
+                } else if self.eat(TokenKind::OpLogicalOr) {
+                    BinaryOp::LogicalOr
+                } else {
+                    unreachable!()
+                };
+
+                let right = self.parse_primary_expr()?;
+                e = self.alloc_expr(AstExpr::BinaryOp {
+                    op,
+                    left: e,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
+            while self.is(TokenKind::OpArrow)
+                || self.is(TokenKind::OpImpl)
+                || self.is(TokenKind::OpBitOr)
+            {
+                let op = if self.eat(TokenKind::OpArrow) {
+                    BinaryOp::Implication
+                } else if self.eat(TokenKind::OpImpl) {
+                    BinaryOp::Implication
+                } else if self.eat(TokenKind::OpBitOr) {
+                    if self.eat(TokenKind::OpArrow)
+                        || self.eat(TokenKind::OpImpl)
+                    {
+                        BinaryOp::Implication
+                    } else {
+                        return Err(self.error(
+                            ParserErrorKind::UnexpectedToken {
+                                found: self.current_kind(),
+                            },
+                        ));
+                    }
+                } else {
+                    unreachable!()
+                };
+
+                let right = self.parse_primary_expr()?;
+                e = self.alloc_expr(AstExpr::BinaryOp {
+                    op,
+                    left: e,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
+            let _ = self.eat(TokenKind::Semicolon);
+            Some(e)
+        } else {
+            None
+        };
+
+        self.expect(TokenKind::KwEndproperty)?;
+        Ok(self.alloc_decl(AstDecl::Property { name, expr, span }))
+    }
+
+    fn parse_sequence(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume 'sequence'
+        let name = self.parse_identifier()?;
+        self.expect(TokenKind::Semicolon)?;
+
+        if self.eat(TokenKind::At) {
+            self.expect(TokenKind::LParen)?;
+            let _ = self.eat(TokenKind::KwPosedge)
+                || self.eat(TokenKind::KwNegedge);
+            let _ = self.parse_expression()?;
+            self.expect(TokenKind::RParen)?;
+        }
+
+        let expr = if !self.is(TokenKind::KwEndsequence) {
+            // 吃左操作数（可以是 a，也可以是 req）
+            let mut e = self.parse_primary_expr()?;
+
+            // 处理 a && b / a || b 这类逻辑运算
+            while matches!(
+                self.current_kind(),
+                TokenKind::OpLogicalAnd | TokenKind::OpLogicalOr
+            ) {
+                let op = if self.eat(TokenKind::OpLogicalAnd) {
+                    BinaryOp::LogicalAnd
+                } else if self.eat(TokenKind::OpLogicalOr) {
+                    BinaryOp::LogicalOr
+                } else {
+                    unreachable!()
+                };
+
+                let right = self.parse_primary_expr()?;
+                e = self.alloc_expr(AstExpr::BinaryOp {
+                    op,
+                    left: e,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
+            // 处理 req |-> ack 或 req |=| ack
+            while self.is(TokenKind::OpArrow)
+                || self.is(TokenKind::OpImpl)
+                || self.is(TokenKind::OpBitOr)
+            {
+                let op = if self.eat(TokenKind::OpArrow) {
+                    BinaryOp::Implication
+                } else if self.eat(TokenKind::OpImpl) {
+                    BinaryOp::Implication
+                } else if self.eat(TokenKind::OpBitOr) {
+                    if self.eat(TokenKind::OpArrow)
+                        || self.eat(TokenKind::OpImpl)
+                    {
+                        BinaryOp::Implication
+                    } else {
+                        return Err(self.error(
+                            ParserErrorKind::UnexpectedToken {
+                                found: self.current_kind(),
+                            },
+                        ));
+                    }
+                } else {
+                    unreachable!()
+                };
+
+                let right = self.parse_primary_expr()?;
+                e = self.alloc_expr(AstExpr::BinaryOp {
+                    op,
+                    left: e,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
+            let _ = self.eat(TokenKind::Semicolon);
+            Some(e)
+        } else {
+            None
+        };
+
+        self.expect(TokenKind::KwEndsequence)?;
+        Ok(self.alloc_decl(AstDecl::Sequence { name, expr, span }))
     }
 
     fn parse_let(
@@ -1798,33 +2069,6 @@ impl<'a> Parser<'a> {
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
         self.parse_class(false, span)
-    }
-
-    fn parse_assertion(
-        &mut self,
-        span: Span,
-    ) -> Result<&'a AstDecl<'a>, ParserError> {
-        let kind = self.current_kind();
-        self.advance();
-
-        let label = if self.is(TokenKind::Colon) {
-            self.advance();
-            Some(self.parse_identifier()?)
-        } else {
-            None
-        };
-
-        let expr = self.parse_expression()?;
-        self.expect(TokenKind::Semicolon)?;
-
-        let decl = match kind {
-            TokenKind::KwAssert => AstDecl::Assert { expr, label, span },
-            TokenKind::KwAssume => AstDecl::Assume { expr, label, span },
-            TokenKind::KwCover => AstDecl::Cover { expr, label, span },
-            TokenKind::KwRestrict => AstDecl::Restrict { expr, label, span },
-            _ => unreachable!(),
-        };
-        Ok(self.alloc_decl(decl))
     }
 
     fn parse_covergroup(
@@ -3200,7 +3444,8 @@ impl<'a> Parser<'a> {
             KwInside => Some(BinaryOp::Inside),
             KwDist => Some(BinaryOp::Dist),
             KwMatches => Some(BinaryOp::Matches),
-            OpImpl => Some(BinaryOp::Implication),
+            OpImpl => Some(BinaryOp::Implication), // |=>
+            OpArrow => Some(BinaryOp::Implication), // |->
             OpEquiv => Some(BinaryOp::Equivalence),
             _ => None,
         }
