@@ -1986,11 +1986,7 @@ impl<'a> Parser<'a> {
                     self.error(ParserErrorKind::InvalidStatement)
                 })?;
                 let body = self.alloc_stmt(body);
-                Ok(Some(AstStmt::Always {
-                    event: self.arena.alloc(event),
-                    body,
-                    span,
-                }))
+                Ok(Some(AstStmt::Always { event, body, span }))
             }
             TokenKind::KwInitial => {
                 let span = self.current_span();
@@ -2093,7 +2089,7 @@ impl<'a> Parser<'a> {
             .parse_statement_opt()?
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
-        Ok(AstStmt::AlwaysFf { event: self.arena.alloc(event), body, span })
+        Ok(AstStmt::AlwaysFf { event, body, span })
     }
 
     fn parse_always_latch(
@@ -2154,11 +2150,10 @@ impl<'a> Parser<'a> {
 
     fn parse_event_control(
         &mut self,
-        span: Span,
-    ) -> Result<AstEvent<'a>, ParserError> {
-        self.expect(TokenKind::At)?; // 吃掉 @
-        self.expect(TokenKind::LParen)?; // 吃掉 (
-
+        _span: Span,
+    ) -> Result<&'a AstEvent<'a>, ParserError> {
+        self.expect(TokenKind::At)?;
+        self.expect(TokenKind::LParen)?;
         let edge = match self.current_kind() {
             TokenKind::KwPosedge => {
                 self.advance();
@@ -2177,8 +2172,7 @@ impl<'a> Parser<'a> {
 
         let expr = self.parse_expression()?;
         self.expect(TokenKind::RParen)?;
-
-        Ok(AstEvent { edge, expr, span })
+        Ok(self.arena.alloc(AstEvent { edge, expr, span: self.current_span() }))
     }
 
     fn parse_begin(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
