@@ -313,72 +313,11 @@ impl<'a> Parser<'a> {
                             | Some(TokenKind::Hash)
                             | Some(TokenKind::LParen)
                     ) {
-                        // sym 已经是从 current 拿到的，不要 parse_identifier()
-                        let module = sym;
-                        // 消费掉 sub_module，current 前进
                         self.advance();
-                        let mut ps = Vec::new();
-                        if self.eat(TokenKind::Hash) {
-                            self.expect(TokenKind::LParen)?;
-                            loop {
-                                self.expect(TokenKind::Dot)?;
-                                let pname = self.parse_identifier()?;
-                                self.expect(TokenKind::LParen)?;
-                                let pexpr = self.parse_expression()?;
-                                self.expect(TokenKind::RParen)?;
-
-                                ps.push(AstInstanceParam {
-                                    name: pname,
-                                    expr: pexpr,
-                                    span: self.current_span(),
-                                });
-
-                                if !self.eat(TokenKind::Comma) {
-                                    break;
-                                }
-                            }
-                            self.expect(TokenKind::RParen)?;
-                        }
-                        let params = self.arena.alloc_slice(&ps);
-                        let name = self.parse_identifier()?; // 吃 inst
-                        self.expect(TokenKind::LParen)?; // 吃 (
-                        let mut conns = Vec::new();
-                        if !self.is(TokenKind::RParen) {
-                            loop {
-                                self.expect(TokenKind::Dot)?;
-                                let port = self.parse_identifier()?;
-                                self.expect(TokenKind::LParen)?;
-                                let expr = self.parse_expression()?;
-                                self.expect(TokenKind::RParen)?;
-
-                                conns.push(AstPortConnection {
-                                    port,
-                                    expr,
-                                    span: self.current_span(),
-                                });
-
-                                if !self.eat(TokenKind::Comma) {
-                                    break;
-                                }
-                            }
-                        }
-                        self.expect(TokenKind::RParen)?;
-                        self.expect(TokenKind::Semicolon)?;
-
-                        let decl = AstDecl::Instance {
-                            module,
-                            name,
-                            params,
-                            conns: self.arena.alloc_slice(&conns),
-                            span: self.current_span(),
-                        };
-                        items.push(AstModuleItem::Decl(
-                            self.alloc_decl(decl),
-                            self.current_span(),
-                        ));
+                        items.push(self.parse_module_instantiation(sym)?);
                         continue;
                     }
-                    // 不是实例化，走通用逻辑
+                    // 不是实例化 → 走通用逻辑
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstModuleItem::Decl(
                             decl,
@@ -424,6 +363,63 @@ impl<'a> Parser<'a> {
         let items_slice = self.arena.alloc_slice(&items);
         let decl = AstDecl::Module { name, ports, items: items_slice, span };
         Ok(self.alloc_decl(decl))
+    }
+
+    fn parse_module_instantiation(
+        &mut self,
+        module: SymbolId,
+    ) -> Result<AstModuleItem<'a>, ParserError> {
+        let mut ps = Vec::new();
+        if self.eat(TokenKind::Hash) {
+            self.expect(TokenKind::LParen)?;
+            loop {
+                self.expect(TokenKind::Dot)?;
+                let pname = self.parse_identifier()?;
+                self.expect(TokenKind::LParen)?;
+                let pexpr = self.parse_expression()?;
+                self.expect(TokenKind::RParen)?;
+                ps.push(AstInstanceParam {
+                    name: pname,
+                    expr: pexpr,
+                    span: self.current_span(),
+                });
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen)?;
+        }
+        let params = self.arena.alloc_slice(&ps);
+        let name = self.parse_identifier()?;
+        self.expect(TokenKind::LParen)?;
+        let mut conns = Vec::new();
+        if !self.is(TokenKind::RParen) {
+            loop {
+                self.expect(TokenKind::Dot)?;
+                let port = self.parse_identifier()?;
+                self.expect(TokenKind::LParen)?;
+                let expr = self.parse_expression()?;
+                self.expect(TokenKind::RParen)?;
+                conns.push(AstPortConnection {
+                    port,
+                    expr,
+                    span: self.current_span(),
+                });
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        self.expect(TokenKind::RParen)?;
+        self.expect(TokenKind::Semicolon)?;
+        let decl = AstDecl::Instance {
+            module,
+            name,
+            params,
+            conns: self.arena.alloc_slice(&conns),
+            span: self.current_span(),
+        };
+        Ok(AstModuleItem::Decl(self.alloc_decl(decl), self.current_span()))
     }
 
     fn parse_clocking_body(
