@@ -305,17 +305,18 @@ impl<'a> Parser<'a> {
                         span,
                     });
                 }
-                _ => {
-                    if matches!(self.current_kind(), TokenKind::Identifier(_))
-                        && matches!(
-                            self.peek_kind(),
-                            Some(TokenKind::Identifier(_))
-                                | Some(TokenKind::Hash)
-                        )
-                    {
-                        let module = self.parse_identifier()?; // sub_module
-
-                        // 解析参数重载
+                // ========== 显式拦截模块实例化 ==========
+                TokenKind::Identifier(sym) => {
+                    if matches!(
+                        self.peek_kind(),
+                        Some(TokenKind::Identifier(_))
+                            | Some(TokenKind::Hash)
+                            | Some(TokenKind::LParen)
+                    ) {
+                        // sym 已经是从 current 拿到的，不要 parse_identifier()
+                        let module = sym;
+                        // 消费掉 sub_module，current 前进
+                        self.advance();
                         let mut ps = Vec::new();
                         if self.eat(TokenKind::Hash) {
                             self.expect(TokenKind::LParen)?;
@@ -339,10 +340,8 @@ impl<'a> Parser<'a> {
                             self.expect(TokenKind::RParen)?;
                         }
                         let params = self.arena.alloc_slice(&ps);
-
-                        let name = self.parse_identifier()?;
-                        self.expect(TokenKind::LParen)?;
-
+                        let name = self.parse_identifier()?; // 吃 inst
+                        self.expect(TokenKind::LParen)?; // 吃 (
                         let mut conns = Vec::new();
                         if !self.is(TokenKind::RParen) {
                             loop {
@@ -377,11 +376,28 @@ impl<'a> Parser<'a> {
                             self.alloc_decl(decl),
                             self.current_span(),
                         ));
-
-                        continue; // 跳过后面的 declaration/statement 解析
+                        continue;
                     }
-
-                    // ---- 通用逻辑 ----
+                    // 不是实例化，走通用逻辑
+                    if let Some(decl) = self.parse_declaration_opt()? {
+                        items.push(AstModuleItem::Decl(
+                            decl,
+                            self.current_span(),
+                        ));
+                    } else if let Some(stmt) = self.parse_statement_opt()? {
+                        items.push(AstModuleItem::Stmt(
+                            self.alloc_stmt(stmt),
+                            self.current_span(),
+                        ));
+                    } else {
+                        self.errors.push(
+                            self.error(ParserErrorKind::InvalidModuleDecl),
+                        );
+                        self.advance();
+                    }
+                }
+                // ========== 兜底所有其他 token ==========
+                _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstModuleItem::Decl(
                             decl,
