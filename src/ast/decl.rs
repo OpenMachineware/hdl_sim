@@ -67,6 +67,7 @@ pub enum AstDecl<'a> {
     // ========================================================================
     Class {
         name: SymbolId,
+        virtual_: bool,
         extends: Option<SymbolId>,
         implements: &'a [SymbolId],
         params: &'a [AstParam<'a>],

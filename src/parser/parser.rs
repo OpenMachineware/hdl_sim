@@ -189,8 +189,15 @@ impl<'a> Parser<'a> {
                 let package = self.parse_package(span)?;
                 Ok(AstNode::Decl(package, span))
             }
+            TokenKind::KwVirtual => {
+                let span = self.current_span();
+                self.advance(); // 只吃 virtual，留下 class 给 parse_class 吃
+                let class = self.parse_class(true, span)?;
+                Ok(AstNode::Decl(class, span))
+            }
             TokenKind::KwClass => {
-                let class = self.parse_class(span)?;
+                let span = self.current_span();
+                let class = self.parse_class(false, span)?;
                 Ok(AstNode::Decl(class, span))
             }
             TokenKind::KwPrimitive => {
@@ -972,9 +979,11 @@ impl<'a> Parser<'a> {
 
     fn parse_class(
         &mut self,
+        virtual_: bool,
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
-        self.advance();
+        // 明确吃 class
+        self.expect(TokenKind::KwClass)?;
         let name = self.parse_identifier()?;
 
         let extends = if self.eat(TokenKind::KwExtends) {
@@ -1035,6 +1044,7 @@ impl<'a> Parser<'a> {
 
         let decl = AstDecl::Class {
             name,
+            virtual_,
             extends,
             implements: implements_slice,
             params: params_slice,
@@ -1425,7 +1435,16 @@ impl<'a> Parser<'a> {
             TokenKind::KwEnum => self.parse_enum_def(span).map(Some),
             TokenKind::KwPure => self.parse_function(span).map(Some),
             TokenKind::KwExtern => self.parse_function(span).map(Some),
-            TokenKind::KwVirtual => self.parse_function(span).map(Some),
+            TokenKind::KwVirtual => {
+                if matches!(
+                    self.peek_kind(),
+                    Some(TokenKind::KwFunction) | Some(TokenKind::KwTask)
+                ) {
+                    self.parse_function(span).map(Some)
+                } else {
+                    self.parse_var_decl(span).map(Some)
+                }
+            }
             TokenKind::KwFinal => self.parse_function(span).map(Some),
             TokenKind::KwFunction => self.parse_function(span).map(Some),
             TokenKind::KwTask => self.parse_task(span).map(Some),
@@ -1778,7 +1797,7 @@ impl<'a> Parser<'a> {
         &mut self,
         span: Span,
     ) -> Result<&'a AstDecl<'a>, ParserError> {
-        self.parse_class(span)
+        self.parse_class(false, span)
     }
 
     fn parse_assertion(
@@ -2927,6 +2946,12 @@ impl<'a> Parser<'a> {
                     span,
                 };
                 Ok(self.alloc_type(ty))
+            }
+            TokenKind::KwVirtual => {
+                self.advance(); // consume 'virtual'
+                // 后面跟的是 interface 名（或 class 名，但 virtual class 是声明修饰，这里是类型）
+                let name = self.parse_identifier()?;
+                Ok(self.alloc_type(AstType::VirtualInterface { name, span }))
             }
             _ => {
                 let name = self.parse_identifier()?;

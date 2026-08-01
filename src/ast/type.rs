@@ -144,6 +144,14 @@ pub enum AstType<'a> {
     },
 
     // ========================================================================
+    // virtual interface 类型，如 virtual my_if
+    // ========================================================================
+    VirtualInterface {
+        name: SymbolId,
+        span: Span,
+    },
+
+    // ========================================================================
     // 用户自定义类型引用
     // ========================================================================
     Named {
@@ -198,6 +206,7 @@ impl<'a> AstType<'a> {
             AstType::Struct { span, .. } => *span,
             AstType::Union { span, .. } => *span,
             AstType::Enum { span, .. } => *span,
+            AstType::VirtualInterface { span, .. } => *span,
             AstType::Named { span, .. } => *span,
             AstType::TypeParam { span, .. } => *span,
             AstType::Placeholder { span, .. } => *span,
