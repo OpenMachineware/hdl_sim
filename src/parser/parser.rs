@@ -1909,20 +1909,23 @@ impl<'a> Parser<'a> {
 
         let ty = self.parse_type()?;
         let mut names = Vec::new();
-        names.push(self.parse_identifier()?);
-        while self.eat(TokenKind::Comma) {
-            names.push(self.parse_identifier()?);
+        loop {
+            let name = self.parse_identifier()?;
+            let init = if self.eat(TokenKind::OpAssign) {
+                Some(self.parse_expression()?)
+            } else {
+                None
+            };
+            names.push((name, init));
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
         }
-        let init = if self.eat(TokenKind::OpAssign) {
-            Some(self.parse_expression()?)
-        } else {
-            None
-        };
-
         self.expect(TokenKind::Semicolon)?;
+
         let names_slice = self.arena.alloc_slice(&names);
-        let decl =
-            AstDecl::Var { names: names_slice, ty, init, rand_modifier, span };
+        let decl = AstDecl::Var { names: names_slice, ty, rand_modifier, span };
+
         Ok(self.alloc_decl(decl))
     }
 
@@ -2980,29 +2983,20 @@ impl<'a> Parser<'a> {
             });
         }
 
-        // 后缀索引: a[3], a[3][2]（多维数组）
         while self.eat(TokenKind::LBrack) {
             let msb = self.parse_expression()?;
             if self.eat(TokenKind::Colon) {
-                // 范围选取: a[3:0]
+                // 范围选取: a[3:0] → PartSelect
                 let lsb = self.parse_expression()?;
                 self.expect(TokenKind::RBrack)?;
-                let range = self.arena.alloc(AstRange {
+                left = self.alloc_expr(AstExpr::PartSelect {
+                    array: left,
                     msb,
                     lsb,
                     span: self.current_span(),
                 });
-                let idx = self.alloc_expr(AstExpr::Range {
-                    range,
-                    span: self.current_span(),
-                });
-                left = self.alloc_expr(AstExpr::Index {
-                    array: left,
-                    index: idx,
-                    span: self.current_span(),
-                });
             } else {
-                // 单比特选取: a[3]
+                // 单比特选取: a[3] → Index
                 self.expect(TokenKind::RBrack)?;
                 left = self.alloc_expr(AstExpr::Index {
                     array: left,

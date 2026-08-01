@@ -128,9 +128,8 @@ pub enum AstDecl<'a> {
     // 变量 / 端口 / 参数
     // ========================================================================
     Var {
-        names: &'a [SymbolId],
+        names: &'a [(SymbolId, Option<&'a AstExpr<'a>>)],
         ty: &'a AstType<'a>,
-        init: Option<&'a AstExpr<'a>>,
         rand_modifier: RandModifier,
         span: Span,
     },

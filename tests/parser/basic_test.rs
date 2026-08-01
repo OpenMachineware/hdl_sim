@@ -95,6 +95,32 @@ fn test_localparam_used_in_width() {
     });
 }
 
+#[test]
+fn test_multi_var_decl_with_init() {
+    let src = r#"
+    module m;
+        logic a = 1'b0, b;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
+#[test]
+fn test_multi_var_decl_all_init() {
+    let src = r#"
+    module m;
+        logic a = 1'b0, b = 1'b1;
+    endmodule
+    "#;
+    with_parser_simple(src, |units, errors| {
+        assert_no_errors(&errors);
+        assert_node_count(&units, 1);
+    });
+}
+
 // ==================== 连续赋值 ====================
 
 #[test]
