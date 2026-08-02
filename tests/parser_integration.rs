@@ -38,3 +38,6 @@ mod bind_test;
 
 #[path = "parser/test_delay.rs"]
 mod delay_test;
+
+#[path = "parser/test_constraint.rs"]
+mod constraint_test;

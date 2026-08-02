@@ -202,8 +202,18 @@ pub enum AstExpr<'a> {
         fields: &'a [AstStructLiteralField<'a>],
         span: Span,
     },
+
+    // ========================================================================
+    // constraint
+    // ========================================================================
     Range {
         range: &'a AstRange<'a>,
+        span: Span,
+    },
+    // dist 里的单项: value := weight 或 value :/ weight
+    DistItem {
+        value: &'a AstExpr<'a>,
+        weight: Option<&'a AstExpr<'a>>, // := w 有，否则 None
         span: Span,
     },
 }
@@ -239,6 +249,7 @@ impl<'a> AstExpr<'a> {
             AstExpr::ArrayLiteral { span, .. } => *span,
             AstExpr::StructLiteral { span, .. } => *span,
             AstExpr::Range { span, .. } => *span,
+            AstExpr::DistItem { span, .. } => *span,
         }
     }
 }

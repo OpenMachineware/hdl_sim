@@ -2058,17 +2058,239 @@ impl<'a> Parser<'a> {
 
         let mut body = Vec::new();
         while !self.is(TokenKind::RBrace) && !self.eof {
-            body.push(self.parse_expression()?); // data > 0
+            let expr = self.parse_constraint_expr()?; // data > 0
             self.expect(TokenKind::Semicolon)?; // 分号结尾
+            body.push(expr);
         }
-        self.expect(TokenKind::RBrace)?;
 
-        let decl = AstDecl::Constraint {
+        self.expect(TokenKind::RBrace)?;
+        Ok(self.alloc_decl(AstDecl::Constraint {
             name,
             body: self.arena.alloc_slice(&body),
             span,
+        }))
+    }
+
+    /// 解析一条约束表达式，支持:
+    ///   expr
+    ///   expr inside { range_list }
+    ///   expr dist { dist_list }
+    ///   expr -> expr          (implication, 如 soft x < 5 -> y > 0;)
+    ///   !expr / expr && expr / expr || expr
+    fn parse_constraint_expr(
+        &mut self,
+    ) -> Result<&'a AstExpr<'a>, ParserError> {
+        // 一元 !
+        if self.eat(TokenKind::OpLogicalNot) {
+            let sub = self.parse_constraint_expr()?;
+            return Ok(self.alloc_expr(AstExpr::UnaryOp {
+                op: UnaryOp::LogicalNot,
+                operand: sub,
+                span: self.current_span(),
+            }));
+        }
+
+        // 解析基础操作数（支持括号包裹）
+        let mut left = if self.is(TokenKind::LParen) {
+            self.advance();
+            let expr = self.parse_constraint_expr()?;
+            self.expect(TokenKind::RParen)?;
+            expr
+        } else {
+            self.parse_primary_expr()?
         };
-        Ok(self.alloc_decl(decl))
+
+        // 关系运算符: ==  !=  <  >  <=  >=
+        while matches!(
+            self.current_kind(),
+            TokenKind::OpEq
+                | TokenKind::OpNeq
+                | TokenKind::OpLt
+                | TokenKind::OpGt
+                | TokenKind::OpLe
+                | TokenKind::OpGe
+        ) {
+            let op = if self.eat(TokenKind::OpEq) {
+                BinaryOp::Eq
+            } else if self.eat(TokenKind::OpNeq) {
+                BinaryOp::Neq
+            } else if self.eat(TokenKind::OpLt) {
+                BinaryOp::Lt
+            } else if self.eat(TokenKind::OpGt) {
+                BinaryOp::Gt
+            } else if self.eat(TokenKind::OpLe) {
+                BinaryOp::Le
+            } else {
+                BinaryOp::Ge
+            };
+            let right = if self.is(TokenKind::LParen) {
+                self.advance();
+                let e = self.parse_constraint_expr()?;
+                self.expect(TokenKind::RParen)?;
+                e
+            } else {
+                self.parse_primary_expr()?
+            };
+            left = self.alloc_expr(AstExpr::BinaryOp {
+                op,
+                left,
+                right,
+                span: self.current_span(),
+            });
+        }
+
+        // 蕴含 ->
+        if self.eat(TokenKind::OpImpl) || self.eat(TokenKind::OpArrow) {
+            let right = self.parse_constraint_expr()?;
+            return Ok(self.alloc_expr(AstExpr::BinaryOp {
+                op: BinaryOp::Implication,
+                left,
+                right,
+                span: self.current_span(),
+            }));
+        }
+
+        // inside
+        if self.eat(TokenKind::KwInside) {
+            self.expect(TokenKind::LBrace)?;
+            let mut items = Vec::new();
+            while !self.is(TokenKind::RBrace) && !self.eof {
+                // 显式范围 [lo:hi]
+                if self.eat(TokenKind::LBrack) {
+                    let lo = self.parse_expression()?;
+                    self.expect(TokenKind::Colon)?;
+                    let hi = self.parse_expression()?;
+                    self.expect(TokenKind::RBrack)?;
+                    let range = self.arena.alloc(AstRange {
+                        msb: lo,
+                        lsb: hi,
+                        span: self.current_span(),
+                    });
+                    items.push(self.alloc_expr(AstExpr::Range {
+                        range,
+                        span: self.current_span(),
+                    }));
+                } else {
+                    let val = self.parse_expression()?;
+                    items.push(val);
+                }
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBrace)?;
+            return Ok(self.alloc_expr(AstExpr::BinaryOp {
+                op: BinaryOp::Inside,
+                left,
+                right: self.alloc_expr(AstExpr::Concatenate {
+                    elems: self.arena.alloc_slice(&items),
+                    span: self.current_span(),
+                }),
+                span: self.current_span(),
+            }));
+        }
+
+        // dist
+        if self.eat(TokenKind::KwDist) {
+            self.expect(TokenKind::LBrace)?;
+            let mut items = Vec::new();
+            while !self.is(TokenKind::RBrace) && !self.eof {
+                // dist 里也可能有 [lo:hi]
+                if self.eat(TokenKind::LBrack) {
+                    let lo = self.parse_expression()?;
+                    self.expect(TokenKind::Colon)?;
+                    let hi = self.parse_expression()?;
+                    self.expect(TokenKind::RBrack)?;
+                    let range = self.arena.alloc(AstRange {
+                        msb: lo,
+                        lsb: hi,
+                        span: self.current_span(),
+                    });
+                    let range_expr = self.alloc_expr(AstExpr::Range {
+                        range,
+                        span: self.current_span(),
+                    });
+                    // 检查后面的权重: := w 或 :/ w
+                    let weight = if self.eat(TokenKind::Colon) {
+                        if self.eat(TokenKind::OpAssign) {
+                            Some(self.parse_expression()?)
+                        } else if self.eat(TokenKind::OpSlash) {
+                            Some(self.parse_expression()?)
+                        } else {
+                            return Err(self.error(
+                                ParserErrorKind::UnexpectedToken {
+                                    found: self.current_kind(),
+                                },
+                            ));
+                        }
+                    } else {
+                        None
+                    };
+                    items.push(self.alloc_expr(AstExpr::DistItem {
+                        value: range_expr,
+                        weight,
+                        span: self.current_span(),
+                    }));
+                } else {
+                    // 原有的普通 value 解析逻辑（不动）
+                    let value = self.parse_expression()?;
+                    let weight = if self.eat(TokenKind::Colon) {
+                        if self.eat(TokenKind::OpAssign) {
+                            Some(self.parse_expression()?)
+                        } else if self.eat(TokenKind::OpSlash) {
+                            Some(self.parse_expression()?)
+                        } else {
+                            return Err(self.error(
+                                ParserErrorKind::UnexpectedToken {
+                                    found: self.current_kind(),
+                                },
+                            ));
+                        }
+                    } else {
+                        None
+                    };
+                    items.push(self.alloc_expr(AstExpr::DistItem {
+                        value,
+                        weight,
+                        span: self.current_span(),
+                    }));
+                }
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBrace)?;
+            return Ok(self.alloc_expr(AstExpr::BinaryOp {
+                op: BinaryOp::Dist,
+                left,
+                right: self.alloc_expr(AstExpr::Concatenate {
+                    elems: self.arena.alloc_slice(&items),
+                    span: self.current_span(),
+                }),
+                span: self.current_span(),
+            }));
+        }
+
+        // 逻辑与/或
+        while matches!(
+            self.current_kind(),
+            TokenKind::OpLogicalAnd | TokenKind::OpLogicalOr
+        ) {
+            let op = if self.eat(TokenKind::OpLogicalAnd) {
+                BinaryOp::LogicalAnd
+            } else {
+                BinaryOp::LogicalOr
+            };
+            let right = self.parse_constraint_expr()?;
+            left = self.alloc_expr(AstExpr::BinaryOp {
+                op,
+                left,
+                right,
+                span: self.current_span(),
+            });
+        }
+
+        Ok(left)
     }
 
     fn parse_import(
