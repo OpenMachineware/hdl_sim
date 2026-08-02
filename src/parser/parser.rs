@@ -1665,8 +1665,7 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RParen)?;
             }
 
-            // 解析蕴含表达式，支持 req |-> ack 或 req |=| ack
-            // 处理一元前缀: !rst, ~rst, &rst 等
+            // 一元前缀
             let mut expr = if self.eat(TokenKind::OpLogicalNot) {
                 let sub = self.parse_primary_expr()?;
                 self.alloc_expr(AstExpr::UnaryOp {
@@ -1691,6 +1690,42 @@ impl<'a> Parser<'a> {
             } else {
                 self.parse_primary_expr()?
             };
+
+            // ## 延迟: req ##1 ack
+            while self.is(TokenKind::OpDelay) {
+                self.advance(); // 吃掉 ##
+                let delay = self.parse_primary_expr()?; // 吃掉 1
+                let right = self.parse_primary_expr()?; // 吃掉 b
+                expr = self.alloc_expr(AstExpr::SeqDelay {
+                    left: expr,
+                    delay,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
+            // && / ||
+            while matches!(
+                self.current_kind(),
+                TokenKind::OpLogicalAnd | TokenKind::OpLogicalOr
+            ) {
+                let op = if self.eat(TokenKind::OpLogicalAnd) {
+                    BinaryOp::LogicalAnd
+                } else if self.eat(TokenKind::OpLogicalOr) {
+                    BinaryOp::LogicalOr
+                } else {
+                    unreachable!()
+                };
+                let right = self.parse_primary_expr()?;
+                expr = self.alloc_expr(AstExpr::BinaryOp {
+                    op,
+                    left: expr,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
+            // |-> / |=>
             while self.is(TokenKind::OpArrow)
                 || self.is(TokenKind::OpImpl)
                 || self.is(TokenKind::OpBitOr)
@@ -1805,6 +1840,18 @@ impl<'a> Parser<'a> {
                 self.parse_primary_expr()?
             };
 
+            while self.is(TokenKind::OpDelay) {
+                self.advance();
+                let delay = self.parse_primary_expr()?;
+                let right = self.parse_primary_expr()?;
+                e = self.alloc_expr(AstExpr::SeqDelay {
+                    left: e,
+                    delay,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
             while matches!(
                 self.current_kind(),
                 TokenKind::OpLogicalAnd | TokenKind::OpLogicalOr
@@ -1886,7 +1933,6 @@ impl<'a> Parser<'a> {
         }
 
         let expr = if !self.is(TokenKind::KwEndsequence) {
-            // 吃左操作数（可以是 a，也可以是 req）
             let mut e = if self.eat(TokenKind::OpLogicalNot) {
                 let sub = self.parse_primary_expr()?;
                 self.alloc_expr(AstExpr::UnaryOp {
@@ -1912,7 +1958,18 @@ impl<'a> Parser<'a> {
                 self.parse_primary_expr()?
             };
 
-            // 处理 a && b / a || b 这类逻辑运算
+            while self.is(TokenKind::OpDelay) {
+                self.advance();
+                let delay = self.parse_primary_expr()?;
+                let right = self.parse_primary_expr()?;
+                e = self.alloc_expr(AstExpr::SeqDelay {
+                    left: e,
+                    delay,
+                    right,
+                    span: self.current_span(),
+                });
+            }
+
             while matches!(
                 self.current_kind(),
                 TokenKind::OpLogicalAnd | TokenKind::OpLogicalOr

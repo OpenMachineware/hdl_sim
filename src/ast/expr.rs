@@ -69,6 +69,16 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
+    // 序列延迟: a ##1 b
+    // ========================================================================
+    SeqDelay {
+        left: &'a AstExpr<'a>,
+        delay: &'a AstExpr<'a>,
+        right: &'a AstExpr<'a>,
+        span: Span,
+    },
+
+    // ========================================================================
     // 条件运算 ( ? : )
     // ========================================================================
     Conditional {
@@ -210,6 +220,7 @@ impl<'a> AstExpr<'a> {
             AstExpr::UnaryOp { span, .. } => *span,
             AstExpr::PostIncrement { span, .. } => *span,
             AstExpr::BinaryOp { span, .. } => *span,
+            AstExpr::SeqDelay { span, .. } => *span,
             AstExpr::Conditional { span, .. } => *span,
             AstExpr::MemberAccess { span, .. } => *span,
             AstExpr::Index { span, .. } => *span,

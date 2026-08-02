@@ -313,6 +313,7 @@ pub enum TokenKind {
     OpStreamLsh,   // <<  (streaming)
     OpStreamRsh,   // >>  (streaming)
     OpConditional, // ?:
+    OpDelay,       // ##
 
     // ----- 增量运算符 -----
     OpIncrement,  // ++

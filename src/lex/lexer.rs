@@ -1002,6 +1002,9 @@ impl Lexer {
                     // 前面已经有了，这里只是逻辑占位
                     // ('=', Some('=')) => (TokenKind::OpEq, 2),
 
+                    // 延时
+                    ('#', Some('#')) => (TokenKind::OpDelay, 2),
+
                     // 递增/递减
                     ('+', Some('+')) => (TokenKind::OpIncrement, 2),
                     ('-', Some('-')) => (TokenKind::OpDecrement, 2),

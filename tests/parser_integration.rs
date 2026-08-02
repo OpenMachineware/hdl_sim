@@ -35,3 +35,6 @@ mod dpi_test;
 
 #[path = "parser/test_bind.rs"]
 mod bind_test;
+
+#[path = "parser/test_delay.rs"]
+mod delay_test;
