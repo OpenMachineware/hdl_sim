@@ -41,6 +41,7 @@ impl Lexer {
         map.insert("config".to_string(), KwConfig);
         map.insert("endconfig".to_string(), KwEndconfig);
         map.insert("cell".to_string(), KwCell);
+        map.insert("bind".to_string(), KwBind);
 
         // ----- 数据类型 -----
         map.insert("bit".to_string(), KwBit);

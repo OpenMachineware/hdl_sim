@@ -62,6 +62,15 @@ pub enum AstDecl<'a> {
         span: Span,
     },
 
+    Bind {
+        target: SymbolId,   // 被绑定的模块/实例名
+        module: SymbolId,   // 要绑进去的模块名
+        instance: SymbolId, // 绑定实例名
+        params: &'a [AstInstanceParam<'a>],
+        conns: &'a [AstPortConnection<'a>],
+        span: Span,
+    },
+
     // ========================================================================
     // 类
     // ========================================================================
@@ -288,6 +297,7 @@ impl<'a> AstDecl<'a> {
             AstDecl::Config { span, .. } => *span,
             AstDecl::Instance { span, .. } => *span,
             AstDecl::Import { span, .. } => *span,
+            AstDecl::Bind { span, .. } => *span,
             AstDecl::Class { span, .. } => *span,
             AstDecl::Function { span, .. } => *span,
             AstDecl::Task { span, .. } => *span,

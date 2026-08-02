@@ -32,3 +32,6 @@ mod assert_test;
 
 #[path = "parser/test_dpi.rs"]
 mod dpi_test;
+
+#[path = "parser/test_bind.rs"]
+mod bind_test;

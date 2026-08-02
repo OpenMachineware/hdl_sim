@@ -53,6 +53,7 @@ pub enum TokenKind {
     KwConfig,
     KwEndconfig,
     KwCell,
+    KwBind, // bind
 
     // ----- 数据类型关键字 -----
     KwBit,

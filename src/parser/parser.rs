@@ -208,6 +208,10 @@ impl<'a> Parser<'a> {
                 let config = self.parse_config(span)?;
                 Ok(AstNode::Decl(config, span))
             }
+            TokenKind::KwBind => {
+                let bind = self.parse_bind(span)?;
+                Ok(AstNode::Decl(bind, span))
+            }
             _ => {
                 let found = self.current_kind();
                 Err(self.error(ParserErrorKind::UnexpectedToken { found }))
@@ -1459,6 +1463,7 @@ impl<'a> Parser<'a> {
                 }
             }
             TokenKind::KwExport => self.parse_dpi_export(span).map(Some),
+            TokenKind::KwBind => self.parse_bind(span).map(Some),
             TokenKind::KwAssert
             | TokenKind::KwAssume
             | TokenKind::KwCover
@@ -1494,6 +1499,69 @@ impl<'a> Parser<'a> {
             TokenKind::KwLet => self.parse_let(span).map(Some),
             _ => Ok(None),
         }
+    }
+
+    fn parse_bind(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume 'bind'
+        let target = self.parse_identifier()?; // DUT 模块/实例名
+        let module = self.parse_identifier()?; // 要绑的模块名
+        let instance = self.parse_identifier()?; // 绑定实例名
+
+        // 可选参数: #(.W(8))
+        let mut params = Vec::new();
+        if self.eat(TokenKind::Hash) {
+            self.expect(TokenKind::LParen)?;
+            while !self.is(TokenKind::RParen) && !self.eof {
+                self.expect(TokenKind::Dot)?;
+                let pname = self.parse_identifier()?;
+                self.expect(TokenKind::LParen)?;
+                let pexpr = self.parse_expression()?;
+                self.expect(TokenKind::RParen)?;
+                params.push(AstInstanceParam {
+                    name: pname,
+                    expr: pexpr,
+                    span: self.current_span(),
+                });
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen)?;
+        }
+
+        // 端口连接: (.clk(clk), .rst(rst))
+        let mut conns = Vec::new();
+        if self.eat(TokenKind::LParen) {
+            while !self.is(TokenKind::RParen) && !self.eof {
+                self.expect(TokenKind::Dot)?;
+                let port = self.parse_identifier()?;
+                self.expect(TokenKind::LParen)?;
+                let expr = self.parse_expression()?;
+                self.expect(TokenKind::RParen)?;
+                conns.push(AstPortConnection {
+                    port,
+                    expr,
+                    span: self.current_span(),
+                });
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen)?;
+        }
+        self.expect(TokenKind::Semicolon)?;
+
+        Ok(self.alloc_decl(AstDecl::Bind {
+            target,
+            module,
+            instance,
+            params: self.arena.alloc_slice(&params),
+            conns: self.arena.alloc_slice(&conns),
+            span,
+        }))
     }
 
     fn parse_dpi_import(
@@ -1598,7 +1666,31 @@ impl<'a> Parser<'a> {
             }
 
             // 解析蕴含表达式，支持 req |-> ack 或 req |=| ack
-            let mut expr = self.parse_primary_expr()?;
+            // 处理一元前缀: !rst, ~rst, &rst 等
+            let mut expr = if self.eat(TokenKind::OpLogicalNot) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::LogicalNot,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else if self.eat(TokenKind::OpBitNot) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::BitNot,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else if self.eat(TokenKind::OpBitAnd) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::ReductionAnd,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else {
+                self.parse_primary_expr()?
+            };
             while self.is(TokenKind::OpArrow)
                 || self.is(TokenKind::OpImpl)
                 || self.is(TokenKind::OpBitOr)
@@ -1688,7 +1780,30 @@ impl<'a> Parser<'a> {
         }
 
         let expr = if !self.is(TokenKind::KwEndproperty) {
-            let mut e = self.parse_primary_expr()?;
+            let mut e = if self.eat(TokenKind::OpLogicalNot) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::LogicalNot,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else if self.eat(TokenKind::OpBitNot) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::BitNot,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else if self.eat(TokenKind::OpBitAnd) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::ReductionAnd,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else {
+                self.parse_primary_expr()?
+            };
 
             while matches!(
                 self.current_kind(),
@@ -1772,7 +1887,30 @@ impl<'a> Parser<'a> {
 
         let expr = if !self.is(TokenKind::KwEndsequence) {
             // 吃左操作数（可以是 a，也可以是 req）
-            let mut e = self.parse_primary_expr()?;
+            let mut e = if self.eat(TokenKind::OpLogicalNot) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::LogicalNot,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else if self.eat(TokenKind::OpBitNot) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::BitNot,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else if self.eat(TokenKind::OpBitAnd) {
+                let sub = self.parse_primary_expr()?;
+                self.alloc_expr(AstExpr::UnaryOp {
+                    op: UnaryOp::ReductionAnd,
+                    operand: sub,
+                    span: self.current_span(),
+                })
+            } else {
+                self.parse_primary_expr()?
+            };
 
             // 处理 a && b / a || b 这类逻辑运算
             while matches!(

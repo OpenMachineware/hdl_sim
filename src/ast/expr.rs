@@ -248,6 +248,9 @@ pub enum UnaryOp {
     BitNor,     // ~|
     BitXor,     // ^ (reduction)
     BitXnor,    // ~^ 或 ^~
+    ReductionAnd,
+    ReductionOr,
+    ReductionXor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
