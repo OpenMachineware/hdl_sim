@@ -1450,7 +1450,15 @@ impl<'a> Parser<'a> {
             TokenKind::KwTask => self.parse_task(span).map(Some),
             TokenKind::KwClass => self.parse_class_decl(span).map(Some),
             TokenKind::KwInterface => self.parse_interface(span).map(Some),
-            TokenKind::KwImport => self.parse_import(span).map(Some),
+            TokenKind::KwImport => {
+                if matches!(self.peek_kind(), Some(TokenKind::StringLiteral(_)))
+                {
+                    self.parse_dpi_import(span).map(Some)
+                } else {
+                    self.parse_import(span).map(Some)
+                }
+            }
+            TokenKind::KwExport => self.parse_dpi_export(span).map(Some),
             TokenKind::KwAssert
             | TokenKind::KwAssume
             | TokenKind::KwCover
@@ -1486,6 +1494,81 @@ impl<'a> Parser<'a> {
             TokenKind::KwLet => self.parse_let(span).map(Some),
             _ => Ok(None),
         }
+    }
+
+    fn parse_dpi_import(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume 'import'
+        let spec = if let TokenKind::StringLiteral(sym) = self.current_kind() {
+            self.advance();
+            sym
+        } else {
+            return Err(self.error(ParserErrorKind::UnexpectedToken {
+                found: self.current_kind(),
+            }));
+        };
+        // TODO: 以后 TokenKind 加了 KwContext 就在这里 self.eat(KwContext)
+        let pure = self.eat(TokenKind::KwPure);
+        let is_task = if self.eat(TokenKind::KwTask) {
+            true
+        } else if self.eat(TokenKind::KwFunction) {
+            false
+        } else {
+            return Err(self.error(ParserErrorKind::UnexpectedToken {
+                found: self.current_kind(),
+            }));
+        };
+        let return_ty = if is_task { None } else { Some(self.parse_type()?) };
+        let name = self.parse_identifier()?;
+        let mut params = Vec::new();
+        if self.eat(TokenKind::LParen) {
+            while !self.is(TokenKind::RParen) && !self.eof {
+                params.push(self.parse_param_decl()?);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen)?;
+        }
+        self.expect(TokenKind::Semicolon)?;
+        let params_slice = self.arena.alloc_slice(&params);
+        Ok(self.alloc_decl(AstDecl::DpiImport {
+            spec,
+            context_: false,
+            pure,
+            is_task,
+            return_ty,
+            name,
+            params: params_slice,
+            span,
+        }))
+    }
+
+    fn parse_dpi_export(
+        &mut self,
+        span: Span,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume 'export'
+        let spec = if let TokenKind::StringLiteral(sym) = self.current_kind() {
+            self.advance();
+            sym
+        } else {
+            return Err(self.error(ParserErrorKind::UnexpectedToken {
+                found: self.current_kind(),
+            }));
+        };
+        // 跳过可选的 'function' / 'task' 关键字
+        let _ = self.eat(TokenKind::KwFunction) || self.eat(TokenKind::KwTask);
+        let name = self.parse_identifier()?;
+        let alias = if self.eat(TokenKind::OpAssign) {
+            Some(self.parse_identifier()?)
+        } else {
+            None
+        };
+        self.expect(TokenKind::Semicolon)?;
+        Ok(self.alloc_decl(AstDecl::DpiExport { spec, name, alias, span }))
     }
 
     fn parse_assertion(

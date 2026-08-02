@@ -29,3 +29,6 @@ mod virtual_test;
 
 #[path = "parser/test_assert.rs"]
 mod assert_test;
+
+#[path = "parser/test_dpi.rs"]
+mod dpi_test;

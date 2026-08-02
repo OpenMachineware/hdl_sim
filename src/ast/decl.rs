@@ -5,7 +5,7 @@ use crate::ast::stmt::{AstGenCaseItem, AstStmt};
 use crate::ast::r#type::{
     AstEnumValue, AstStructField, AstType, AstUnionField,
 };
-use crate::base::{Span, SymbolId};
+use crate::base::{Span, StringId, SymbolId};
 use crate::lex::token::TimeValue;
 
 /// 声明节点（带生命周期，在 Arena 中分配）
@@ -223,6 +223,26 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
+    // DPI (Direct Programming Interface)
+    // ========================================================================
+    DpiImport {
+        spec: StringId, // "DPI-C" 字符串字面量的 symbol
+        context_: bool, // context 修饰符（暂时 false，以后加 KwContext 再开）
+        pure: bool,     // pure 修饰符
+        is_task: bool,  // true = task, false = function
+        return_ty: Option<&'a AstType<'a>>, // task 为 None
+        name: SymbolId,
+        params: &'a [AstParam<'a>],
+        span: Span,
+    },
+    DpiExport {
+        spec: StringId,          // "DPI-C"
+        name: SymbolId,          // SV 侧名字
+        alias: Option<SymbolId>, // C 侧别名（export "DPI-C" foo = bar;）
+        span: Span,
+    },
+
+    // ========================================================================
     // 覆盖率
     // ========================================================================
     Covergroup {
@@ -290,6 +310,8 @@ impl<'a> AstDecl<'a> {
             AstDecl::CoverProperty { span, .. } => *span,
             AstDecl::Sequence { span, .. } => *span,
             AstDecl::Property { span, .. } => *span,
+            AstDecl::DpiImport { span, .. } => *span,
+            AstDecl::DpiExport { span, .. } => *span,
             AstDecl::Covergroup { span, .. } => *span,
             AstDecl::Generate { span, .. } => *span,
             AstDecl::GenerateIf { span, .. } => *span,
