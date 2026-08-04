@@ -25,5 +25,6 @@ pub use stmt::{
     AssignOp, AstCaseItem, AstGenCaseItem, AstStmt, DisableTarget, JoinType,
 };
 pub use r#type::{
-    AstArrayRange, AstEnumValue, AstStructField, AstType, AstUnionField,
+    AstArrayRange, AstEnumValue, AstStructField, AstType, AstTypeKind,
+    AstUnionField,
 };

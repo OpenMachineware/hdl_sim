@@ -357,7 +357,7 @@ impl<'a> TypePool<'a> {
     // 类型驻留（唯一入口）
     // ------------------------------------------------------------------------
 
-    fn intern_type(&mut self, ty: SvType) -> TypeId {
+    pub fn intern_type(&mut self, ty: SvType) -> TypeId {
         if let Some(&id) = self.type_to_id.get(&ty) {
             return id;
         }
@@ -524,6 +524,39 @@ impl<'a> TypePool<'a> {
 
     pub fn num_types(&self) -> usize {
         self.types.len()
+    }
+
+    pub fn time(&self) -> TypeId {
+        self.builtin(BuiltinType::Time)
+    }
+
+    pub fn shortreal(&self) -> TypeId {
+        self.builtin(BuiltinType::ShortReal)
+    }
+
+    pub fn chandle(&self) -> TypeId {
+        self.builtin(BuiltinType::Chandle)
+    }
+
+    pub fn event(&self) -> TypeId {
+        self.builtin(BuiltinType::Event)
+    }
+
+    pub fn mailbox(&self) -> TypeId {
+        self.builtin(BuiltinType::Mailbox)
+    }
+
+    pub fn semaphore(&self) -> TypeId {
+        self.builtin(BuiltinType::Semaphore)
+    }
+
+    // 如果缺少 reg 和 wire 的 builtin 访问，添加：
+    pub fn reg(&self) -> TypeId {
+        self.builtin(BuiltinType::Reg)
+    }
+
+    pub fn wire(&self) -> TypeId {
+        self.builtin(BuiltinType::Wire)
     }
 }
 

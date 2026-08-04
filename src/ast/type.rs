@@ -1,36 +1,68 @@
 //! SystemVerilog 类型系统 AST
 //!
 //! 所有类型节点在 Arena 中分配，生命周期绑定到 'a
+//! Sema 阶段填充 type_id
 
 use crate::ast::expr::AstExpr;
-use crate::base::{Span, SymbolId};
+use crate::base::{Span, SymbolId, TypeId};
 
-/// 类型节点（带生命周期，在 Arena 中分配）
+// ============================================================================
+// AstType — 类型节点（带 type_id 槽位）
+// ============================================================================
+
+/// 类型节点（在 Arena 中分配）
 #[derive(Debug, Clone)]
-pub enum AstType<'a> {
+pub struct AstType<'a> {
+    pub kind: AstTypeKind<'a>,
+    pub span: Span,
+    /// Sema 阶段填充：解析后的 TypeId
+    pub type_id: Option<TypeId>,
+}
+
+impl<'a> AstType<'a> {
+    pub fn new(kind: AstTypeKind<'a>, span: Span) -> Self {
+        AstType { kind, span, type_id: None }
+    }
+
+    pub fn span(&self) -> Span {
+        self.span
+    }
+
+    /// 获取 type_id，如果尚未解析则 panic
+    pub fn type_id(&self) -> TypeId {
+        self.type_id.expect("Type not resolved")
+    }
+
+    /// 设置 type_id（Sema 阶段使用）
+    pub fn set_type_id(&mut self, id: TypeId) {
+        self.type_id = Some(id);
+    }
+}
+
+// ============================================================================
+// AstTypeKind — 类型种类
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub enum AstTypeKind<'a> {
     // ========================================================================
     // 二值类型 (2-state)
     // ========================================================================
     Bit {
         signed: bool,
         width: Option<&'a AstExpr<'a>>,
-        span: Span,
     },
     Byte {
         signed: bool,
-        span: Span,
     },
     ShortInt {
         signed: bool,
-        span: Span,
     },
     Int {
         signed: bool,
-        span: Span,
     },
     LongInt {
         signed: bool,
-        span: Span,
     },
 
     // ========================================================================
@@ -39,60 +71,36 @@ pub enum AstType<'a> {
     Logic {
         signed: bool,
         width: Option<&'a AstExpr<'a>>,
-        span: Span,
     },
     Reg {
         signed: bool,
         width: Option<&'a AstExpr<'a>>,
-        span: Span,
     },
     Wire {
         signed: bool,
         width: Option<&'a AstExpr<'a>>,
-        span: Span,
     },
     Integer {
         signed: bool,
-        span: Span,
     },
-    Time {
-        span: Span,
-    },
+    Time,
 
     // ========================================================================
     // 浮点类型
     // ========================================================================
-    Real {
-        span: Span,
-    },
-    ShortReal {
-        span: Span,
-    },
+    Real,
+    ShortReal,
 
     // ========================================================================
     // 特殊类型
     // ========================================================================
-    String {
-        span: Span,
-    },
-    Void {
-        span: Span,
-    },
-    Chandle {
-        span: Span,
-    },
-    Event {
-        span: Span,
-    },
-    Mailbox {
-        span: Span,
-    },
-    Semaphore {
-        span: Span,
-    },
-    Genvar {
-        span: Span,
-    },
+    String,
+    Void,
+    Chandle,
+    Event,
+    Mailbox,
+    Semaphore,
+    Genvar,
 
     // ========================================================================
     // 数组类型
@@ -101,25 +109,20 @@ pub enum AstType<'a> {
         elem_ty: &'a AstType<'a>,
         msb: &'a AstExpr<'a>,
         lsb: &'a AstExpr<'a>,
-        span: Span,
     },
     UnpackedArray {
         elem_ty: &'a AstType<'a>,
         ranges: &'a [AstArrayRange<'a>],
-        span: Span,
     },
     DynamicArray {
         elem_ty: &'a AstType<'a>,
-        span: Span,
     },
     AssociativeArray {
         elem_ty: &'a AstType<'a>,
         index_ty: Option<&'a AstType<'a>>,
-        span: Span,
     },
     Queue {
         elem_ty: &'a AstType<'a>,
-        span: Span,
     },
 
     // ========================================================================
@@ -128,27 +131,23 @@ pub enum AstType<'a> {
     Struct {
         fields: &'a [AstStructField<'a>],
         packed: bool,
-        span: Span,
     },
     Union {
         fields: &'a [AstUnionField<'a>],
         packed: bool,
         tagged: bool,
-        span: Span,
     },
     Enum {
         base_ty: Option<&'a AstType<'a>>,
         values: &'a [AstEnumValue<'a>],
         packed: bool,
-        span: Span,
     },
 
     // ========================================================================
-    // virtual interface 类型，如 virtual my_if
+    // virtual interface 类型
     // ========================================================================
     VirtualInterface {
         name: SymbolId,
-        span: Span,
     },
 
     // ========================================================================
@@ -156,7 +155,6 @@ pub enum AstType<'a> {
     // ========================================================================
     Named {
         name: SymbolId,
-        span: Span,
     },
 
     // ========================================================================
@@ -165,52 +163,19 @@ pub enum AstType<'a> {
     TypeParam {
         name: SymbolId,
         default: Option<&'a AstType<'a>>,
-        span: Span,
     },
 
     // ========================================================================
     // 占位符（用于解析阶段）
     // ========================================================================
-    Placeholder {
-        span: Span,
-    },
+    Placeholder,
 }
 
-impl<'a> AstType<'a> {
+impl<'a> AstTypeKind<'a> {
     pub fn span(&self) -> Span {
-        match self {
-            AstType::Bit { span, .. } => *span,
-            AstType::Byte { span, .. } => *span,
-            AstType::ShortInt { span, .. } => *span,
-            AstType::Int { span, .. } => *span,
-            AstType::LongInt { span, .. } => *span,
-            AstType::Logic { span, .. } => *span,
-            AstType::Reg { span, .. } => *span,
-            AstType::Wire { span, .. } => *span,
-            AstType::Integer { span, .. } => *span,
-            AstType::Time { span, .. } => *span,
-            AstType::Real { span, .. } => *span,
-            AstType::ShortReal { span, .. } => *span,
-            AstType::String { span, .. } => *span,
-            AstType::Void { span, .. } => *span,
-            AstType::Chandle { span, .. } => *span,
-            AstType::Event { span, .. } => *span,
-            AstType::Mailbox { span, .. } => *span,
-            AstType::Semaphore { span, .. } => *span,
-            AstType::Genvar { span, .. } => *span,
-            AstType::PackedArray { span, .. } => *span,
-            AstType::UnpackedArray { span, .. } => *span,
-            AstType::DynamicArray { span, .. } => *span,
-            AstType::AssociativeArray { span, .. } => *span,
-            AstType::Queue { span, .. } => *span,
-            AstType::Struct { span, .. } => *span,
-            AstType::Union { span, .. } => *span,
-            AstType::Enum { span, .. } => *span,
-            AstType::VirtualInterface { span, .. } => *span,
-            AstType::Named { span, .. } => *span,
-            AstType::TypeParam { span, .. } => *span,
-            AstType::Placeholder { span, .. } => *span,
-        }
+        // 这个方法是辅助的，实际 span 在 AstType 中
+        // 这里的实现仅供部分代码过渡使用
+        unimplemented!("Use AstType::span() instead")
     }
 }
 

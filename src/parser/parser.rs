@@ -1075,7 +1075,8 @@ impl<'a> Parser<'a> {
             let port_name = self.parse_identifier()?;
             let port_span = self.current_span();
             // Primitive 端口类型在 SV 里通常是隐含的（1-bit）
-            let ty = self.alloc_type(AstType::Placeholder { span: port_span });
+            let ty = self
+                .alloc_type(AstType::new(AstTypeKind::Placeholder, port_span));
             ports.push(AstPort {
                 direction: PortDirection::Input,
                 name: port_name,
@@ -1185,11 +1186,10 @@ impl<'a> Parser<'a> {
         } else {
             // 隐式类型：logic
             let name = self.parse_identifier()?;
-            let ty = self.alloc_type(AstType::Logic {
-                signed: false,
-                width: None,
+            let ty = self.alloc_type(AstType::new(
+                AstTypeKind::Logic { signed: false, width: None },
                 span,
-            });
+            ));
             (ty, name)
         };
 
@@ -1267,11 +1267,10 @@ impl<'a> Parser<'a> {
                         let name = self.parse_identifier()?;
                         self.expect(TokenKind::OpAssign)?;
                         let init_val = self.parse_expression()?;
-                        let var_type = self.alloc_type(AstType::Logic {
-                            signed: false,
-                            width: None,
-                            span: self.current_span(),
-                        });
+                        let var_type = self.alloc_type(AstType::new(
+                            AstTypeKind::Logic { signed: false, width: None },
+                            self.current_span(),
+                        ));
                         AstGenForInit {
                             var_type,
                             name,
@@ -2449,7 +2448,10 @@ impl<'a> Parser<'a> {
         let automatic = self.eat(TokenKind::KwAutomatic);
 
         let return_ty = if self.eat(TokenKind::KwVoid) {
-            self.alloc_type(AstType::Void { span: self.current_span() })
+            self.alloc_type(AstType::new(
+                AstTypeKind::Void,
+                self.current_span(),
+            ))
         } else {
             self.parse_type()?
         };
@@ -3436,168 +3438,141 @@ impl<'a> Parser<'a> {
             TokenKind::KwBit => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let mut ty =
-                    self.alloc_type(AstType::Bit { signed, width: None, span });
+                let kind = AstTypeKind::Bit { signed, width: None };
+                let mut ty = self.alloc_type(AstType::new(kind, span));
                 while self.is(TokenKind::LBrack) {
                     self.expect(TokenKind::LBrack)?;
                     let msb = self.parse_expression()?;
                     self.expect(TokenKind::Colon)?;
                     let lsb = self.parse_expression()?;
                     self.expect(TokenKind::RBrack)?;
-                    ty = self.alloc_type(AstType::PackedArray {
-                        elem_ty: ty,
-                        msb,
-                        lsb,
-                        span,
-                    });
+                    let kind =
+                        AstTypeKind::PackedArray { elem_ty: ty, msb, lsb };
+                    ty = self.alloc_type(AstType::new(kind, span));
                 }
                 Ok(ty)
             }
             TokenKind::KwLogic => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let mut ty = self.alloc_type(AstType::Logic {
-                    signed,
-                    width: None,
-                    span,
-                });
+                let kind = AstTypeKind::Logic { signed, width: None };
+                let mut ty = self.alloc_type(AstType::new(kind, span));
                 while self.is(TokenKind::LBrack) {
                     self.expect(TokenKind::LBrack)?;
                     let msb = self.parse_expression()?;
                     self.expect(TokenKind::Colon)?;
                     let lsb = self.parse_expression()?;
                     self.expect(TokenKind::RBrack)?;
-                    ty = self.alloc_type(AstType::PackedArray {
-                        elem_ty: ty,
-                        msb,
-                        lsb,
-                        span,
-                    });
+                    let kind =
+                        AstTypeKind::PackedArray { elem_ty: ty, msb, lsb };
+                    ty = self.alloc_type(AstType::new(kind, span));
                 }
                 Ok(ty)
             }
             TokenKind::KwReg => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let mut ty =
-                    self.alloc_type(AstType::Reg { signed, width: None, span });
+                let kind = AstTypeKind::Reg { signed, width: None };
+                let mut ty = self.alloc_type(AstType::new(kind, span));
                 while self.is(TokenKind::LBrack) {
                     self.expect(TokenKind::LBrack)?;
                     let msb = self.parse_expression()?;
                     self.expect(TokenKind::Colon)?;
                     let lsb = self.parse_expression()?;
                     self.expect(TokenKind::RBrack)?;
-                    ty = self.alloc_type(AstType::PackedArray {
-                        elem_ty: ty,
-                        msb,
-                        lsb,
-                        span,
-                    });
+                    let kind =
+                        AstTypeKind::PackedArray { elem_ty: ty, msb, lsb };
+                    ty = self.alloc_type(AstType::new(kind, span));
                 }
                 Ok(ty)
             }
             TokenKind::KwWire => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let mut ty = self.alloc_type(AstType::Wire {
-                    signed,
-                    width: None,
-                    span,
-                });
+                let kind = AstTypeKind::Wire { signed, width: None };
+                let mut ty = self.alloc_type(AstType::new(kind, span));
                 while self.is(TokenKind::LBrack) {
                     self.expect(TokenKind::LBrack)?;
                     let msb = self.parse_expression()?;
                     self.expect(TokenKind::Colon)?;
                     let lsb = self.parse_expression()?;
                     self.expect(TokenKind::RBrack)?;
-                    ty = self.alloc_type(AstType::PackedArray {
-                        elem_ty: ty,
-                        msb,
-                        lsb,
-                        span,
-                    });
+                    let kind =
+                        AstTypeKind::PackedArray { elem_ty: ty, msb, lsb };
+                    ty = self.alloc_type(AstType::new(kind, span));
                 }
                 Ok(ty)
             }
             TokenKind::KwInt => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let ty = AstType::Int { signed, span };
-                Ok(self.alloc_type(ty))
+                let kind = AstTypeKind::Int { signed };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             TokenKind::KwByte => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let ty = AstType::Byte { signed, span };
-                Ok(self.alloc_type(ty))
+                let kind = AstTypeKind::Byte { signed };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             TokenKind::KwShortint => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let ty = AstType::ShortInt { signed, span };
-                Ok(self.alloc_type(ty))
+                let kind = AstTypeKind::ShortInt { signed };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             TokenKind::KwLongint => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let ty = AstType::LongInt { signed, span };
-                Ok(self.alloc_type(ty))
+                let kind = AstTypeKind::LongInt { signed };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             TokenKind::KwInteger => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
-                let ty = AstType::Integer { signed, span };
-                Ok(self.alloc_type(ty))
+                let kind = AstTypeKind::Integer { signed };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             TokenKind::KwTime => {
                 self.advance();
-                let ty = AstType::Time { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::Time, span)))
             }
             TokenKind::KwReal => {
                 self.advance();
-                let ty = AstType::Real { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::Real, span)))
             }
             TokenKind::KwShortreal => {
                 self.advance();
-                let ty = AstType::ShortReal { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::ShortReal, span)))
             }
             TokenKind::KwString => {
                 self.advance();
-                let ty = AstType::String { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::String, span)))
             }
             TokenKind::KwVoid => {
                 self.advance();
-                let ty = AstType::Void { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::Void, span)))
             }
             TokenKind::KwChandle => {
                 self.advance();
-                let ty = AstType::Chandle { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::Chandle, span)))
             }
             TokenKind::KwEvent => {
                 self.advance();
-                let ty = AstType::Event { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::Event, span)))
             }
             TokenKind::KwMailbox => {
                 self.advance();
-                let ty = AstType::Mailbox { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::Mailbox, span)))
             }
             TokenKind::KwSemaphore => {
                 self.advance();
-                let ty = AstType::Semaphore { span };
-                Ok(self.alloc_type(ty))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::Semaphore, span)))
             }
             TokenKind::KwGenvar => {
                 let span = self.current_span();
                 self.advance(); // 吃掉 genvar
-                Ok(self.alloc_type(AstType::Genvar { span }))
+                Ok(self.alloc_type(AstType::new(AstTypeKind::Genvar, span)))
             }
             TokenKind::KwStruct => {
                 self.advance();
@@ -3619,8 +3594,8 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RBrace)?;
 
                 let fields_slice = self.arena.alloc_slice(&fields);
-                let ty = AstType::Struct { fields: fields_slice, packed, span };
-                Ok(self.alloc_type(ty))
+                let kind = AstTypeKind::Struct { fields: fields_slice, packed };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             TokenKind::KwUnion => {
                 self.advance();
@@ -3642,13 +3617,9 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RBrace)?;
 
                 let fields_slice = self.arena.alloc_slice(&fields);
-                let ty = AstType::Union {
-                    fields: fields_slice,
-                    packed,
-                    tagged,
-                    span,
-                };
-                Ok(self.alloc_type(ty))
+                let kind =
+                    AstTypeKind::Union { fields: fields_slice, packed, tagged };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             TokenKind::KwEnum => {
                 self.advance();
@@ -3683,24 +3654,20 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RBrace)?;
 
                 let values_slice = self.arena.alloc_slice(&values);
-                let ty = AstType::Enum {
-                    base_ty,
-                    values: values_slice,
-                    packed,
-                    span,
-                };
-                Ok(self.alloc_type(ty))
+                let kind =
+                    AstTypeKind::Enum { base_ty, values: values_slice, packed };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             TokenKind::KwVirtual => {
-                self.advance(); // consume 'virtual'
-                // 后面跟的是 interface 名（或 class 名，但 virtual class 是声明修饰，这里是类型）
+                self.advance();
                 let name = self.parse_identifier()?;
-                Ok(self.alloc_type(AstType::VirtualInterface { name, span }))
+                let kind = AstTypeKind::VirtualInterface { name };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
             _ => {
                 let name = self.parse_identifier()?;
-                let ty = AstType::Named { name, span };
-                Ok(self.alloc_type(ty))
+                let kind = AstTypeKind::Named { name };
+                Ok(self.alloc_type(AstType::new(kind, span)))
             }
         }
     }
