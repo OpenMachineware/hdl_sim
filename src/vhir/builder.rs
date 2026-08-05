@@ -505,6 +505,26 @@ impl<'a> VHIRBuilder<'a> {
                 let kind = VHIRKind::Inside { expr: expr_node, set: set_nodes };
                 self.pool.alloc_node(kind, *span)
             }
+            AstExpr::Dist { expr, dist_list, span } => {
+                let expr_node = self.build_expression(expr);
+                let mut item_nodes = Vec::new();
+                for item in *dist_list {
+                    let value_node = self.build_expression(item.expr);
+                    // 直接是 &AstExpr，不是 Option
+                    let weight_node = self.build_expression(item.weight);
+                    let dist_item_kind = VHIRKind::DistItem {
+                        value: value_node,
+                        // VHIR 里用 Option 保留灵活性
+                        weight: Some(weight_node),
+                    };
+                    let dist_item_node =
+                        self.pool.alloc_node(dist_item_kind, item.span);
+                    item_nodes.push(dist_item_node);
+                }
+                let kind =
+                    VHIRKind::Dist { expr: expr_node, items: item_nodes };
+                self.pool.alloc_node(kind, *span)
+            }
             _ => {
                 let kind = VHIRKind::Const { value: ConstValue::Int(0) };
                 self.pool.alloc_node(kind, span)

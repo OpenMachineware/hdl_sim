@@ -209,6 +209,17 @@ pub enum VHIRKind {
         set: Vec<NodeId>,
     },
 
+    /// dist 单项: value := weight 或 value :/ weight
+    DistItem {
+        value: NodeId,
+        weight: Option<NodeId>,
+    },
+    /// 分布约束: expr dist { items }
+    Dist {
+        expr: NodeId,
+        items: Vec<NodeId>, // 每个元素是 DistItem 的 NodeId
+    },
+
     /// 条件表达式 (cond ? true : false)
     Conditional {
         cond: NodeId,
