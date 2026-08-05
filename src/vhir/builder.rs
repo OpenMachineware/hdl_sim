@@ -525,6 +525,17 @@ impl<'a> VHIRBuilder<'a> {
                     VHIRKind::Dist { expr: expr_node, items: item_nodes };
                 self.pool.alloc_node(kind, *span)
             }
+            AstExpr::SeqDelay { left, delay, right, span } => {
+                let left_node = self.build_expression(left);
+                let delay_node = self.build_expression(delay);
+                let right_node = self.build_expression(right);
+                let kind = VHIRKind::SeqDelay {
+                    left: left_node,
+                    delay: delay_node,
+                    right: right_node,
+                };
+                self.pool.alloc_node(kind, *span)
+            }
             _ => {
                 let kind = VHIRKind::Const { value: ConstValue::Int(0) };
                 self.pool.alloc_node(kind, span)

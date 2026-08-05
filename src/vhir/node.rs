@@ -220,6 +220,13 @@ pub enum VHIRKind {
         items: Vec<NodeId>, // 每个元素是 DistItem 的 NodeId
     },
 
+    /// 序列延迟: a ##1 b
+    SeqDelay {
+        left: NodeId,
+        delay: NodeId,
+        right: NodeId,
+    },
+
     /// 条件表达式 (cond ? true : false)
     Conditional {
         cond: NodeId,
