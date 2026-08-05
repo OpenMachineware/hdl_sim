@@ -195,10 +195,10 @@ impl<'a> TypeResolver<'a> {
                     span,
                 );
                 self.errors.push(err);
-                self.type_pool.bit()
+                self.type_pool.reg()
             }
         } else {
-            self.type_pool.bit()
+            self.type_pool.reg()
         }
     }
 
@@ -222,10 +222,10 @@ impl<'a> TypeResolver<'a> {
                     span,
                 );
                 self.errors.push(err);
-                self.type_pool.bit()
+                self.type_pool.wire()
             }
         } else {
-            self.type_pool.bit()
+            self.type_pool.wire()
         }
     }
 
