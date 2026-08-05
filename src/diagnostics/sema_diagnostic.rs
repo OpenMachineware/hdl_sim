@@ -128,6 +128,10 @@ impl SemaError {
                 Diagnostic::bug(format!("internal error: {}", message))
                     .with_note("this is a compiler bug, please report it")
             }
+            SemaErrorKind::UndeclaredIdent { name } => {
+                Diagnostic::bug(format!("undeclared identifier: {}",
+                                        name.to_string()))
+            }
         };
 
         diag = diag.with_span(self.span);

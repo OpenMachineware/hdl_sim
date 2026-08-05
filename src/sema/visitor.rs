@@ -4,16 +4,56 @@ use crate::ast::*;
 use crate::base::type_pool::TypePool;
 use crate::sema::error::SemaErrorCollector;
 use crate::sema::resolver::TypeResolver;
+use std::collections::HashMap;
 
 /// Sema Visitor — 遍历 AST 并填充所有类型节点的 type_id
 pub struct SemaVisitor<'a> {
     type_pool: &'a mut TypePool<'a>,
     errors: &'a mut SemaErrorCollector,
+    scopes: Vec<HashMap<SymbolId, TypeId>>,
 }
 
 impl<'a> SemaVisitor<'a> {
-    pub fn new(type_pool: &'a mut TypePool<'a>, errors: &'a mut SemaErrorCollector) -> Self {
+    pub fn new(
+        type_pool: &'a mut TypePool<'a>,
+        errors: &'a mut SemaErrorCollector
+    ) -> Self {
+        let mut scopes = Vec::new();
+        scopes.push(HashMap::new()); // 全局作用域
         SemaVisitor { type_pool, errors }
+    }
+
+    // ========================================================================
+    // 作用域管理
+    // ========================================================================
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn declare(&mut self, name: SymbolId, ty: TypeId) {
+        if let Some(current) = self.scopes.last_mut() {
+            current.insert(name, ty);
+        }
+    }
+
+    fn lookup(&mut self, name: SymbolId, span: Span) -> TypeId {
+        // 从内到外逐层查找
+        for scope in self.scopes.iter().rev() {
+            if let Some(&ty) = scope.get(&name) {
+                return ty;
+            }
+        }
+        // 找不到，报错
+        self.errors.emit(SemaError::new(
+            SemaErrorKind::UndeclaredIdent { name },
+            span,
+        ));
+        self.type_pool.error()
     }
 
     // ========================================================================
@@ -41,12 +81,15 @@ impl<'a> SemaVisitor<'a> {
     pub fn visit_decl(&mut self, decl: &mut AstDecl<'a>) {
         match decl {
             AstDecl::Module { ports, items, .. } => {
+                self.push_scope();
                 for port in ports.iter_mut() {
+                    // visit_port 里会 declare
                     self.visit_port(port);
                 }
                 for item in items.iter_mut() {
                     self.visit_module_item(item);
                 }
+                self.pop_scope();
             }
             AstDecl::Interface { ports, items, .. } => {
                 for port in ports.iter_mut() {
@@ -70,29 +113,36 @@ impl<'a> SemaVisitor<'a> {
                 }
             }
             AstDecl::Class { params, items, .. } => {
+                self.push_scope();
                 for param in params.iter_mut() {
                     self.visit_param(param);
                 }
                 for item in items.iter_mut() {
                     self.visit_class_item(item);
                 }
+                self.pop_scope();
             }
             AstDecl::Function { return_ty, params, stmts, .. } => {
+                self.push_scope();
                 self.resolve_type_mut(return_ty);
                 for param in params.iter_mut() {
+                    // visit_param 里会 declare
                     self.visit_param(param);
                 }
                 for stmt in stmts.iter_mut() {
                     self.visit_stmt(stmt);
                 }
+                self.pop_scope();
             }
             AstDecl::Task { params, stmts, .. } => {
+                self.push_scope();
                 for param in params.iter_mut() {
                     self.visit_param(param);
                 }
                 for stmt in stmts.iter_mut() {
                     self.visit_stmt(stmt);
                 }
+                self.pop_scope();
             }
             AstDecl::Typedef { ty, .. } => {
                 self.resolve_type_mut(ty);
@@ -119,7 +169,9 @@ impl<'a> SemaVisitor<'a> {
             }
             AstDecl::Var { names, ty, .. } => {
                 self.resolve_type_mut(ty);
-                for (_, init) in names.iter_mut() {
+                let ty_id = ty.type_id.expect("Type should be resolved");
+                for (name, init) in names.iter_mut() {
+                    self.declare(*name, ty_id);
                     if let Some(expr) = init {
                         self.visit_expr(expr);
                     }
@@ -170,10 +222,15 @@ impl<'a> SemaVisitor<'a> {
                     self.visit_cover_item(item);
                 }
             }
-            AstDecl::Generate { items, .. } => {
+            AstDecl::GenerateFor { init, cond, step, items, .. } => {
+                self.push_scope();
+                self.visit_decl(init);
+                self.visit_expr(cond);
+                self.visit_stmt(step);
                 for item in items.iter_mut() {
                     self.visit_gen_item(item);
                 }
+                self.pop_scope();
             }
             AstDecl::GenerateIf { cond, items, .. } => {
                 self.visit_expr(cond);
@@ -205,11 +262,17 @@ impl<'a> SemaVisitor<'a> {
 
     fn visit_port(&mut self, port: &mut AstPort<'a>) {
         self.resolve_type_mut(port.ty);
+        if let Some(ty_id) = port.ty.type_id {
+            self.declare(port.name, ty_id);
+        }
     }
 
     fn visit_param(&mut self, param: &mut AstParam<'a>) {
         if let Some(ty) = &mut param.ty {
             self.resolve_type_mut(ty);
+            if let Some(ty_id) = ty.type_id {
+                self.declare(param.name, ty_id);
+            }
         }
         if let Some(expr) = &mut param.default {
             self.visit_expr(expr);
@@ -457,7 +520,13 @@ impl<'a> SemaVisitor<'a> {
                     self.visit_expr(w);
                 }
             }
-            _ => {} // 字面量、标识符等
+            AstExpr::Identifier { name, span } => {
+                let ty = self.lookup(*name, *span);
+                // 如果需要把 type_id 填回 AstExpr 的某个字段，可以在这里做
+                // 目前 AstExpr::Identifier 没有 type_id 字段，所以只做名称解析+报错即可
+                let _ = ty; // 暂时不消费，后续 VHIR builder 会从作用域查
+            }
+            _ => {} // LiteralInt, LiteralReal, LiteralString 等，无需处理
         }
     }
 

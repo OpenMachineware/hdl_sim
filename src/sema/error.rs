@@ -156,6 +156,9 @@ impl SemaError {
             SemaErrorKind::EventControlError { message } => {
                 format!("event control error: {}", message)
             }
+            SemaErrorKind::UndeclaredIdent { name } => {
+                format!("undeclared identifier: {}", name.to_string())
+            }
         }
     }
 }
@@ -232,6 +235,7 @@ pub enum SemaErrorKind {
     // ========================================================================
     NotImplemented { feature: String },
     InternalError { message: String },
+    UndeclaredIdent { name: SymbolId },
 }
 
 // ============================================================================
