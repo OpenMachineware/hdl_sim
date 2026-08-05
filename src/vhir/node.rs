@@ -203,6 +203,12 @@ pub enum VHIRKind {
         operand: NodeId,
     },
 
+    /// 成员检测: expr inside { set }
+    Inside {
+        expr: NodeId,
+        set: Vec<NodeId>,
+    },
+
     /// 条件表达式 (cond ? true : false)
     Conditional {
         cond: NodeId,

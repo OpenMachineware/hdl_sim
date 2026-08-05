@@ -496,6 +496,15 @@ impl<'a> VHIRBuilder<'a> {
                 // Cast 在 VHIR 中转换为类型信息，暂时直接返回 expr
                 expr_node
             }
+            AstExpr::Inside { expr, set, span } => {
+                let expr_node = self.build_expression(expr);
+                let mut set_nodes = Vec::new();
+                for item in *set {
+                    set_nodes.push(self.build_expression(item));
+                }
+                let kind = VHIRKind::Inside { expr: expr_node, set: set_nodes };
+                self.pool.alloc_node(kind, *span)
+            }
             _ => {
                 let kind = VHIRKind::Const { value: ConstValue::Int(0) };
                 self.pool.alloc_node(kind, span)
