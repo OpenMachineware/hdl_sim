@@ -99,13 +99,17 @@ impl<'a> VHIRBuilder<'a> {
             }
         }
 
-        let module_kind = VHIRKind::Module {
+        let kind = VHIRKind::Module {
             name,
-            ports: port_nodes,
-            signals: signal_nodes,
-            logic: logic_nodes,
+            ports: port_nodes.clone(), // kind 里拿副本
+            signals: signal_nodes.clone(), // kind 里拿副本
+            logic: logic_nodes.clone(), // kind 里拿副本
         };
-        Some(self.pool.alloc_node(module_kind, span))
+        let mut edges = Vec::new();
+        edges.extend(port_nodes); // edges 拿原始的
+        edges.extend(signal_nodes);
+        edges.extend(logic_nodes);
+        Some(self.pool.alloc_node(kind, edges, span))
     }
 
     // ========================================================================
@@ -123,7 +127,7 @@ impl<'a> VHIRBuilder<'a> {
             AstPortDirection::Clocking => vhir::node::PortDirection::Clocking,
         };
         let kind = VHIRKind::Port { name: port.name, direction: dir, ty };
-        self.pool.alloc_node(kind, port.span)
+        self.pool.alloc_node(kind, vec![], port.span)
     }
 
     // ========================================================================
@@ -144,7 +148,7 @@ impl<'a> VHIRBuilder<'a> {
                             RandModifier::Rand | RandModifier::Randc
                         ),
                     };
-                    nodes.push(self.pool.alloc_node(kind, *span));
+                    nodes.push(self.pool.alloc_node(kind, vec![], *span));
                 }
                 nodes
             }
@@ -174,7 +178,7 @@ impl<'a> VHIRBuilder<'a> {
                 };
                 let kind =
                     VHIRKind::Port { name: *name, direction: dir, ty: ty_id };
-                Some(self.pool.alloc_node(kind, *span))
+                Some(self.pool.alloc_node(kind, vec![], *span))
             }
             // Var 已在 build_module_from_parts 里通过 build_signal_decl 处理
             AstDecl::Var { .. } => None,
@@ -194,7 +198,8 @@ impl<'a> VHIRBuilder<'a> {
                 let rhs_node = self.build_expression(rhs);
                 let kind =
                     VHIRKind::BlockingAssign { lhs: lhs_node, rhs: rhs_node };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![lhs_node, rhs_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::NonblockingAssign { lhs, rhs, span } => {
                 let lhs_node = self.build_expression(lhs);
@@ -203,22 +208,26 @@ impl<'a> VHIRBuilder<'a> {
                     lhs: lhs_node,
                     rhs: rhs_node,
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![lhs_node, rhs_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::Assign { lhs, rhs, span } => {
                 let lhs_node = self.build_expression(lhs);
                 let rhs_node = self.build_expression(rhs);
                 let kind =
                     VHIRKind::ContinuousAssign { lhs: lhs_node, rhs: rhs_node };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![lhs_node, rhs_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::Begin { items, span } => {
                 let mut stmt_nodes = Vec::new();
                 for item in *items {
                     stmt_nodes.push(self.build_statement(item));
                 }
-                let kind = VHIRKind::Block { stmts: stmt_nodes };
-                self.pool.alloc_node(kind, *span)
+                let kind = VHIRKind::Block { stmts: stmt_nodes.clone() };
+                // Block 的 edges = 所有子语句
+                let edges = stmt_nodes;
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::If { cond, then_block, else_block, span } => {
                 let cond_node = self.build_expression(cond);
@@ -229,7 +238,11 @@ impl<'a> VHIRBuilder<'a> {
                     then_branch: then_node,
                     else_branch: else_node,
                 };
-                self.pool.alloc_node(kind, *span)
+                let mut edges = vec![cond_node, then_node];
+                if let Some(else_node) = else_node {
+                    edges.push(else_node);
+                }
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::Case { expr, items, span } => {
                 let expr_node = self.build_expression(expr);
@@ -245,40 +258,52 @@ impl<'a> VHIRBuilder<'a> {
                         }
                         let stmt_node = self.build_statement(item.stmt);
                         let case_item_kind = VHIRKind::CaseItem {
-                            patterns: pattern_nodes,
+                            patterns: pattern_nodes.clone(),
                             stmt: stmt_node,
                         };
-                        case_items.push(
-                            self.pool.alloc_node(case_item_kind, item.span),
-                        );
+                        let case_item_edges = {
+                            let mut e = pattern_nodes;
+                            e.push(stmt_node);
+                            e
+                        };
+                        case_items.push(self.pool.alloc_node(
+                            case_item_kind,
+                            case_item_edges,
+                            item.span,
+                        ));
                     }
                 }
                 let kind = VHIRKind::Case {
                     expr: expr_node,
-                    items: case_items,
+                    items: case_items.clone(),
                     default: default_node,
                 };
-                self.pool.alloc_node(kind, *span)
+                let mut edges = vec![expr_node];
+                edges.extend(case_items);
+                if let Some(default) = default_node {
+                    edges.push(default);
+                }
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::For { init, cond, step, body, span } => {
                 let init_node = init
                     .map(|s| self.build_statement(s))
                     .unwrap_or_else(|| {
                         let kind = VHIRKind::Empty;
-                        self.pool.alloc_node(kind, *span)
+                        self.pool.alloc_node(kind, vec![], *span)
                     });
                 let cond_node = cond
                     .map(|e| self.build_expression(e))
                     .unwrap_or_else(|| {
                         let kind =
                             VHIRKind::Const { value: ConstValue::Int(1) };
-                        self.pool.alloc_node(kind, *span)
+                        self.pool.alloc_node(kind, vec![], *span)
                     });
                 let step_node = step
                     .map(|s| self.build_statement(s))
                     .unwrap_or_else(|| {
                         let kind = VHIRKind::Empty;
-                        self.pool.alloc_node(kind, *span)
+                        self.pool.alloc_node(kind, vec![], *span)
                     });
                 let body_node = self.build_statement(body);
                 let kind = VHIRKind::For {
@@ -287,18 +312,21 @@ impl<'a> VHIRBuilder<'a> {
                     step: step_node,
                     body: body_node,
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![init_node, cond_node, step_node, body_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::While { cond, body, span } => {
                 let cond_node = self.build_expression(cond);
                 let body_node = self.build_statement(body);
                 let kind = VHIRKind::While { cond: cond_node, body: body_node };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![cond_node, body_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::ExprStmt { expr, span } => {
                 let expr_node = self.build_expression(expr);
                 let kind = VHIRKind::ExprStmt { expr: expr_node };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![expr_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::Always { event, body, span } => {
                 let event_node = self.build_event(event);
@@ -307,7 +335,8 @@ impl<'a> VHIRBuilder<'a> {
                     event: Some(event_node),
                     stmts: vec![body_node],
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![event_node, body_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::AlwaysFf { event, body, span } => {
                 let event_node = self.build_event(event);
@@ -316,7 +345,8 @@ impl<'a> VHIRBuilder<'a> {
                     event: Some(event_node),
                     stmts: vec![body_node],
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![event_node, body_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::AlwaysComb { body, span } => {
                 let body_node = self.build_statement(body);
@@ -324,7 +354,8 @@ impl<'a> VHIRBuilder<'a> {
                     event: None,
                     stmts: vec![body_node],
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![body_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::AlwaysLatch { body, span } => {
                 let body_node = self.build_statement(body);
@@ -332,7 +363,8 @@ impl<'a> VHIRBuilder<'a> {
                     event: None,
                     stmts: vec![body_node],
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![body_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             // 注意：EventControl 的事件是 AstExpr，不是 AstEvent
             // 需要把 AstExpr 包装成 AstEvent，或者直接使用 expr 构建事件节点
@@ -351,12 +383,13 @@ impl<'a> VHIRBuilder<'a> {
                     event: Some(event_node),
                     stmts: vec![stmt_node],
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![event_node, stmt_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstStmt::Empty { span } => {
-                self.pool.alloc_node(VHIRKind::Empty, *span)
+                self.pool.alloc_node(VHIRKind::Empty, vec![], *span)
             }
-            _ => self.pool.alloc_node(VHIRKind::Empty, span),
+            _ => self.pool.alloc_node(VHIRKind::Empty, vec![], span),
         }
     }
 
@@ -372,12 +405,13 @@ impl<'a> VHIRBuilder<'a> {
             };
             let expr_node = self.build_expression(inner);
             let kind = VHIRKind::Event { edge, expr: expr_node };
-            self.pool.alloc_node(kind, *span)
+            let edges = vec![expr_node];
+            self.pool.alloc_node(kind, edges, *span)
         } else {
             // 如果不是 EventExpr，直接使用表达式作为事件（不带边沿）
             let expr_node = self.build_expression(expr);
             let kind = VHIRKind::Event { edge: None, expr: expr_node };
-            self.pool.alloc_node(kind, expr.span())
+            self.pool.alloc_node(kind, vec![expr_node], expr.span())
         }
     }
 
@@ -397,27 +431,28 @@ impl<'a> VHIRBuilder<'a> {
             } => {
                 let val = value.parse::<u64>().unwrap_or(0);
                 let kind = VHIRKind::Const { value: ConstValue::Int(val) };
-                self.pool.alloc_node(kind, *span)
+                self.pool.alloc_node(kind, vec![], *span)
             }
             AstExpr::LiteralReal { value, span } => {
                 let kind = VHIRKind::Const { value: ConstValue::Real(*value) };
-                self.pool.alloc_node(kind, *span)
+                self.pool.alloc_node(kind, vec![], *span)
             }
             AstExpr::LiteralString { value, span } => {
                 let kind =
                     VHIRKind::Const { value: ConstValue::String(*value) };
-                self.pool.alloc_node(kind, *span)
+                self.pool.alloc_node(kind, vec![], *span)
             }
             AstExpr::Identifier { name, span } => {
                 let kind = VHIRKind::VarRef { symbol: *name };
-                self.pool.alloc_node(kind, *span)
+                self.pool.alloc_node(kind, vec![], *span)
             }
             AstExpr::UnaryOp { op, operand, span } => {
                 let operand_node = self.build_expression(operand);
                 let op_kind = self.convert_unary_op(*op);
                 let kind =
                     VHIRKind::UnaryOp { op: op_kind, operand: operand_node };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![operand_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::BinaryOp { op, left, right, span } => {
                 let left_node = self.build_expression(left);
@@ -428,7 +463,8 @@ impl<'a> VHIRBuilder<'a> {
                     lhs: left_node,
                     rhs: right_node,
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![left_node, right_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::Conditional { cond, then_expr, else_expr, span } => {
                 let cond_node = self.build_expression(cond);
@@ -439,7 +475,8 @@ impl<'a> VHIRBuilder<'a> {
                     true_val: true_node,
                     false_val: false_node,
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![cond_node, true_node, false_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::MemberAccess { object, field, span } => {
                 let object_node = self.build_expression(object);
@@ -447,14 +484,16 @@ impl<'a> VHIRBuilder<'a> {
                     object: object_node,
                     field: *field,
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![object_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::Index { array, index, span } => {
                 let array_node = self.build_expression(array);
                 let index_node = self.build_expression(index);
                 let kind =
                     VHIRKind::Index { array: array_node, index: index_node };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![array_node, index_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::Call { func, args, span } => {
                 let func_node = self.build_expression(func);
@@ -462,39 +501,48 @@ impl<'a> VHIRBuilder<'a> {
                 for arg in *args {
                     arg_nodes.push(self.build_expression(arg));
                 }
-                let kind = VHIRKind::Call { func: func_node, args: arg_nodes };
-                self.pool.alloc_node(kind, *span)
+                let args_clone = arg_nodes.clone();
+                let kind = VHIRKind::Call { func: func_node, args: args_clone };
+                let edges = std::iter::once(func_node)
+                    .chain(arg_nodes)
+                    .collect::<Vec<_>>(); // arg_nodes 没被 move
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::SystemCall { name, args, span } => {
                 let mut arg_nodes = Vec::new();
                 for arg in *args {
                     arg_nodes.push(self.build_expression(arg));
                 }
+                let args_clone = arg_nodes.clone();
                 let kind =
-                    VHIRKind::SystemCall { name: *name, args: arg_nodes };
-                self.pool.alloc_node(kind, *span)
+                    VHIRKind::SystemCall { name: *name, args: args_clone };
+                let edges = arg_nodes; // arg_nodes 已经被 clone 给 kind 了，这里直接消费
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::Concatenate { elems, span } => {
                 let mut elem_nodes = Vec::new();
                 for elem in *elems {
                     elem_nodes.push(self.build_expression(elem));
                 }
-                let kind = VHIRKind::Concatenate { elems: elem_nodes };
-                self.pool.alloc_node(kind, *span)
+                let elems_clone = elem_nodes.clone();
+                let kind = VHIRKind::Concatenate { elems: elems_clone };
+                let edges = elem_nodes;
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::Replicate { count, expr, span } => {
                 let count_node = self.build_expression(count);
                 let expr_node = self.build_expression(expr);
                 let kind =
                     VHIRKind::Replicate { count: count_node, expr: expr_node };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![count_node, expr_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
-            #[allow(unused_variables)]
             AstExpr::Cast { ty, expr, span } => {
                 let _ty_id = self.get_type_id(ty);
                 let expr_node = self.build_expression(expr);
-                // Cast 在 VHIR 中转换为类型信息，暂时直接返回 expr
-                expr_node
+                let kind = VHIRKind::Cast { ty: _ty_id, expr: expr_node };
+                let edges = vec![expr_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::Inside { expr, set, span } => {
                 let expr_node = self.build_expression(expr);
@@ -502,8 +550,11 @@ impl<'a> VHIRBuilder<'a> {
                 for item in *set {
                     set_nodes.push(self.build_expression(item));
                 }
-                let kind = VHIRKind::Inside { expr: expr_node, set: set_nodes };
-                self.pool.alloc_node(kind, *span)
+                let set_clone = set_nodes.clone();
+                let kind = VHIRKind::Inside { expr: expr_node, set: set_clone };
+                let mut edges = vec![expr_node];
+                edges.extend(set_nodes);
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::Dist { expr, dist_list, span } => {
                 let expr_node = self.build_expression(expr);
@@ -517,13 +568,19 @@ impl<'a> VHIRBuilder<'a> {
                         // VHIR 里用 Option 保留灵活性
                         weight: Some(weight_node),
                     };
-                    let dist_item_node =
-                        self.pool.alloc_node(dist_item_kind, item.span);
+                    let dist_item_node = self.pool.alloc_node(
+                        dist_item_kind,
+                        vec![value_node, weight_node],
+                        item.span,
+                    );
                     item_nodes.push(dist_item_node);
                 }
+                let items_clone = item_nodes.clone();
                 let kind =
-                    VHIRKind::Dist { expr: expr_node, items: item_nodes };
-                self.pool.alloc_node(kind, *span)
+                    VHIRKind::Dist { expr: expr_node, items: items_clone };
+                let mut edges = vec![expr_node];
+                edges.extend(item_nodes);
+                self.pool.alloc_node(kind, edges, *span)
             }
             AstExpr::SeqDelay { left, delay, right, span } => {
                 let left_node = self.build_expression(left);
@@ -534,11 +591,12 @@ impl<'a> VHIRBuilder<'a> {
                     delay: delay_node,
                     right: right_node,
                 };
-                self.pool.alloc_node(kind, *span)
+                let edges = vec![left_node, delay_node, right_node];
+                self.pool.alloc_node(kind, edges, *span)
             }
             _ => {
                 let kind = VHIRKind::Const { value: ConstValue::Int(0) };
-                self.pool.alloc_node(kind, span)
+                self.pool.alloc_node(kind, vec![], span)
             }
         }
     }
@@ -555,7 +613,8 @@ impl<'a> VHIRBuilder<'a> {
             AstEdgeKind::Edge => vhir::node::EdgeKind::Edge,
         });
         let kind = VHIRKind::Event { edge, expr: expr_node };
-        self.pool.alloc_node(kind, event.span)
+        let edges = vec![expr_node];
+        self.pool.alloc_node(kind, edges, event.span)
     }
 
     // ========================================================================

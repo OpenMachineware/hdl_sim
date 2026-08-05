@@ -2,7 +2,7 @@
 //!
 //! 独立于 AST 的 DroplessArena，用于分配 VHIR 节点
 
-use crate::base::DroplessArena;
+use crate::base::{DroplessArena, Span};
 use crate::vhir::node::{NodeId, VHIRKind, VHIRNode};
 use std::cell::RefCell;
 
@@ -29,10 +29,15 @@ impl VHIRPool {
     pub fn alloc_node(
         &self,
         kind: VHIRKind,
-        span: crate::base::Span,
+        edges: Vec<NodeId>,
+        span: Span,
     ) -> NodeId {
-        let id = self.alloc_id();
-        let node = VHIRNode::new(id, kind, span);
+        let mut next = self.next_id.borrow_mut(); // RefCell 内部可变性
+        let id = NodeId(*next);
+        *next += 1;
+        // 提前释放 borrow，避免下面 push 时多重 borrow（虽然 RefCell 允许，但好习惯）
+        drop(next);
+        let node = VHIRNode { id, kind, edges, span, ty: None };
         // 分配在 Arena 中
         let node_ref: &'static VHIRNode =
             unsafe { std::mem::transmute(self.arena.alloc(node)) };
