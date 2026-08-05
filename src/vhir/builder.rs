@@ -205,6 +205,13 @@ impl<'a> VHIRBuilder<'a> {
                 };
                 self.pool.alloc_node(kind, *span)
             }
+            AstStmt::Assign { lhs, rhs, span } => {
+                let lhs_node = self.build_expression(lhs);
+                let rhs_node = self.build_expression(rhs);
+                let kind =
+                    VHIRKind::ContinuousAssign { lhs: lhs_node, rhs: rhs_node };
+                self.pool.alloc_node(kind, *span)
+            }
             AstStmt::Begin { items, span } => {
                 let mut stmt_nodes = Vec::new();
                 for item in *items {
