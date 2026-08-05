@@ -80,8 +80,9 @@ impl<'a> VHIRBuilder<'a> {
         for item in items {
             match item {
                 AstModuleItem::Decl(decl, _) => {
-                    if let Some(signal) = self.build_signal_decl(decl) {
-                        signal_nodes.push(signal);
+                    let signals = self.build_signal_decl(decl);
+                    if !signals.is_empty() {
+                        signal_nodes.extend(signals);
                     } else if let Some(logic) = self.build_decl(decl) {
                         logic_nodes.push(logic);
                     }
@@ -129,12 +130,11 @@ impl<'a> VHIRBuilder<'a> {
     // 信号构建
     // ========================================================================
 
-    fn build_signal_decl(&mut self, decl: &AstDecl) -> Option<NodeId> {
+    fn build_signal_decl(&mut self, decl: &AstDecl) -> Vec<NodeId> {
         match decl {
             AstDecl::Var { names, ty, rand_modifier, span } => {
                 let ty_id = self.get_type_id(ty);
-
-                let mut signal_nodes = Vec::new();
+                let mut nodes = Vec::new();
                 for (name, _init) in *names {
                     let kind = VHIRKind::Signal {
                         name: *name,
@@ -144,12 +144,11 @@ impl<'a> VHIRBuilder<'a> {
                             RandModifier::Rand | RandModifier::Randc
                         ),
                     };
-                    let node = self.pool.alloc_node(kind, *span);
-                    signal_nodes.push(node);
+                    nodes.push(self.pool.alloc_node(kind, *span));
                 }
-                signal_nodes.first().copied()
+                nodes
             }
-            _ => None,
+            _ => Vec::new(),
         }
     }
 
@@ -177,7 +176,8 @@ impl<'a> VHIRBuilder<'a> {
                     VHIRKind::Port { name: *name, direction: dir, ty: ty_id };
                 Some(self.pool.alloc_node(kind, *span))
             }
-            AstDecl::Var { .. } => self.build_signal_decl(decl),
+            // Var 已在 build_module_from_parts 里通过 build_signal_decl 处理
+            AstDecl::Var { .. } => None,
             _ => None,
         }
     }
