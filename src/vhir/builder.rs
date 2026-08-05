@@ -318,6 +318,22 @@ impl<'a> VHIRBuilder<'a> {
                 };
                 self.pool.alloc_node(kind, *span)
             }
+            AstStmt::AlwaysComb { body, span } => {
+                let body_node = self.build_statement(body);
+                let kind = VHIRKind::ProceduralBlock {
+                    event: None,
+                    stmts: vec![body_node],
+                };
+                self.pool.alloc_node(kind, *span)
+            }
+            AstStmt::AlwaysLatch { body, span } => {
+                let body_node = self.build_statement(body);
+                let kind = VHIRKind::ProceduralBlock {
+                    event: None,
+                    stmts: vec![body_node],
+                };
+                self.pool.alloc_node(kind, *span)
+            }
             // 注意：EventControl 的事件是 AstExpr，不是 AstEvent
             // 需要把 AstExpr 包装成 AstEvent，或者直接使用 expr 构建事件节点
             // 这里暂不处理，因为 AstEvent 是结构化的，EventControl 的事件表达式可能需要解析为 AstEvent
