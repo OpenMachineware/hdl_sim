@@ -3,13 +3,13 @@
 use crate::ast::decl::AstDecl;
 use crate::ast::expr::AstExpr;
 use crate::ast::stmt::AstStmt;
-use crate::base::{NodeId, Span};
+use crate::base::{Span, SyntaxId};
 
 #[derive(Debug, Clone)]
 pub struct AstNode<'a> {
     /// 全局唯一节点ID，Parser创建AST节点时分配，AST生命周期内有效
     /// AST Arena释放后此ID自动失效，不会泄露到VHIR及后续阶段
-    pub node_id: NodeId,
+    pub syntax_id: SyntaxId,
     /// AST节点类型（原枚举逻辑下沉为内部kind）
     pub kind: AstNodeKind<'a>,
     pub span: Span,
@@ -24,16 +24,16 @@ pub enum AstNodeKind<'a> {
 
 impl<'a> AstNode<'a> {
     /// 构造函数：仅由Parser在创建AST节点时调用，强制传入NodeId
-    pub fn new(node_id: NodeId, kind: AstNodeKind<'a>, span: Span) -> Self {
-        Self { node_id, kind, span }
+    pub fn new(syntax_id: SyntaxId, kind: AstNodeKind<'a>, span: Span) -> Self {
+        Self { syntax_id, kind, span }
     }
     /// 获取节点Span（用于错误定位，Span基于FileRepo存活，不受AST Arena释放影响）
     pub fn span(&self) -> Span {
         self.span
     }
     /// 获取节点ID，供Sema阶段查询SemanticDB使用
-    pub fn node_id(&self) -> NodeId {
-        self.node_id
+    pub fn syntax_id(&self) -> SyntaxId {
+        self.syntax_id
     }
     /// 兼容后续Visitor遍历：匹配内部kind
     pub fn kind(&self) -> &AstNodeKind<'a> {

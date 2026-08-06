@@ -7,19 +7,19 @@ use std::hash::{Hash, Hasher};
 /// - 无生命周期参数，生命周期由所属Arena管控，ID本身不持有任何引用
 /// - 各IR层（AST/VHIR/MIR）有独立的ID空间，互不干扰
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
-pub struct NodeId(pub u32);
-impl NodeId {
+pub struct SyntaxId(pub u32);
+impl SyntaxId {
     /// 无效ID常量，用于初始化或占位
-    pub const INVALID: NodeId = NodeId(u32::MAX);
+    pub const INVALID: SyntaxId = SyntaxId(u32::MAX);
     /// 分配下一个ID，仅由Parser/Arena在创建节点时调用
     #[inline]
     pub fn next(current: &mut u32) -> Self {
         let id = *current;
         *current += 1;
-        NodeId(id)
+        SyntaxId(id)
     }
 }
-impl fmt::Display for NodeId {
+impl fmt::Display for SyntaxId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
     }

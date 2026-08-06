@@ -15,7 +15,7 @@ pub trait Visitor<'ast> {
 
     fn visit_node(&mut self, node: &'ast AstNode) -> Self::Output {
         // 匹配AstNode的内部kind，而非顶层枚举（适配新的AstNode结构）
-        // node.node_id()后续可用于SemanticDB查询，当前暂不处理
+        // node.syntax_id()后续可用于SemanticDB查询，当前暂不处理
         match node.kind() {
             AstNodeKind::Decl(decl) => self.visit_decl(decl),
             AstNodeKind::Stmt(stmt) => self.visit_stmt(stmt),

@@ -5,7 +5,7 @@ use crate::ast::stmt::{AstGenCaseItem, AstStmt};
 use crate::ast::r#type::{
     AstEnumValue, AstStructField, AstType, AstUnionField,
 };
-use crate::base::{NodeId, Span, StringId, SymbolId};
+use crate::base::{Span, StringId, SymbolId, SyntaxId};
 use crate::lex::token::TimeValue;
 
 /// 声明节点（带生命周期，在 Arena 中分配）
@@ -15,7 +15,7 @@ pub enum AstDecl<'a> {
     // 设计单元
     // ========================================================================
     Module {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         params: &'a [(SymbolId, Option<&'a AstExpr<'a>>)],
         ports: &'a [AstPort<'a>],
@@ -23,7 +23,7 @@ pub enum AstDecl<'a> {
         span: Span,
     },
     Interface {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         params: &'a [(SymbolId, Option<&'a AstExpr<'a>>)],
         ports: &'a [AstPort<'a>],
@@ -31,32 +31,32 @@ pub enum AstDecl<'a> {
         span: Span,
     },
     Program {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         ports: &'a [AstPort<'a>],
         items: &'a [AstProgramItem<'a>],
         span: Span,
     },
     Package {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         items: &'a [AstPackageItem<'a>],
         span: Span,
     },
     Primitive {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         ports: &'a [AstPort<'a>],
         table: &'a [AstPrimitiveEntry<'a>],
         span: Span,
     },
     Config {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         span: Span,
     },
     Instance {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         module: SymbolId,                   // sub_module
         name: SymbolId,                     // inst
         params: &'a [AstInstanceParam<'a>], // 参数重载 #(.W(8))，这里暂时为空
@@ -64,14 +64,14 @@ pub enum AstDecl<'a> {
         span: Span,
     },
     Import {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         pkg: SymbolId,
         target: ImportTarget<'a>,
         span: Span,
     },
 
     Bind {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         target: SymbolId,   // 被绑定的模块/实例名
         module: SymbolId,   // 要绑进去的模块名
         instance: SymbolId, // 绑定实例名
@@ -84,7 +84,7 @@ pub enum AstDecl<'a> {
     // 类
     // ========================================================================
     Class {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         virtual_: bool,
         extends: Option<SymbolId>,
@@ -98,7 +98,7 @@ pub enum AstDecl<'a> {
     // 函数 / 任务
     // ========================================================================
     Function {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         return_ty: &'a AstType<'a>,
         params: &'a [AstParam<'a>],
@@ -111,7 +111,7 @@ pub enum AstDecl<'a> {
         span: Span,
     },
     Task {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         params: &'a [AstParam<'a>],
         stmts: &'a [AstStmt<'a>],
@@ -123,20 +123,20 @@ pub enum AstDecl<'a> {
     // 数据类型定义
     // ========================================================================
     Typedef {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         ty: &'a AstType<'a>,
         span: Span,
     },
     StructDef {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         fields: &'a [AstStructField<'a>],
         packed: bool,
         span: Span,
     },
     UnionDef {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         fields: &'a [AstUnionField<'a>],
         packed: bool,
@@ -144,7 +144,7 @@ pub enum AstDecl<'a> {
         span: Span,
     },
     EnumDef {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         base_ty: Option<&'a AstType<'a>>,
         values: &'a [AstEnumValue<'a>],
@@ -156,41 +156,41 @@ pub enum AstDecl<'a> {
     // 变量 / 端口 / 参数
     // ========================================================================
     Var {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         names: &'a [(SymbolId, Option<&'a AstExpr<'a>>)],
         ty: &'a AstType<'a>,
         rand_modifier: RandModifier,
         span: Span,
     },
     Port {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         direction: PortDirection,
         ty: &'a AstType<'a>,
         span: Span,
     },
     Param {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         ty: Option<&'a AstType<'a>>,
         default: Option<&'a AstExpr<'a>>,
         span: Span,
     },
     LocalParam {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         ty: Option<&'a AstType<'a>>,
         value: &'a AstExpr<'a>,
         span: Span,
     },
     Constraint {
-        node_id: NodeId,
+        syntax: SyntaxId,
         name: SymbolId,
         body: &'a [&'a AstExpr<'a>], // 约束表达式列表，每个以分号结尾
         span: Span,
     },
     Let {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         expr: &'a AstExpr<'a>,
         span: Span,
@@ -200,25 +200,25 @@ pub enum AstDecl<'a> {
     // 断言
     // ========================================================================
     Assert {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         expr: &'a AstExpr<'a>,
         label: Option<SymbolId>,
         span: Span,
     },
     Assume {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         expr: &'a AstExpr<'a>,
         label: Option<SymbolId>,
         span: Span,
     },
     Cover {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         expr: &'a AstExpr<'a>,
         label: Option<SymbolId>,
         span: Span,
     },
     Restrict {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         expr: &'a AstExpr<'a>,
         label: Option<SymbolId>,
         span: Span,
@@ -228,19 +228,19 @@ pub enum AstDecl<'a> {
     // 并发断言 (property)
     // ========================================================================
     AssertProperty {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         expr: &'a AstExpr<'a>,
         label: Option<SymbolId>,
         span: Span,
     },
     AssumeProperty {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         expr: &'a AstExpr<'a>,
         label: Option<SymbolId>,
         span: Span,
     },
     CoverProperty {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         expr: &'a AstExpr<'a>,
         label: Option<SymbolId>,
         span: Span,
@@ -250,13 +250,13 @@ pub enum AstDecl<'a> {
     // 序列 / 属性定义
     // ========================================================================
     Sequence {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         expr: Option<&'a AstExpr<'a>>,
         span: Span,
     },
     Property {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         expr: Option<&'a AstExpr<'a>>,
         span: Span,
@@ -266,7 +266,7 @@ pub enum AstDecl<'a> {
     // DPI (Direct Programming Interface)
     // ========================================================================
     DpiImport {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         spec: StringId, // "DPI-C" 字符串字面量的 symbol
         context_: bool, // context 修饰符（暂时 false，以后加 KwContext 再开）
         pure: bool,     // pure 修饰符
@@ -277,7 +277,7 @@ pub enum AstDecl<'a> {
         span: Span,
     },
     DpiExport {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         spec: StringId,          // "DPI-C"
         name: SymbolId,          // SV 侧名字
         alias: Option<SymbolId>, // C 侧别名（export "DPI-C" foo = bar;）
@@ -288,7 +288,7 @@ pub enum AstDecl<'a> {
     // 覆盖率
     // ========================================================================
     Covergroup {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         items: &'a [AstCoverItem<'a>],
         span: Span,
@@ -298,18 +298,18 @@ pub enum AstDecl<'a> {
     // 生成
     // ========================================================================
     Generate {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         items: &'a [AstGenItem<'a>],
         span: Span,
     },
     GenerateIf {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         cond: &'a AstExpr<'a>,
         items: &'a [AstGenItem<'a>],
         span: Span,
     },
     GenerateFor {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         init: &'a AstDecl<'a>,
         cond: &'a AstExpr<'a>,
         step: &'a AstStmt<'a>,
@@ -317,7 +317,7 @@ pub enum AstDecl<'a> {
         span: Span,
     },
     GenerateCase {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         expr: &'a AstExpr<'a>,
         items: &'a [AstGenCaseItem<'a>],
         span: Span,
@@ -401,23 +401,23 @@ pub struct AstParam<'a> {
 
 #[derive(Debug, Clone)]
 pub enum AstModuleItem<'a> {
-    Decl(NodeId, &'a AstDecl<'a>, Span),
-    Stmt(NodeId, &'a AstStmt<'a>, Span),
-    Generate(NodeId, &'a AstDecl<'a>, Span),
+    Decl(SyntaxId, &'a AstDecl<'a>, Span),
+    Stmt(SyntaxId, &'a AstStmt<'a>, Span),
+    Generate(SyntaxId, &'a AstDecl<'a>, Span),
     /// `timeunit 1ns;`
     TimeUnit {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         value: TimeValue,
         span: Span,
     },
     /// `timeprecision 1ps;`
     TimePrecision {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         value: TimeValue,
         span: Span,
     },
     Clocking {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         event: &'a AstEvent<'a>,
         items: &'a [AstClockingItem<'a>],
@@ -427,29 +427,29 @@ pub enum AstModuleItem<'a> {
 
 #[derive(Debug, Clone)]
 pub enum AstPackageItem<'a> {
-    Decl(NodeId, &'a AstDecl<'a>, Span),
-    Import(NodeId, SymbolId, Span),
-    Export(NodeId, SymbolId, Span),
+    Decl(SyntaxId, &'a AstDecl<'a>, Span),
+    Import(SyntaxId, SymbolId, Span),
+    Export(SyntaxId, SymbolId, Span),
 }
 
 #[derive(Debug, Clone)]
 pub enum AstClassItem<'a> {
-    Decl(NodeId, &'a AstDecl<'a>, Span),
-    Method(NodeId, &'a AstDecl<'a>, Span),
-    Constraint(NodeId, &'a AstDecl<'a>, Span),
+    Decl(SyntaxId, &'a AstDecl<'a>, Span),
+    Method(SyntaxId, &'a AstDecl<'a>, Span),
+    Constraint(SyntaxId, &'a AstDecl<'a>, Span),
 }
 
 #[derive(Debug, Clone)]
 pub enum AstCoverItem<'a> {
     Coverpoint {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         expr: &'a AstExpr<'a>,
         bins: &'a [AstCoverBin<'a>],
         span: Span,
     },
     Cross {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         points: &'a [SymbolId],
         bins: &'a [AstCoverBin<'a>],
@@ -474,18 +474,18 @@ pub struct AstGenForInit<'a> {
 
 #[derive(Debug, Clone)]
 pub enum AstGenItem<'a> {
-    Decl(NodeId, &'a AstDecl<'a>, Span),
-    Stmt(NodeId, &'a AstStmt<'a>, Span),
+    Decl(SyntaxId, &'a AstDecl<'a>, Span),
+    Stmt(SyntaxId, &'a AstStmt<'a>, Span),
     If {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         cond: &'a AstExpr<'a>,
         then_items: &'a [AstGenItem<'a>],
         else_items: Option<&'a [AstGenItem<'a>]>,
         span: Span,
     },
-    Generate(NodeId, &'a AstDecl<'a>, Span),
+    Generate(SyntaxId, &'a AstDecl<'a>, Span),
     For {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         init: AstGenForInit<'a>,
         cond: &'a AstExpr<'a>,
         step: &'a AstStmt<'a>,
@@ -520,14 +520,14 @@ pub struct AstModportPort<'a> {
 pub enum AstClockingItem<'a> {
     /// `default input #skew output #skew;`
     Default {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         input_skew: Option<&'a AstExpr<'a>>,
         output_skew: Option<&'a AstExpr<'a>>,
         span: Span,
     },
     /// `input name = default_value;`
     Input {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         skew: Option<&'a AstExpr<'a>>,
         default_value: Option<&'a AstExpr<'a>>,
@@ -535,14 +535,14 @@ pub enum AstClockingItem<'a> {
     },
     /// `output name = default_value;`
     Output {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         skew: Option<&'a AstExpr<'a>>,
         default_value: Option<&'a AstExpr<'a>>,
         span: Span,
     },
     /// `inout name;`
-    Inout { node_id: NodeId, name: SymbolId, span: Span },
+    Inout { syntax_id: SyntaxId, name: SymbolId, span: Span },
 }
 
 // ============================================================================
@@ -551,16 +551,16 @@ pub enum AstClockingItem<'a> {
 
 #[derive(Debug, Clone)]
 pub enum AstInterfaceItem<'a> {
-    Decl(NodeId, &'a AstDecl<'a>, Span),
-    Stmt(NodeId, &'a AstStmt<'a>, Span),
+    Decl(SyntaxId, &'a AstDecl<'a>, Span),
+    Stmt(SyntaxId, &'a AstStmt<'a>, Span),
     Modport {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         ports: &'a [AstModportPort<'a>],
         span: Span,
     },
     Clocking {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         name: SymbolId,
         event: &'a AstEvent<'a>,
         items: &'a [AstClockingItem<'a>],
@@ -574,17 +574,17 @@ pub enum AstInterfaceItem<'a> {
 
 #[derive(Debug, Clone)]
 pub enum AstProgramItem<'a> {
-    Decl(NodeId, &'a AstDecl<'a>, Span),
-    Stmt(NodeId, &'a AstStmt<'a>, Span),
+    Decl(SyntaxId, &'a AstDecl<'a>, Span),
+    Stmt(SyntaxId, &'a AstStmt<'a>, Span),
     /// `timeunit 1ns;`
     TimeUnit {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         value: TimeValue,
         span: Span,
     },
     /// `timeprecision 1ps;`
     TimePrecision {
-        node_id: NodeId,
+        syntax_id: SyntaxId,
         value: TimeValue,
         span: Span,
     },
@@ -592,7 +592,7 @@ pub enum AstProgramItem<'a> {
 
 #[derive(Debug, Clone)]
 pub struct AstPortConnection<'a> {
-    pub node_id: NodeId,
+    pub syntax_id: SyntaxId,
     pub port: SymbolId,        // .a 里的 a
     pub expr: &'a AstExpr<'a>, // (w) 里的 w
     pub span: Span,

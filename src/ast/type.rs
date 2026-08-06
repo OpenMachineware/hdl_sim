@@ -3,7 +3,7 @@
 //! 所有类型节点在 Arena 中分配，生命周期绑定到 'a
 
 use crate::ast::expr::AstExpr;
-use crate::base::{NodeId, Span, SymbolId, TypeId};
+use crate::base::{Span, SymbolId, SyntaxId, TypeId};
 
 // ============================================================================
 // AstType — 类型节点（带 type_id 槽位）
@@ -13,15 +13,15 @@ use crate::base::{NodeId, Span, SymbolId, TypeId};
 #[derive(Debug, Clone)]
 pub struct AstType<'a> {
     /// AST节点唯一全局ID，Parser创建时分配，永不修改
-    pub node_id: NodeId,
+    pub syntax_id: SyntaxId,
     pub kind: AstTypeKind<'a>,
     pub span: Span,
 }
 
 impl<'a> AstType<'a> {
     /// NodeId必须由Parser在创建AST节点时分配，AST自身不生成ID
-    pub fn new(node_id: NodeId, kind: AstTypeKind<'a>, span: Span) -> Self {
-        AstType { node_id, kind, span }
+    pub fn new(syntax_id: SyntaxId, kind: AstTypeKind<'a>, span: Span) -> Self {
+        AstType { syntax_id, kind, span }
     }
 
     pub fn span(&self) -> Span {
