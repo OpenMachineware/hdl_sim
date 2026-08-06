@@ -8,12 +8,24 @@ mod assign_flow;
 mod event_control;
 #[path = "sema/functions.rs"]
 mod functions;
+#[path = "sema/functions_advanced.rs"]
+mod functions_advanced;
 #[path = "sema/generate.rs"]
 mod generate;
+#[path = "sema/generate_advanced.rs"]
+mod generate_advanced;
 #[path = "sema/hierarchy.rs"]
 mod hierarchy;
+#[path = "sema/hierarchy_advanced.rs"]
+mod hierarchy_advanced;
+#[path = "sema/import_package.rs"]
+mod import_package;
+#[path = "sema/interfaces.rs"]
+mod interfaces;
 #[path = "sema/module_basic.rs"]
 mod module_basic;
+#[path = "sema/net_types.rs"]
+mod net_types;
 #[path = "sema/operators.rs"]
 mod operators;
 #[path = "sema/params.rs"]
@@ -24,5 +36,7 @@ mod procedural;
 mod process_control;
 #[path = "sema/scope.rs"]
 mod scope;
+#[path = "sema/type_errors.rs"]
+mod type_errors;
 #[path = "sema/types.rs"]
 mod types;
