@@ -247,22 +247,22 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
         match stmt {
             // ---- 过程块（控制流入口）----
             AstStmt::Always { event, body, .. } => {
-                let ev = self.build_event(event);
+                let ev_nodes = self.build_event(event);
                 let body_n = self.build_statement(body);
-                // data_in = [event], control_in = [body]
+                // data_in = [event nodes], control_in = [body]
                 self.pool.alloc_node(
                     VHIRKind::Process { kind: ProcessKind::Always },
                     &[body_n],
-                    &[ev],
+                    &ev_nodes,
                 )
             }
             AstStmt::AlwaysFf { event, body, .. } => {
-                let ev = self.build_event(event);
+                let ev_nodes = self.build_event(event);
                 let body_n = self.build_statement(body);
                 self.pool.alloc_node(
                     VHIRKind::Process { kind: ProcessKind::AlwaysFF },
                     &[body_n],
-                    &[ev],
+                    &ev_nodes,
                 )
             }
             AstStmt::AlwaysComb { body, .. } => {
@@ -273,12 +273,20 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                     &[],
                 )
             }
-            AstStmt::AlwaysLatch { body, .. } => {
+            AstStmt::AlwaysLatch { event, body, .. } => {
+                // When `@(...)` is omitted from `always_latch`, the
+                // sensitivity list is derived from the body during HIR
+                // elaboration, so `data_in` is left empty here.
+                // With explicit `@(a or b)`, build_event returns all nodes.
+                let data_in = match event {
+                    Some(e) => self.build_event(e),
+                    None => Vec::new(),
+                };
                 let body_n = self.build_statement(body);
                 self.pool.alloc_node(
                     VHIRKind::Process { kind: ProcessKind::AlwaysLatch },
                     &[body_n],
-                    &[],
+                    &data_in,
                 )
             }
             AstStmt::Initial { body, .. } => {
@@ -500,18 +508,55 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                 )
             }
 
-            // ---- 跳转 / 过程控制（v1 用 Block 占位，HIR 再建 CFG）----
+            // ---- 跳转 / 过程控制 ----
+            // Break/Continue/Return/Disable/DisableFork: HIR 建 CFG 时再处理，
+            // VHIR 阶段用 Block 占位（保留 controlflow 入口）
             AstStmt::Break { .. }
             | AstStmt::Continue { .. }
             | AstStmt::Return { .. }
             | AstStmt::Disable { .. }
-            | AstStmt::DisableFork { .. }
-            | AstStmt::WaitFork { .. }
-            | AstStmt::WaitOrder { .. }
-            | AstStmt::Deassign { .. }
-            | AstStmt::Force { .. }
-            | AstStmt::Release { .. } => {
+            | AstStmt::DisableFork { .. } => {
                 self.pool.alloc_node(VHIRKind::Block, &[], &[])
+            }
+            AstStmt::WaitFork { .. } => {
+                // wait fork; — 阻塞直到所有 fork 子进程结束，无 data_in
+                self.pool.alloc_node(VHIRKind::WaitFork, &[], &[])
+            }
+            AstStmt::WaitOrder { events, .. } => {
+                // wait_order(e1, e2, ...); — 按序等待事件
+                // 每个事件生成 EventControl 节点，按序挂在 WaitOrder 的 data_in
+                let ev_nodes: Vec<NodeId> = events
+                    .iter()
+                    .map(|e| self.build_event_from_expr(e))
+                    .collect();
+                self.pool.alloc_node(VHIRKind::WaitOrder, &[], &ev_nodes)
+            }
+
+            // ---- 过程赋值变体 ----
+            AstStmt::Force { lhs, rhs, .. } => {
+                let l = self.build_expression(lhs);
+                let r = self.build_expression(rhs);
+                self.pool.alloc_node(
+                    VHIRKind::Assign { kind: AssignKind::Force },
+                    &[],
+                    &[l, r],
+                )
+            }
+            AstStmt::Release { lhs, .. } => {
+                let l = self.build_expression(lhs);
+                self.pool.alloc_node(
+                    VHIRKind::Assign { kind: AssignKind::Release },
+                    &[],
+                    &[l],
+                )
+            }
+            AstStmt::Deassign { lhs, .. } => {
+                let l = self.build_expression(lhs);
+                self.pool.alloc_node(
+                    VHIRKind::Assign { kind: AssignKind::Deassign },
+                    &[],
+                    &[l],
+                )
             }
 
             // ---- 声明语句 / 表达式语句 / 空 ----
@@ -791,6 +836,23 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                 }
                 self.pool.alloc_node(VHIRKind::DistItem, &[], &data)
             }
+            AstExpr::EventList { events, .. } => {
+                // EventList 不应直接作为表达式出现（应在 build_event 中展开），
+                // 兜底：拼接所有子事件的表达式用 Concatenate 聚合
+                let mut data = Vec::with_capacity(events.len());
+                for ev in *events {
+                    data.push(self.build_expression(ev.expr));
+                }
+                self.pool.alloc_node(VHIRKind::Concatenate { ty }, &[], &data)
+            }
+            AstExpr::EventWildcard { .. } => {
+                // EventWildcard 不应作为表达式出现；返回 Const Undefined 占位
+                self.pool.alloc_node(
+                    VHIRKind::Const { value: ConstValue::Undefined, ty },
+                    &[],
+                    &[],
+                )
+            }
         }
     }
 
@@ -798,11 +860,31 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
     // 事件构建
     // ========================================================================
 
-    /// 从 AstEvent（结构化）构建 EventControl 节点。
-    fn build_event(&mut self, event: &AstEvent) -> NodeId {
+    /// 从 AstEvent 构建 EventControl 节点列表。
+    ///
+    /// 返回 Vec 是因为 `@(a or posedge rst)` 会生成多个 EventControl 节点；
+    /// `@(*)` 通配返回空 Vec（敏感列表后续 HIR 推导）。
+    fn build_event(&mut self, event: &AstEvent) -> Vec<NodeId> {
+        // 先看 AstEvent.expr 是否是 EventList 包装（多事件）
+        if let AstExpr::EventList { events, .. } = event.expr {
+            let mut result = Vec::with_capacity(events.len());
+            for ev in *events {
+                result.extend(self.build_event(ev));
+            }
+            return result;
+        }
+        // EventWildcard：无显式事件，返回空 Vec
+        if let AstExpr::EventWildcard { .. } = event.expr {
+            return Vec::new();
+        }
+        // 单事件：正常构建 1 个 EventControl 节点
         let expr_n = self.build_expression(event.expr);
         let edge = event.edge.map(map_edge_kind);
-        self.pool.alloc_node(VHIRKind::EventControl { edge }, &[], &[expr_n])
+        vec![self.pool.alloc_node(
+            VHIRKind::EventControl { edge },
+            &[],
+            &[expr_n],
+        )]
     }
 
     /// 从 AstExpr（EventExpr 或普通表达式）构建事件节点。

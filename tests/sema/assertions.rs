@@ -1,0 +1,138 @@
+//! 立即断言：assert / assume / cover
+//!
+//! SystemVerilog 立即断言在过程块中使用，sema 应解析并做条件表达式类型检查。
+
+use hdlsim::driver::sema_check;
+
+// ==================== immediate assert ====================
+
+#[test]
+fn test_immediate_assert_basic() {
+    let src = r#"
+    module m;
+        logic a;
+        initial begin
+            assert (a) ;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_immediate_assert_with_then() {
+    let src = r#"
+    module m;
+        logic a, b;
+        initial begin
+            assert (a) b = 1'b1;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_immediate_assert_with_else() {
+    let src = r#"
+    module m;
+        logic a, b;
+        initial begin
+            assert (a) else b = 1'b0;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_immediate_assert_with_then_else() {
+    let src = r#"
+    module m;
+        logic a, b, c;
+        initial begin
+            assert (a) b = 1'b1; else c = 1'b0;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_immediate_assert_with_begin_end() {
+    let src = r#"
+    module m;
+        logic a, b, c;
+        initial begin
+            assert (a) begin
+                b = 1'b1;
+            end else begin
+                c = 1'b0;
+            end
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_immediate_assert_complex_cond() {
+    let src = r#"
+    module m;
+        logic a, b;
+        initial begin
+            assert (a && b || !a) ;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== 负例 ====================
+
+#[test]
+fn test_immediate_assert_undeclared_cond() {
+    let src = r#"
+    module m;
+        initial begin
+            assert (a) ;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.has_undeclared(), "expected undeclared `a`");
+}
+
+#[test]
+fn test_immediate_assert_undeclared_in_then() {
+    let src = r#"
+    module m;
+        logic a;
+        initial begin
+            assert (a) b = 1'b1;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.has_undeclared(), "expected undeclared `b`");
+}
+
+#[test]
+fn test_immediate_assert_undeclared_in_else() {
+    let src = r#"
+    module m;
+        logic a;
+        initial begin
+            assert (a) else c = 1'b0;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.has_undeclared(), "expected undeclared `c`");
+}

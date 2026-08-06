@@ -214,6 +214,21 @@ pub enum AstExpr<'a> {
         expr: &'a AstExpr<'a>,
         span: Span,
     },
+    /// 多事件列表 —— 用于 `@(a or b or posedge rst)` 组合事件控制。
+    /// 当 `parse_event_control` 返回单个 `AstEvent` 时，其 `expr` 字段
+    /// 可能是 `EventList` 而非单一 signal，提醒下游（VHIR build_event）
+    /// 需遍历展开为多个 EventControl 节点。
+    EventList {
+        syntax_id: SyntaxId,
+        events: &'a [&'a AstEvent<'a>],
+        span: Span,
+    },
+    /// `@(*)` / `@*` 隐式敏感列表占位 —— 没有显式事件表达式，
+    /// 实际敏感列表由后续 HIR 从过程块 body 推导。
+    EventWildcard {
+        syntax_id: SyntaxId,
+        span: Span,
+    },
 
     // ========================================================================
     // 数组字面量
@@ -274,6 +289,8 @@ impl<'a> AstExpr<'a> {
             AstExpr::Dist { span, .. } => *span,
             AstExpr::Matches { span, .. } => *span,
             AstExpr::EventExpr { span, .. } => *span,
+            AstExpr::EventList { span, .. } => *span,
+            AstExpr::EventWildcard { span, .. } => *span,
             AstExpr::ArrayLiteral { span, .. } => *span,
             AstExpr::StructLiteral { span, .. } => *span,
             AstExpr::Range { span, .. } => *span,
@@ -313,6 +330,8 @@ impl<'a> AstExpr<'a> {
             | AstExpr::Dist { syntax_id, .. }
             | AstExpr::Matches { syntax_id, .. }
             | AstExpr::EventExpr { syntax_id, .. }
+            | AstExpr::EventList { syntax_id, .. }
+            | AstExpr::EventWildcard { syntax_id, .. }
             | AstExpr::ArrayLiteral { syntax_id, .. }
             | AstExpr::StructLiteral { syntax_id, .. }
             | AstExpr::Range { syntax_id, .. }

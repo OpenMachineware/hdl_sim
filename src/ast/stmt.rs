@@ -12,11 +12,13 @@ pub enum AstStmt<'a> {
     // ========================================================================
     Begin {
         syntax_id: SyntaxId,
+        label: Option<SymbolId>,
         items: &'a [AstStmt<'a>],
         span: Span,
     },
     Fork {
         syntax_id: SyntaxId,
+        label: Option<SymbolId>,
         items: &'a [AstStmt<'a>],
         join_type: JoinType,
         span: Span,
@@ -57,6 +59,14 @@ pub enum AstStmt<'a> {
     },
     AlwaysLatch {
         syntax_id: SyntaxId,
+        /// Level-sensitive event control.
+        ///
+        /// When omitted syntactically (`always_latch begin..end` without
+        /// an explicit `@(...)`), the sensitivity list must be derived from
+        /// the body later (during HIR elaboration). The AST stores only
+        /// what is syntactically present: `Some(event)` when `@(...)` is
+        /// explicitly written, or `None` when it is not.
+        event: Option<&'a AstEvent<'a>>,
         body: &'a AstStmt<'a>,
         span: Span,
     },

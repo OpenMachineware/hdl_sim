@@ -43,6 +43,29 @@ pub struct SemaContext<'a> {
     /// 引用边：使用位置的 syntax_id → 定义位置的 syntax_id 列表
     /// VHIR Builder 直接把这个表转成 VHIRNode 的 edges
     pub references: FxHashMap<SyntaxId, Vec<SyntaxId>>,
+
+    /// Typedef / named type 名字 → 解析后的 TypeId。
+    ///
+    /// 类型解析阶段（resolve_named）用表查找用户定义类型。
+    /// visitor 在 visit_decl 的 Typedef/StructDef/UnionDef/EnumDef
+    /// 解析完后把 (name, TypeId) 注册进来。
+    /// typedef 名称本身也应通过 visitor declare_symbol 登记到作用域栈做
+    /// 未声明检查，但类型查找走的是这里（因为 scope 栈存的是 symbol
+    /// 定义信息，resolve_type 需要在 TypeResolver 中查表，走 SemaContext）。
+    pub typedefs: FxHashMap<SymbolId, crate::base::type_pool::TypeId>,
+
+    /// 顶层设计单元（module / interface / program / package）名字 → 定义点。
+    ///
+    /// 用于 `模块重复定义检查`。visitor 在处理 Design Unit 声明前，先查询
+    /// 该表；若命中则 emit ModuleAlreadyDefined 错误并跳过该单元的遍历。
+    pub defined_design_units: FxHashMap<SymbolId, SyntaxId>,
+
+    /// LocalParam / Parameter 常量名 → 求值结果。
+    ///
+    /// 用于 `常量折叠`：resolver 的 eval_constant_expression 在遇到
+    /// Identifier 时查此表，将符号引用直接替换为其常量值，以便进一步
+    /// 推导逻辑向量宽度、generate 条件等。
+    pub const_values: FxHashMap<SymbolId, u64>,
 }
 
 impl<'a> SemaContext<'a> {
@@ -51,11 +74,13 @@ impl<'a> SemaContext<'a> {
             type_pool,
             current_module: None,
             errors: SemaErrorCollector::new(),
-            // 新增字段初始化
             syntax_to_type: FxHashMap::default(),
             syntax_to_def_symbol: FxHashMap::default(),
             symbol_to_def_syntax: FxHashMap::default(),
             references: FxHashMap::default(),
+            typedefs: FxHashMap::default(),
+            defined_design_units: FxHashMap::default(),
+            const_values: FxHashMap::default(),
         }
     }
 
@@ -105,5 +130,58 @@ impl<'a> SemaContext<'a> {
         use_syntax_id: SyntaxId,
     ) -> Option<&[SyntaxId]> {
         self.references.get(&use_syntax_id).map(|v| v.as_slice())
+    }
+
+    /// 注册一个 typedef/struct/enum/union 名字到 TypeId 的映射。
+    /// 后续 resolve_named 用它做名字解析。
+    pub fn register_typedef_name(
+        &mut self,
+        name: SymbolId,
+        ty: crate::base::type_pool::TypeId,
+    ) {
+        self.typedefs.insert(name, ty);
+    }
+
+    /// 按名字解析 typedef/struct/enum/union 定义出的类型。
+    /// 返回 None 表示名字未定义（调用方决定是否报 TypeNotFound）。
+    pub fn resolve_typedef_name(
+        &self,
+        name: SymbolId,
+    ) -> Option<crate::base::type_pool::TypeId> {
+        self.typedefs.get(&name).copied()
+    }
+
+    /// 尝试注册一个设计单元（module / interface / program / package）的名字。
+    /// 若同名单元已注册 → 返回 Err(SyntaxId) 指向原定义位置，调用方应报
+    /// ModuleAlreadyDefined；否则返回 Ok(()) 并登记。
+    pub fn try_register_design_unit(
+        &mut self,
+        name: SymbolId,
+        new_def_syntax: SyntaxId,
+    ) -> Result<(), SyntaxId> {
+        if let Some(&prev) = self.defined_design_units.get(&name) {
+            return Err(prev);
+        }
+        self.defined_design_units.insert(name, new_def_syntax);
+        Ok(())
+    }
+
+    /// 尝试注册一个 localparam/parameter 名字 → 常量值的映射。
+    /// 若 name 已存在（重复声明），返回 false，调用方走 SymbolAlreadyDefined。
+    pub fn try_register_const_value(
+        &mut self,
+        name: SymbolId,
+        value: u64,
+    ) -> bool {
+        if self.const_values.contains_key(&name) {
+            return false;
+        }
+        self.const_values.insert(name, value);
+        true
+    }
+
+    /// 查询已登记的 localparam/parameter 常量值。
+    pub fn resolve_const_value(&self, name: SymbolId) -> Option<u64> {
+        self.const_values.get(&name).copied()
     }
 }

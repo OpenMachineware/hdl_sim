@@ -19,7 +19,7 @@ use crate::base::{Span, SymbolId, SyntaxId, TypeId};
 use crate::sema::context::SemaContext;
 use crate::sema::error::{SemaError, SemaErrorKind};
 use crate::sema::resolver::TypeResolver;
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 
 // 双生命周期：
 // - `'a`：SemaContext 内部的 arena / pool 借用，也是 AST 的生命周期。
@@ -30,13 +30,13 @@ use std::collections::HashMap;
 // `units: AstNode<'a>` 持有）会把 visitor 的 &mut 锁住到 units 释放。
 pub struct SemaVisitor<'a, 'ctx> {
     ctx: &'ctx mut SemaContext<'a>,
-    scopes: Vec<HashMap<SymbolId, (SyntaxId, TypeId)>>,
+    scopes: Vec<FxHashMap<SymbolId, (SyntaxId, TypeId)>>,
 }
 
 impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     pub fn new(ctx: &'ctx mut SemaContext<'a>) -> Self {
         let mut scopes = Vec::new();
-        scopes.push(HashMap::new());
+        scopes.push(FxHashMap::default());
         SemaVisitor { ctx, scopes }
     }
 
@@ -44,7 +44,7 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     // Scope management
     // ========================================================================
     fn push_scope(&mut self) {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(FxHashMap::default());
     }
 
     fn pop_scope(&mut self) {
@@ -52,6 +52,22 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     }
 
     fn declare(&mut self, name: SymbolId, def_syntax_id: SyntaxId, ty: TypeId) {
+        // 重复定义检查：当前作用域（同名）已声明 → SymbolAlreadyDefined
+        if let Some(current) = self.scopes.last() {
+            if current.contains_key(&name) {
+                let span =
+                    Span::new(crate::base::source_db::FileId::INVALID, 0, 0);
+                let err = SemaError::new(
+                    def_syntax_id,
+                    SemaErrorKind::SymbolAlreadyDefined {
+                        name: format!("sym_{}", name.0),
+                    },
+                    span,
+                );
+                self.ctx.errors.push(err);
+                return;
+            }
+        }
         if let Some(current) = self.scopes.last_mut() {
             current.insert(name, (def_syntax_id, ty));
         }
@@ -106,35 +122,107 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     // ========================================================================
     pub fn visit_decl(&mut self, decl: &AstDecl<'a>) {
         match decl {
-            AstDecl::Module { ports, items, .. } => {
-                self.push_scope();
-                for port in *ports {
-                    self.visit_port(port);
+            AstDecl::Module {
+                syntax_id,
+                name,
+                params: _,
+                ports,
+                items,
+                span,
+            } => match self.ctx.try_register_design_unit(*name, *syntax_id) {
+                Ok(()) => {
+                    self.push_scope();
+                    for port in *ports {
+                        self.visit_port(port);
+                    }
+                    for item in *items {
+                        self.visit_module_item(item);
+                    }
+                    self.pop_scope();
                 }
-                for item in *items {
-                    self.visit_module_item(item);
+                Err(_prev_syntax) => {
+                    let err = SemaError::new(
+                        *syntax_id,
+                        SemaErrorKind::ModuleAlreadyDefined {
+                            name: format!("sym_{}", name.0),
+                        },
+                        *span,
+                    );
+                    self.ctx.errors.push(err);
                 }
-                self.pop_scope();
+            },
+            AstDecl::Interface {
+                syntax_id,
+                name,
+                params: _,
+                ports,
+                items,
+                span,
+            } => match self.ctx.try_register_design_unit(*name, *syntax_id) {
+                Ok(()) => {
+                    self.push_scope();
+                    for port in *ports {
+                        self.visit_port(port);
+                    }
+                    for item in *items {
+                        self.visit_interface_item(item);
+                    }
+                    self.pop_scope();
+                }
+                Err(_) => {
+                    let err = SemaError::new(
+                        *syntax_id,
+                        SemaErrorKind::ModuleAlreadyDefined {
+                            name: format!("sym_{}", name.0),
+                        },
+                        *span,
+                    );
+                    self.ctx.errors.push(err);
+                }
+            },
+            AstDecl::Program { syntax_id, name, ports, items, span } => {
+                match self.ctx.try_register_design_unit(*name, *syntax_id) {
+                    Ok(()) => {
+                        self.push_scope();
+                        for port in *ports {
+                            self.visit_port(port);
+                        }
+                        for item in *items {
+                            self.visit_program_item(item);
+                        }
+                        self.pop_scope();
+                    }
+                    Err(_) => {
+                        let err = SemaError::new(
+                            *syntax_id,
+                            SemaErrorKind::ModuleAlreadyDefined {
+                                name: format!("sym_{}", name.0),
+                            },
+                            *span,
+                        );
+                        self.ctx.errors.push(err);
+                    }
+                }
             }
-            AstDecl::Interface { ports, items, .. } => {
-                for port in *ports {
-                    self.visit_port(port);
-                }
-                for item in *items {
-                    self.visit_interface_item(item);
-                }
-            }
-            AstDecl::Program { ports, items, .. } => {
-                for port in *ports {
-                    self.visit_port(port);
-                }
-                for item in *items {
-                    self.visit_program_item(item);
-                }
-            }
-            AstDecl::Package { items, .. } => {
-                for item in *items {
-                    self.visit_package_item(item);
+            AstDecl::Package { syntax_id, name, items, span } => {
+                match self.ctx.try_register_design_unit(*name, *syntax_id) {
+                    Ok(()) => {
+                        self.push_scope();
+                        for item in *items {
+                            self.visit_package_item(item);
+                        }
+                        self.pop_scope();
+                    }
+                    Err(_) => {
+                        let err = SemaError::new(
+                            *syntax_id,
+                            SemaErrorKind::ModuleAlreadyDefined {
+                                name: format!("sym_{}", name.0),
+                            },
+                            *span,
+                        );
+                        self.ctx.errors.push(err);
+                    }
                 }
             }
             AstDecl::Class { params, items, .. } => {
@@ -175,24 +263,37 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
                 self.pop_scope();
             }
-            AstDecl::Typedef { syntax_id, ty, .. } => {
-                self.resolve_type(ty.syntax_id, ty);
-                if let Some(ty_id) = self.ctx.syntax_to_type.get(&ty.syntax_id)
-                {
-                    self.ctx.syntax_to_type.insert(*syntax_id, *ty_id);
+            AstDecl::Typedef { syntax_id, name, ty, .. } => {
+                let inner_sid = ty.syntax_id;
+                self.resolve_type(inner_sid, ty);
+                let maybe_ty = self.ctx.syntax_to_type.get(&inner_sid).copied();
+                if let Some(ty_id) = maybe_ty {
+                    self.ctx.syntax_to_type.insert(*syntax_id, ty_id);
+                    self.ctx.register_typedef_name(*name, ty_id);
+                    self.declare(*name, *syntax_id, ty_id);
                 }
             }
-            AstDecl::StructDef { fields, .. } => {
+            AstDecl::StructDef { syntax_id, name, fields, .. } => {
                 for field in *fields {
                     self.resolve_type(field.ty.syntax_id, field.ty);
                 }
+                let maybe_ty = self.ctx.syntax_to_type.get(syntax_id).copied();
+                if let Some(ty_id) = maybe_ty {
+                    self.ctx.register_typedef_name(*name, ty_id);
+                    self.declare(*name, *syntax_id, ty_id);
+                }
             }
-            AstDecl::UnionDef { fields, .. } => {
+            AstDecl::UnionDef { syntax_id, name, fields, .. } => {
                 for field in *fields {
                     self.resolve_type(field.ty.syntax_id, field.ty);
                 }
+                let maybe_ty = self.ctx.syntax_to_type.get(syntax_id).copied();
+                if let Some(ty_id) = maybe_ty {
+                    self.ctx.register_typedef_name(*name, ty_id);
+                    self.declare(*name, *syntax_id, ty_id);
+                }
             }
-            AstDecl::EnumDef { base_ty, values, .. } => {
+            AstDecl::EnumDef { syntax_id, name, base_ty, values, .. } => {
                 if let Some(ty) = base_ty {
                     self.resolve_type(ty.syntax_id, ty);
                 }
@@ -200,6 +301,11 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     if let Some(expr) = &value.value {
                         self.visit_expr(expr);
                     }
+                }
+                let maybe_ty = self.ctx.syntax_to_type.get(syntax_id).copied();
+                if let Some(ty_id) = maybe_ty {
+                    self.ctx.register_typedef_name(*name, ty_id);
+                    self.declare(*name, *syntax_id, ty_id);
                 }
             }
             AstDecl::Var { syntax_id, names, ty, .. } => {
@@ -236,13 +342,25 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
                 if let Some(expr) = default {
                     self.visit_expr(expr);
+                    // 常量折叠：求值 default 表达式，成功则登记 const_values
+                    if let Some(v) = self.eval_constant_expr(expr) {
+                        let _ = self.ctx.try_register_const_value(*name, v);
+                    }
                 }
             }
-            AstDecl::LocalParam { ty, value, .. } => {
+            AstDecl::LocalParam { syntax_id, name, ty, value, .. } => {
                 if let Some(ty) = ty {
                     self.resolve_type(ty.syntax_id, ty);
                 }
                 self.visit_expr(value);
+                if let Some(v) = self.eval_constant_expr(value) {
+                    let _ = self.ctx.try_register_const_value(*name, v);
+                }
+                // LocalParam 也应当作为 symbol 登记到 scope（之后 const fold 可查）
+                // 使用 logic 类型占位：localparam 最常见是 int 类型，
+                // 类型不匹配不影响 const fold（查的是 const_values 表）。
+                let fallback_ty = self.ctx.type_pool.logic();
+                self.declare(*name, *syntax_id, fallback_ty);
             }
             AstDecl::Assert { expr, .. } => self.visit_expr(expr),
             AstDecl::Assume { expr, .. } => self.visit_expr(expr),
@@ -294,6 +412,26 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     self.visit_gen_case_item(item);
                 }
             }
+            AstDecl::Instance { params, conns, .. } => {
+                // 实例化：参数重载表达式 + 端口连接表达式都需做符号查找
+                for param in *params {
+                    self.visit_expr(param.expr);
+                }
+                for conn in *conns {
+                    self.visit_expr(conn.expr);
+                }
+            }
+            AstDecl::Bind { params, conns, .. } => {
+                for param in *params {
+                    self.visit_expr(param.expr);
+                }
+                for conn in *conns {
+                    self.visit_expr(conn.expr);
+                }
+            }
+            AstDecl::Import { .. } => {
+                // 包 import：仅符号注册，后续 Sema 处理名字空间，这里先跳过
+            }
             _ => {}
         }
     }
@@ -343,15 +481,29 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     // ========================================================================
     pub fn visit_stmt(&mut self, stmt: &AstStmt<'a>) {
         match stmt {
-            AstStmt::Begin { items, .. } => {
+            AstStmt::Begin { syntax_id, label, items, .. } => {
+                // block label 声明在外层 scope（整个外层作用域可见），
+                // 然后 push 新 scope 用于块内部变量等。
+                if let Some(lbl) = label {
+                    let lbl_ty = self.ctx.type_pool.event();
+                    self.declare(*lbl, *syntax_id, lbl_ty);
+                }
+                self.push_scope();
                 for item in *items {
                     self.visit_stmt(item);
                 }
+                self.pop_scope();
             }
-            AstStmt::Fork { items, .. } => {
+            AstStmt::Fork { syntax_id, label, items, .. } => {
+                if let Some(lbl) = label {
+                    let lbl_ty = self.ctx.type_pool.event();
+                    self.declare(*lbl, *syntax_id, lbl_ty);
+                }
+                self.push_scope();
                 for item in *items {
                     self.visit_stmt(item);
                 }
+                self.pop_scope();
             }
             AstStmt::Always { event, body, .. } => {
                 self.visit_event(event);
@@ -364,7 +516,12 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 self.visit_event(event);
                 self.visit_stmt(body);
             }
-            AstStmt::AlwaysLatch { body, .. } => self.visit_stmt(body),
+            AstStmt::AlwaysLatch { event, body, .. } => {
+                if let Some(ev) = event {
+                    self.visit_event(ev);
+                }
+                self.visit_stmt(body);
+            }
             AstStmt::DelayControl { delay, body, .. } => {
                 self.visit_expr(delay);
                 self.visit_stmt(body);
@@ -435,9 +592,18 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     self.visit_expr(e);
                 }
             }
-            AstStmt::Disable { target, .. } => {
-                if let DisableTarget::Expr(expr) = target {
-                    self.visit_expr(expr);
+            AstStmt::Disable { target, syntax_id, span } => {
+                match target {
+                    DisableTarget::Fork => {
+                        // disable fork; — 无符号，无需处理
+                    }
+                    DisableTarget::Label(lbl) => {
+                        // block label：走同 lookup 路径（未找到 → undeclared）
+                        self.lookup(*lbl, *syntax_id, *span);
+                    }
+                    DisableTarget::Expr(expr) => {
+                        self.visit_expr(expr);
+                    }
                 }
             }
             AstStmt::Assign { lhs, rhs, .. } => {
@@ -580,6 +746,14 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 self.visit_expr(pattern);
             }
             AstExpr::EventExpr { expr, .. } => self.visit_expr(expr),
+            AstExpr::EventList { events, .. } => {
+                for ev in *events {
+                    self.visit_expr(ev.expr);
+                }
+            }
+            AstExpr::EventWildcard { .. } => {
+                // `@(*)` 通配：无显式事件表达式，留空
+            }
             AstExpr::ArrayLiteral { elems, .. } => {
                 for elem in *elems {
                     self.visit_expr(elem);
@@ -799,10 +973,26 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     // Type resolution
     // ========================================================================
     fn resolve_type(&mut self, syntax_id: SyntaxId, ty: &AstType<'a>) {
-        let mut resolver =
-            TypeResolver::new(self.ctx.type_pool, &mut self.ctx.errors);
+        let mut resolver = TypeResolver::new(
+            self.ctx.type_pool,
+            &mut self.ctx.errors,
+            &self.ctx.typedefs,
+            &self.ctx.const_values,
+        );
         let id = resolver.resolve_type(ty);
         self.ctx.syntax_to_type.insert(syntax_id, id);
+    }
+
+    /// 对常量表达式求值（用于 localparam/parameter 常量折叠）。
+    /// 内部 new 一个临时 TypeResolver 复用 eval_constant_expression 逻辑，
+    /// 但 TypeResolver 的 type_pool 和 errors 是 mut 借用，此处传入空引用
+    /// （eval_constant_expression 只读取 const_values，无需其他字段）。
+    /// 为避免冲突，此处用一个静态方法。
+    fn eval_constant_expr(&self, expr: &AstExpr<'a>) -> Option<u64> {
+        // 直接复用 resolver 的 eval 逻辑：TypeResolver 提供的 eval_constant_expression
+        // 只访问 &self.const_values，type_pool/errors 未用到。为避免对 mut ctx 借用
+        // 冲突，用独立函数 eval_const_expr_fallback。
+        eval_constant_fallback(expr, &self.ctx.const_values)
     }
 
     /// Best-effort extraction of the `syntax_id` carried by an `AstExpr`
@@ -838,10 +1028,147 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
             | AstExpr::Dist { syntax_id, .. }
             | AstExpr::Matches { syntax_id, .. }
             | AstExpr::EventExpr { syntax_id, .. }
+            | AstExpr::EventList { syntax_id, .. }
+            | AstExpr::EventWildcard { syntax_id, .. }
             | AstExpr::ArrayLiteral { syntax_id, .. }
             | AstExpr::StructLiteral { syntax_id, .. }
             | AstExpr::Range { syntax_id, .. }
             | AstExpr::DistItem { syntax_id, .. } => *syntax_id,
         }
+    }
+}
+
+/// 常量表达式求值（localparam/parameter 折叠）。
+/// 与 resolver.rs 中 TypeResolver::eval_constant_expression 保持语义一致，
+/// 此处作为 visitor 侧独立入口，避免借用 ctx.type_pool / ctx.errors 的冲突。
+fn eval_constant_fallback(
+    expr: &AstExpr<'_>,
+    values: &FxHashMap<SymbolId, u64>,
+) -> Option<u64> {
+    match expr {
+        AstExpr::LiteralInt { value, .. } => value.parse::<u64>().ok(),
+        AstExpr::Identifier { name, .. } => values.get(name).copied(),
+        AstExpr::UnaryOp { op, operand, .. } => {
+            let v = eval_constant_fallback(operand, values)?;
+            match op {
+                crate::ast::expr::UnaryOp::Minus => Some(v.wrapping_neg()),
+                crate::ast::expr::UnaryOp::Plus => Some(v),
+                crate::ast::expr::UnaryOp::LogicalNot => {
+                    Some(if v == 0 { 1 } else { 0 })
+                }
+                crate::ast::expr::UnaryOp::BitNot => Some(!v),
+                crate::ast::expr::UnaryOp::ReductionAnd
+                | crate::ast::expr::UnaryOp::BitAnd => {
+                    if v == u64::MAX {
+                        Some(1)
+                    } else {
+                        Some(0)
+                    }
+                }
+                crate::ast::expr::UnaryOp::ReductionOr
+                | crate::ast::expr::UnaryOp::BitOr => {
+                    if v == 0 {
+                        Some(0)
+                    } else {
+                        Some(1)
+                    }
+                }
+                crate::ast::expr::UnaryOp::ReductionXor
+                | crate::ast::expr::UnaryOp::BitXor => {
+                    Some(v.count_ones() as u64 & 1)
+                }
+                crate::ast::expr::UnaryOp::BitNand => {
+                    if v == u64::MAX {
+                        Some(0)
+                    } else {
+                        Some(1)
+                    }
+                }
+                crate::ast::expr::UnaryOp::BitNor => {
+                    if v == 0 {
+                        Some(1)
+                    } else {
+                        Some(0)
+                    }
+                }
+                crate::ast::expr::UnaryOp::BitXnor => {
+                    Some(if (v.count_ones() & 1) == 0 { 1 } else { 0 })
+                }
+            }
+        }
+        AstExpr::BinaryOp { op, left, right, .. } => {
+            let l = eval_constant_fallback(left, values)?;
+            let r = eval_constant_fallback(right, values)?;
+            match op {
+                crate::ast::expr::BinaryOp::Add => Some(l.wrapping_add(r)),
+                crate::ast::expr::BinaryOp::Sub => Some(l.wrapping_sub(r)),
+                crate::ast::expr::BinaryOp::Mul => Some(l.wrapping_mul(r)),
+                crate::ast::expr::BinaryOp::Div => {
+                    if r == 0 {
+                        None
+                    } else {
+                        Some(l / r)
+                    }
+                }
+                crate::ast::expr::BinaryOp::Mod => {
+                    if r == 0 {
+                        None
+                    } else {
+                        Some(l % r)
+                    }
+                }
+                crate::ast::expr::BinaryOp::BitAnd => Some(l & r),
+                crate::ast::expr::BinaryOp::BitOr => Some(l | r),
+                crate::ast::expr::BinaryOp::BitXor => Some(l ^ r),
+                crate::ast::expr::BinaryOp::LShift => {
+                    if r >= 64 {
+                        Some(0)
+                    } else {
+                        Some(l << r)
+                    }
+                }
+                crate::ast::expr::BinaryOp::RShift => {
+                    if r >= 64 {
+                        Some(0)
+                    } else {
+                        Some(l >> r)
+                    }
+                }
+                crate::ast::expr::BinaryOp::Lt => {
+                    Some(if l < r { 1 } else { 0 })
+                }
+                crate::ast::expr::BinaryOp::Le => {
+                    Some(if l <= r { 1 } else { 0 })
+                }
+                crate::ast::expr::BinaryOp::Gt => {
+                    Some(if l > r { 1 } else { 0 })
+                }
+                crate::ast::expr::BinaryOp::Ge => {
+                    Some(if l >= r { 1 } else { 0 })
+                }
+                crate::ast::expr::BinaryOp::Eq => {
+                    Some(if l == r { 1 } else { 0 })
+                }
+                crate::ast::expr::BinaryOp::Neq => {
+                    Some(if l != r { 1 } else { 0 })
+                }
+                crate::ast::expr::BinaryOp::LogicalAnd => {
+                    Some(if l != 0 && r != 0 { 1 } else { 0 })
+                }
+                crate::ast::expr::BinaryOp::LogicalOr => {
+                    Some(if l != 0 || r != 0 { 1 } else { 0 })
+                }
+                _ => None,
+            }
+        }
+        AstExpr::Conditional { cond, then_expr, else_expr, .. } => {
+            let c = eval_constant_fallback(cond, values)?;
+            if c != 0 {
+                eval_constant_fallback(then_expr, values)
+            } else {
+                eval_constant_fallback(else_expr, values)
+            }
+        }
+        _ => None,
     }
 }

@@ -134,6 +134,7 @@ impl Lexer {
         map.insert("before".to_string(), KwBefore);
         map.insert("inside".to_string(), KwInside);
         map.insert("dist".to_string(), KwDist);
+        map.insert("or".to_string(), KwOr);
         map.insert("unique".to_string(), KwUnique);
         map.insert("priority".to_string(), KwPriority);
         map.insert("wildcard".to_string(), KwWildcard);
@@ -214,6 +215,8 @@ impl Lexer {
         map.insert("distribution".to_string(), KwDistribution);
         map.insert("force".to_string(), KwForce);
         map.insert("release".to_string(), KwRelease);
+        map.insert("deassign".to_string(), KwDeassign);
+        map.insert("edge".to_string(), KwEdge);
         map.insert("let".to_string(), KwLet);
         // 这三个关键字只在一个特定上下文里有意义：
         // covergroup 内部的 bins / illegal_bins / ignore_bins 块里。

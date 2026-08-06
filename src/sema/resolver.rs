@@ -8,26 +8,33 @@ use crate::ast::{
 use crate::base::type_pool::{TypeId, TypePool, VectorSpec};
 use crate::base::{Span, SymbolId, SyntaxId};
 use crate::sema::error::{SemaError, SemaErrorCollector, SemaErrorKind};
+use rustc_hash::FxHashMap;
 
 /// 类型解析器（纯函数式工具）
 ///
 /// 从 AstType 中读取 syntax_id 用于错误报告，
 /// 不维护任何状态，可安全复用。
 ///
-/// 单生命周期：
-/// - `'b`：调用方借用 type_pool / errors 的生命周期，只需覆盖一次
-///   `resolve_type` 调用，因此从 `&mut self` 处借用也能通过
+/// 生命周期：
+/// - `'b`：调用方借用 type_pool / errors / typedefs / const_values 表的生命周期。
+///   typedefs：typedef/struct/enum/union 名 → TypeId，resolve_named 用。
+///   const_values：localparam/parameter 名 → u64，eval_constant_expression 在
+///     Identifier 分支查表，实现常量折叠。
 pub struct TypeResolver<'b> {
     type_pool: &'b mut TypePool,
     errors: &'b mut SemaErrorCollector,
+    typedefs: &'b FxHashMap<SymbolId, TypeId>,
+    const_values: &'b FxHashMap<SymbolId, u64>,
 }
 
 impl<'b> TypeResolver<'b> {
     pub fn new(
         type_pool: &'b mut TypePool,
         errors: &'b mut SemaErrorCollector,
+        typedefs: &'b FxHashMap<SymbolId, TypeId>,
+        const_values: &'b FxHashMap<SymbolId, u64>,
     ) -> Self {
-        TypeResolver { type_pool, errors }
+        TypeResolver { type_pool, errors, typedefs, const_values }
     }
 
     // ========================================================================
@@ -541,18 +548,20 @@ impl<'b> TypeResolver<'b> {
     fn resolve_named(
         &mut self,
         syntax_id: SyntaxId,
-        _name: SymbolId,
+        name: SymbolId,
         span: Span,
     ) -> TypeId {
+        if let Some(ty) = self.typedefs.get(&name).copied() {
+            return ty;
+        }
+        // 未定义的命名类型 —— 报错，回退为 logic(32) 以便继续解析
         let err = SemaError::new(
             syntax_id,
-            SemaErrorKind::NotImplemented {
-                feature: "Named type resolution".to_string(),
-            },
+            SemaErrorKind::UndeclaredIdent { name },
             span,
         );
         self.errors.push(err);
-        self.type_pool.int()
+        self.type_pool.logic()
     }
 
     fn resolve_type_param(
@@ -590,16 +599,129 @@ impl<'b> TypeResolver<'b> {
     fn eval_constant_expression(&self, expr: &AstExpr) -> Option<u64> {
         match expr {
             AstExpr::LiteralInt { value, .. } => value.parse::<u64>().ok(),
+            AstExpr::Identifier { name, .. } => {
+                // 常量折叠：Identifier 查 const_values（localparam/parameter）
+                self.const_values.get(name).copied()
+            }
+            AstExpr::UnaryOp { op, operand, .. } => {
+                let v = self.eval_constant_expression(operand)?;
+                match op {
+                    crate::ast::expr::UnaryOp::Plus => Some(v),
+                    crate::ast::expr::UnaryOp::Minus => Some(v.wrapping_neg()),
+                    crate::ast::expr::UnaryOp::LogicalNot => {
+                        Some(if v == 0 { 1 } else { 0 })
+                    }
+                    crate::ast::expr::UnaryOp::BitNot => Some(!v),
+                    crate::ast::expr::UnaryOp::ReductionAnd
+                    | crate::ast::expr::UnaryOp::BitAnd => {
+                        if v == u64::MAX {
+                            Some(1)
+                        } else {
+                            Some(0)
+                        }
+                    }
+                    crate::ast::expr::UnaryOp::ReductionOr
+                    | crate::ast::expr::UnaryOp::BitOr => {
+                        if v == 0 {
+                            Some(0)
+                        } else {
+                            Some(1)
+                        }
+                    }
+                    crate::ast::expr::UnaryOp::ReductionXor
+                    | crate::ast::expr::UnaryOp::BitXor => {
+                        Some(v.count_ones() as u64 & 1)
+                    }
+                    crate::ast::expr::UnaryOp::BitNand => {
+                        if v == u64::MAX {
+                            Some(0)
+                        } else {
+                            Some(1)
+                        }
+                    }
+                    crate::ast::expr::UnaryOp::BitNor => {
+                        if v == 0 {
+                            Some(1)
+                        } else {
+                            Some(0)
+                        }
+                    }
+                    crate::ast::expr::UnaryOp::BitXnor => {
+                        Some(if (v.count_ones() & 1) == 0 { 1 } else { 0 })
+                    }
+                }
+            }
             AstExpr::BinaryOp { op, left, right, .. } => {
                 let l = self.eval_constant_expression(left)?;
                 let r = self.eval_constant_expression(right)?;
                 match op {
-                    crate::ast::expr::BinaryOp::Add => Some(l + r),
-                    crate::ast::expr::BinaryOp::Sub => Some(l - r),
-                    crate::ast::expr::BinaryOp::Mul => Some(l * r),
-                    crate::ast::expr::BinaryOp::Div => Some(l / r),
-                    crate::ast::expr::BinaryOp::Mod => Some(l % r),
+                    crate::ast::expr::BinaryOp::Add => Some(l.wrapping_add(r)),
+                    crate::ast::expr::BinaryOp::Sub => Some(l.wrapping_sub(r)),
+                    crate::ast::expr::BinaryOp::Mul => Some(l.wrapping_mul(r)),
+                    crate::ast::expr::BinaryOp::Div => {
+                        if r == 0 {
+                            None
+                        } else {
+                            Some(l / r)
+                        }
+                    }
+                    crate::ast::expr::BinaryOp::Mod => {
+                        if r == 0 {
+                            None
+                        } else {
+                            Some(l % r)
+                        }
+                    }
+                    crate::ast::expr::BinaryOp::BitAnd => Some(l & r),
+                    crate::ast::expr::BinaryOp::BitOr => Some(l | r),
+                    crate::ast::expr::BinaryOp::BitXor => Some(l ^ r),
+                    crate::ast::expr::BinaryOp::LShift => {
+                        if r >= 64 {
+                            Some(0)
+                        } else {
+                            Some(l << r)
+                        }
+                    }
+                    crate::ast::expr::BinaryOp::RShift => {
+                        if r >= 64 {
+                            Some(0)
+                        } else {
+                            Some(l >> r)
+                        }
+                    }
+                    crate::ast::expr::BinaryOp::Lt => {
+                        Some(if l < r { 1 } else { 0 })
+                    }
+                    crate::ast::expr::BinaryOp::Le => {
+                        Some(if l <= r { 1 } else { 0 })
+                    }
+                    crate::ast::expr::BinaryOp::Gt => {
+                        Some(if l > r { 1 } else { 0 })
+                    }
+                    crate::ast::expr::BinaryOp::Ge => {
+                        Some(if l >= r { 1 } else { 0 })
+                    }
+                    crate::ast::expr::BinaryOp::Eq => {
+                        Some(if l == r { 1 } else { 0 })
+                    }
+                    crate::ast::expr::BinaryOp::Neq => {
+                        Some(if l != r { 1 } else { 0 })
+                    }
+                    crate::ast::expr::BinaryOp::LogicalAnd => {
+                        Some(if l != 0 && r != 0 { 1 } else { 0 })
+                    }
+                    crate::ast::expr::BinaryOp::LogicalOr => {
+                        Some(if l != 0 || r != 0 { 1 } else { 0 })
+                    }
                     _ => None,
+                }
+            }
+            AstExpr::Conditional { cond, then_expr, else_expr, .. } => {
+                let c = self.eval_constant_expression(cond)?;
+                if c != 0 {
+                    self.eval_constant_expression(then_expr)
+                } else {
+                    self.eval_constant_expression(else_expr)
                 }
             }
             _ => None,

@@ -25,8 +25,6 @@ fn test_function_with_args() {
 }
 
 #[test]
-#[ignore = "parser gap: function 体内 parse_statement_opt 不尝试 \
-            parse_declaration_opt，int x; 不被解析为声明 → x 被当表达式"]
 fn test_function_void() {
     let src = r#"
     module m;
@@ -76,8 +74,6 @@ fn test_task_with_args() {
 }
 
 #[test]
-#[ignore = "parser gap: task 体内 parse_statement_opt 不尝试 \
-            parse_declaration_opt，int x; 不被解析为声明 → x 被当表达式"]
 fn test_task_void_no_args() {
     let src = r#"
     module m;

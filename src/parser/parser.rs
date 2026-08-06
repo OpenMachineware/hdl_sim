@@ -2835,12 +2835,22 @@ impl<'a, 's> Parser<'a, 's> {
         }
 
         // 非 pure：正常解析函数体
+        // SV: function 体内在任何语句之前可以声明变量/typedef/参数等，
+        // 声明和语句混排（IEEE 1800 允许）。先试 declaration，再试 statement。
         let mut stmts = Vec::new();
         while !self.is(TokenKind::KwEndfunction) && !self.eof {
+            if let Some(decl) = self.parse_declaration_opt()? {
+                let decl_stmt_syntax_id = self.next_syntax_id();
+                stmts.push(AstStmt::Decl {
+                    syntax_id: decl_stmt_syntax_id,
+                    decl,
+                    span: decl.span(),
+                });
+                continue;
+            }
             if let Some(stmt) = self.parse_statement_opt()? {
                 stmts.push(stmt);
             } else {
-                // 在 return 修复后会很少触发，但留着无害
                 self.advance();
             }
         }
@@ -2888,8 +2898,18 @@ impl<'a, 's> Parser<'a, 's> {
 
         self.expect(TokenKind::Semicolon)?;
 
+        // SV: task 体内允许声明与语句混排，先试 declaration 再试 statement。
         let mut stmts = Vec::new();
         while !self.is(TokenKind::KwEndtask) && !self.eof {
+            if let Some(decl) = self.parse_declaration_opt()? {
+                let decl_stmt_syntax_id = self.next_syntax_id();
+                stmts.push(AstStmt::Decl {
+                    syntax_id: decl_stmt_syntax_id,
+                    decl,
+                    span: decl.span(),
+                });
+                continue;
+            }
             if let Some(stmt) = self.parse_statement_opt()? {
                 stmts.push(stmt);
             } else {
@@ -3186,7 +3206,23 @@ impl<'a, 's> Parser<'a, 's> {
                     span,
                 }))
             }
-            TokenKind::KwWait => self.parse_wait(span).map(Some),
+            TokenKind::KwWait => {
+                // `wait fork;` 与 `wait (cond) stmt` 共用 KwWait token。
+                // SV 词法把 `wait fork` 拆成两个关键字，这里先 peek 下一个。
+                if self.is_next(TokenKind::KwFork) {
+                    self.advance(); // consume 'wait'
+                    self.advance(); // consume 'fork'
+                    self.expect(TokenKind::Semicolon)?;
+                    let wait_fork_syntax_id = self.next_syntax_id();
+                    Ok(Some(AstStmt::WaitFork {
+                        syntax_id: wait_fork_syntax_id,
+                        span,
+                    }))
+                } else {
+                    self.parse_wait(span).map(Some)
+                }
+            }
+            // 兼容旧的 KwWaitFork token（若词法分析器把 `wait_fork` 合并）
             TokenKind::KwWaitFork => {
                 self.advance();
                 self.expect(TokenKind::Semicolon)?;
@@ -3206,6 +3242,36 @@ impl<'a, 's> Parser<'a, 's> {
                 Ok(Some(AstStmt::Empty { syntax_id: empty_syntax_id, span }))
             }
             TokenKind::KwAssign => self.parse_assign_stmt(span).map(Some),
+            TokenKind::At => {
+                // `@(event) stmt` — 单独的事件控制语句
+                let event = self.parse_event_control(span)?;
+                let stmt = self.parse_statement_opt()?.ok_or_else(|| {
+                    self.error(ParserErrorKind::InvalidStatement)
+                })?;
+                let stmt = self.alloc_stmt(stmt);
+                // AstEvent.edge: Option<EdgeKind> -> EventKind
+                let kind = match event.edge {
+                    Some(EdgeKind::Posedge) => EventKind::Posedge,
+                    Some(EdgeKind::Negedge) => EventKind::Negedge,
+                    Some(EdgeKind::Edge) => EventKind::Edge,
+                    None => EventKind::Any,
+                };
+                let expr_ptr: &'a AstExpr<'a> = event.expr;
+                let event_expr_syntax_id = self.next_syntax_id();
+                let event_expr = self.alloc_expr(AstExpr::EventExpr {
+                    syntax_id: event_expr_syntax_id,
+                    kind,
+                    expr: expr_ptr,
+                    span,
+                });
+                let event_control_syntax_id = self.next_syntax_id();
+                Ok(Some(AstStmt::EventControl {
+                    syntax_id: event_control_syntax_id,
+                    event: event_expr,
+                    stmt,
+                    span,
+                }))
+            }
             TokenKind::KwAlways => {
                 let span = self.current_span();
                 self.advance(); // 吃掉 always
@@ -3374,8 +3440,16 @@ impl<'a, 's> Parser<'a, 's> {
         &mut self,
         span: Span,
     ) -> Result<AstStmt<'a>, ParserError> {
-        self.advance();
-        // 没有 event control，直接解析 body
+        self.advance(); // consume 'always_latch'
+        // Optional event control: `always_latch @(posedge clk) body` is
+        // syntactically valid (though semantically equivalent to always_ff).
+        // IEEE 1800 allows `@(...)` before procedural statement in
+        // always_construct.
+        let event: Option<&'a AstEvent<'a>> = if self.is(TokenKind::At) {
+            Some(self.parse_event_control(span)?)
+        } else {
+            None
+        };
         let body = self
             .parse_statement_opt()?
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
@@ -3383,6 +3457,7 @@ impl<'a, 's> Parser<'a, 's> {
         let always_latch_syntax_id = self.next_syntax_id();
         Ok(AstStmt::AlwaysLatch {
             syntax_id: always_latch_syntax_id,
+            event,
             body,
             span,
         })
@@ -3444,36 +3519,120 @@ impl<'a, 's> Parser<'a, 's> {
         _span: Span,
     ) -> Result<&'a AstEvent<'a>, ParserError> {
         self.expect(TokenKind::At)?;
-        self.expect(TokenKind::LParen)?;
-        let edge = match self.current_kind() {
-            TokenKind::KwPosedge => {
-                self.advance();
-                Some(EdgeKind::Posedge)
-            }
-            TokenKind::KwNegedge => {
-                self.advance();
-                Some(EdgeKind::Negedge)
-            }
-            TokenKind::KwEdge => {
-                self.advance();
-                Some(EdgeKind::Edge)
-            }
-            _ => None,
-        };
 
-        let expr = self.parse_expression()?;
+        // @* 无括号：隐式通配敏感列表
+        if self.eat(TokenKind::OpStar) {
+            let wildcard_syntax_id = self.next_syntax_id();
+            let wildcard_expr = self.alloc_expr(AstExpr::EventWildcard {
+                syntax_id: wildcard_syntax_id,
+                span: self.current_span(),
+            });
+            let event_syntax_id = self.next_syntax_id();
+            return Ok(self.arena.alloc(AstEvent {
+                syntax_id: event_syntax_id,
+                edge: None,
+                expr: wildcard_expr,
+                span: self.current_span(),
+            }));
+        }
+
+        self.expect(TokenKind::LParen)?;
+
+        // @(*) 括号内星号：隐式通配敏感列表
+        if self.eat(TokenKind::OpStar) {
+            self.expect(TokenKind::RParen)?;
+            let wildcard_syntax_id = self.next_syntax_id();
+            let wildcard_expr = self.alloc_expr(AstExpr::EventWildcard {
+                syntax_id: wildcard_syntax_id,
+                span: self.current_span(),
+            });
+            let event_syntax_id = self.next_syntax_id();
+            return Ok(self.arena.alloc(AstEvent {
+                syntax_id: event_syntax_id,
+                edge: None,
+                expr: wildcard_expr,
+                span: self.current_span(),
+            }));
+        }
+
+        // 解析事件表达式列表：用 `or` / `,` 分隔
+        // SV 语法：`or` 关键字 和 `,` 逗号在此等价。
+        // 注意：lexer 未把 `or` 注册为 event_control 专用关键字，
+        // 但 `or` 在 SV 中同时是位运算符（OpBitOr）。当遇到
+        // OpBitOr 且它在 event_control 表达式之间时，作为分隔符处理。
+        let mut events: Vec<&'a AstEvent<'a>> = Vec::new();
+        loop {
+            let edge = match self.current_kind() {
+                TokenKind::KwPosedge => {
+                    self.advance();
+                    Some(EdgeKind::Posedge)
+                }
+                TokenKind::KwNegedge => {
+                    self.advance();
+                    Some(EdgeKind::Negedge)
+                }
+                TokenKind::KwEdge => {
+                    self.advance();
+                    Some(EdgeKind::Edge)
+                }
+                _ => None,
+            };
+            let expr = self.parse_expression()?;
+            let single_syntax_id = self.next_syntax_id();
+            events.push(self.arena.alloc(AstEvent {
+                syntax_id: single_syntax_id,
+                edge,
+                expr,
+                span: self.current_span(),
+            }));
+            match self.current_kind() {
+                // `or` / `|` 在 SV 中同时是位或操作符也是 event 分隔符；
+                // 此处 context 是 event_control 列表，OpBitOr / KwOr / Comma 都当分隔符用
+                TokenKind::OpBitOr => {
+                    self.advance();
+                }
+                TokenKind::KwOr => {
+                    self.advance();
+                }
+                TokenKind::Comma => {
+                    self.advance();
+                }
+                _ => break,
+            }
+        }
         self.expect(TokenKind::RParen)?;
-        let event_syntax_id = self.next_syntax_id();
+
+        // 只有单个事件：直接返回（避免额外 EventList 包装层）
+        if events.len() == 1 {
+            return Ok(events[0]);
+        }
+        // 多个事件：包到外层 AstEvent 的 expr = EventList
+        let slice = self.arena.alloc_slice(&events);
+        let list_syntax_id = self.next_syntax_id();
+        let list_span = self.current_span();
+        let list_expr = self.alloc_expr(AstExpr::EventList {
+            syntax_id: list_syntax_id,
+            events: slice,
+            span: list_span,
+        });
+        let wrap_syntax_id = self.next_syntax_id();
         Ok(self.arena.alloc(AstEvent {
-            syntax_id: event_syntax_id,
-            edge,
-            expr,
-            span: self.current_span(),
+            syntax_id: wrap_syntax_id,
+            edge: None,
+            expr: list_expr,
+            span: list_span,
         }))
     }
 
     fn parse_begin(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
         self.advance();
+
+        // 可选标签: begin : label
+        let label = if self.eat(TokenKind::Colon) {
+            Some(self.parse_identifier()?)
+        } else {
+            None
+        };
 
         let mut items = Vec::new();
         while !self.is(TokenKind::KwEnd) && !self.eof {
@@ -3484,11 +3643,16 @@ impl<'a, 's> Parser<'a, 's> {
             }
         }
         self.expect(TokenKind::KwEnd)?;
+        // 可选 end : label（目前不检查一致性，仅消费）
+        if self.eat(TokenKind::Colon) {
+            let _ = self.parse_identifier()?;
+        }
 
         let items_slice = self.arena.alloc_slice(&items);
         let begin_syntax_id = self.next_syntax_id();
         Ok(AstStmt::Begin {
             syntax_id: begin_syntax_id,
+            label,
             items: items_slice,
             span,
         })
@@ -3498,7 +3662,7 @@ impl<'a, 's> Parser<'a, 's> {
         self.advance();
 
         // 可选标签: fork : label
-        let _label = if self.eat(TokenKind::Colon) {
+        let label = if self.eat(TokenKind::Colon) {
             Some(self.parse_identifier()?)
         } else {
             None
@@ -3533,11 +3697,16 @@ impl<'a, 's> Parser<'a, 's> {
             }
             _ => return Err(self.error(ParserErrorKind::InvalidStatement)),
         };
+        // 可选 join : label（目前不检查一致性，仅消费）
+        if self.eat(TokenKind::Colon) {
+            let _ = self.parse_identifier()?;
+        }
 
         let items_slice = self.arena.alloc_slice(&items);
         let fork_syntax_id = self.next_syntax_id();
         Ok(AstStmt::Fork {
             syntax_id: fork_syntax_id,
+            label,
             items: items_slice,
             join_type,
             span,
@@ -4335,7 +4504,7 @@ impl<'a, 's> Parser<'a, 's> {
         &mut self,
         min_prec: Precedence,
     ) -> Result<&'a AstExpr<'a>, ParserError> {
-        let mut left = self.parse_primary_expr()?;
+        let mut left = self.parse_unary_expr()?;
 
         while let Some(op) = self.peek_operator() {
             let prec = self.get_precedence(&op);
@@ -4353,6 +4522,26 @@ impl<'a, 's> Parser<'a, 's> {
                 op,
                 left,
                 right,
+                span: self.current_span(),
+            });
+        }
+
+        // 三元条件操作符 `cond ? then : else`（右结合，低于所有二元操作符）
+        if self.is(TokenKind::Question)
+            && min_prec.value() <= Precedence::Conditional.value()
+        {
+            self.advance(); // consume '?'
+            let then_expr =
+                self.parse_expr_with_precedence(Precedence::Conditional)?;
+            self.expect(TokenKind::Colon)?;
+            let else_expr =
+                self.parse_expr_with_precedence(Precedence::Conditional)?;
+            let conditional_syntax_id = self.next_syntax_id();
+            left = self.alloc_expr(AstExpr::Conditional {
+                syntax_id: conditional_syntax_id,
+                cond: left,
+                then_expr,
+                else_expr,
                 span: self.current_span(),
             });
         }
@@ -4384,7 +4573,126 @@ impl<'a, 's> Parser<'a, 's> {
             }
         }
 
+        // `expr inside { a, b, c }` / `expr dist { a := 1, b := 2 }`
+        // inside / dist 关键字后跟花括号集合，作为后缀操作。
+        if self.is(TokenKind::KwInside) {
+            self.advance(); // consume inside
+            self.expect(TokenKind::LBrace)?;
+            let mut set_items: Vec<&AstExpr> = Vec::new();
+            if !self.is(TokenKind::RBrace) {
+                loop {
+                    set_items.push(self.parse_expression()?);
+                    if self.eat(TokenKind::Comma) {
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBrace)?;
+            let slice = self.arena.alloc_slice(&set_items);
+            let sid = self.next_syntax_id();
+            left = self.alloc_expr(AstExpr::Inside {
+                syntax_id: sid,
+                expr: left,
+                set: slice,
+                span: self.current_span(),
+            });
+        } else if self.is(TokenKind::KwDist) {
+            self.advance(); // consume dist
+            self.expect(TokenKind::LBrace)?;
+            let mut dist_items: Vec<AstDistItem> = Vec::new();
+            if !self.is(TokenKind::RBrace) {
+                loop {
+                    let value_expr = self.parse_expression()?;
+                    // 权重操作符: `:=` (equal, Colon + Assign) 或 `:/` (divide, Colon + Slash)
+                    let weight_kind = if self.eat(TokenKind::Colon) {
+                        if self.eat(TokenKind::OpAssign) {
+                            Some("=")
+                        } else if self.eat(TokenKind::OpSlash) {
+                            Some("/")
+                        } else {
+                            self.errors.push(self.error(
+                                ParserErrorKind::UnexpectedToken {
+                                    found: self.current_kind(),
+                                },
+                            ));
+                            None
+                        }
+                    } else {
+                        self.errors.push(self.error(
+                            ParserErrorKind::UnexpectedToken {
+                                found: self.current_kind(),
+                            },
+                        ));
+                        None
+                    };
+                    let weight_expr = self.parse_expression()?;
+                    let _ = weight_kind; // TODO 存储 weight kind
+                    let dist_sid = self.next_syntax_id();
+                    dist_items.push(AstDistItem {
+                        syntax_id: dist_sid,
+                        expr: value_expr,
+                        weight: weight_expr,
+                        span: self.current_span(),
+                    });
+                    if self.eat(TokenKind::Comma) {
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBrace)?;
+            let slice = self.arena.alloc_slice(&dist_items);
+            let sid = self.next_syntax_id();
+            left = self.alloc_expr(AstExpr::Dist {
+                syntax_id: sid,
+                expr: left,
+                dist_list: slice,
+                span: self.current_span(),
+            });
+        }
+
         Ok(left)
+    }
+
+    /// 一元前缀表达式层：处理前缀操作符 + 括号子表达式，否则下放 primary。
+    ///
+    /// SV 前缀一元操作符：`+ - ! ~ & ~& | ~| ^ ~^ ^~`
+    /// 以及归约操作符（reduction）：`& | ^` 作用在单操作数上。
+    /// 同时处理 `(expr)` 括号子表达式（含复制 `{N{expr}}` 的 N 部分
+    /// 由 primary 处理，这里只处理括号）。
+    fn parse_unary_expr(&mut self) -> Result<&'a AstExpr<'a>, ParserError> {
+        let span = self.current_span();
+        let op = match self.current_kind() {
+            TokenKind::OpPlus => Some(UnaryOp::Plus),
+            TokenKind::OpMinus => Some(UnaryOp::Minus),
+            TokenKind::OpLogicalNot => Some(UnaryOp::LogicalNot),
+            TokenKind::OpBitNot => Some(UnaryOp::BitNot),
+            TokenKind::OpBitAnd => Some(UnaryOp::ReductionAnd),
+            TokenKind::OpBitOr => Some(UnaryOp::ReductionOr),
+            TokenKind::OpBitXor => Some(UnaryOp::ReductionXor),
+            // 归约变体 ~& ~| ~^ ^~ 留待词法支持后补
+            _ => None,
+        };
+        if let Some(uop) = op {
+            self.advance();
+            let operand = self.parse_unary_expr()?;
+            let unary_op_syntax_id = self.next_syntax_id();
+            return Ok(self.alloc_expr(AstExpr::UnaryOp {
+                syntax_id: unary_op_syntax_id,
+                op: uop,
+                operand,
+                span,
+            }));
+        }
+        // 括号子表达式 `(expr)`：注意与 concat `{...}` 区分（concat 由 primary 处理）
+        if self.is(TokenKind::LParen) {
+            self.advance();
+            let inner = self.parse_expression()?;
+            self.expect(TokenKind::RParen)?;
+            return Ok(inner);
+        }
+        self.parse_primary_expr()
     }
 
     fn parse_primary_expr(&mut self) -> Result<&'a AstExpr<'a>, ParserError> {

@@ -110,43 +110,116 @@ pub struct VHIRNode {
 #[derive(Debug, Clone)]
 pub enum VHIRKind {
     // ===== Top-level structure =====
-    Module { name: SymbolId, lang: LangTag, port_cnt: u16, signal_cnt: u16 },
-    Port { name: SymbolId, direction: PortDirection, ty: TypeId },
-    Signal { name: SymbolId, ty: TypeId, is_reg: bool },
-    Instance { module_name: SymbolId, instance_name: SymbolId },
-    Connection { port: SymbolId },
+    Module {
+        name: SymbolId,
+        lang: LangTag,
+        port_cnt: u16,
+        signal_cnt: u16,
+    },
+    Port {
+        name: SymbolId,
+        direction: PortDirection,
+        ty: TypeId,
+    },
+    Signal {
+        name: SymbolId,
+        ty: TypeId,
+        is_reg: bool,
+    },
+    Instance {
+        module_name: SymbolId,
+        instance_name: SymbolId,
+    },
+    Connection {
+        port: SymbolId,
+    },
 
     // ===== Process entry (control-flow root) =====
-    Process { kind: ProcessKind },
+    Process {
+        kind: ProcessKind,
+    },
 
     // ===== Time / event control =====
-    Delay { amount: ConstValue },
-    EventControl { edge: Option<EdgeKind> },
+    Delay {
+        amount: ConstValue,
+    },
+    EventControl {
+        edge: Option<EdgeKind>,
+    },
     Wait,
+    /// `wait fork;` — block until all dynamically spawned sub-processes
+    /// (fork..join_none / join_any descendants) have completed.
+    WaitFork,
+    /// `wait_order(e1, e2, ...);` — block until the listed events occur in
+    /// the given order. `data_in` carries the EventControl nodes for each
+    /// event in sequence; controlflow ordering is enforced at simulation.
+    WaitOrder,
     Fork,
-    Join { kind: JoinKind },
+    Join {
+        kind: JoinKind,
+    },
 
     // ===== Statements =====
-    Assign { kind: AssignKind },
+    Assign {
+        kind: AssignKind,
+    },
     If,
-    Case { style: CaseStyle, has_default: bool },
-    Loop { kind: LoopKind },
+    Case {
+        style: CaseStyle,
+        has_default: bool,
+    },
+    Loop {
+        kind: LoopKind,
+    },
     Block,
 
     // ===== Expressions (ty inlined) =====
-    Const { value: ConstValue, ty: TypeId },
-    Ref { symbol: SymbolId, ty: TypeId },
-    BinaryOp { op: BinaryOpKind, ty: TypeId },
-    UnaryOp { op: UnaryOpKind, ty: TypeId },
-    Conditional { ty: TypeId },
-    MemberAccess { field: SymbolId, ty: TypeId },
-    Index { ty: TypeId },
-    Slice { ty: TypeId },
-    Concatenate { ty: TypeId },
-    Replicate { ty: TypeId },
-    Call { target: SymbolId, ty: TypeId },
-    SystemCall { name: SymbolId, ty: TypeId },
-    Cast { ty: TypeId },
+    Const {
+        value: ConstValue,
+        ty: TypeId,
+    },
+    Ref {
+        symbol: SymbolId,
+        ty: TypeId,
+    },
+    BinaryOp {
+        op: BinaryOpKind,
+        ty: TypeId,
+    },
+    UnaryOp {
+        op: UnaryOpKind,
+        ty: TypeId,
+    },
+    Conditional {
+        ty: TypeId,
+    },
+    MemberAccess {
+        field: SymbolId,
+        ty: TypeId,
+    },
+    Index {
+        ty: TypeId,
+    },
+    Slice {
+        ty: TypeId,
+    },
+    Concatenate {
+        ty: TypeId,
+    },
+    Replicate {
+        ty: TypeId,
+    },
+    Call {
+        target: SymbolId,
+        ty: TypeId,
+    },
+    SystemCall {
+        name: SymbolId,
+        ty: TypeId,
+    },
+    Cast {
+        ty: TypeId,
+    },
     Inside,
     Dist,
     DistItem,
@@ -204,6 +277,12 @@ pub enum AssignKind {
     Blocking,
     NonBlocking,
     Continuous,
+    /// `force lhs = rhs;` — override net/variable from anywhere.
+    Force,
+    /// `release lhs;` — release a previously forced net/variable.
+    Release,
+    /// `deassign lhs;` — remove procedural continuous assignment.
+    Deassign,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -153,6 +153,7 @@ pub enum TokenKind {
     KwBefore,
     KwInside,
     KwDist,
+    KwOr,
     KwUnique,
     KwPriority,
     KwWildcard,
@@ -575,6 +576,7 @@ impl Token {
                 | KwBefore
                 | KwInside
                 | KwDist
+                | KwOr
                 | KwRandomize
                 | KwPostRandomize
                 | KwPreRandomize
