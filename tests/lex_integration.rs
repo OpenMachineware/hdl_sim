@@ -15,3 +15,15 @@ mod macro_edge_test;
 mod macro_test;
 #[path = "lex/utf8_test.rs"]
 mod utf8_test;
+
+#[path = "lex/conditional_test.rs"]
+mod conditional_test;
+
+#[path = "lex/directive_test.rs"]
+mod directive_test;
+
+#[path = "lex/macro_advanced_test.rs"]
+mod macro_advanced_test;
+
+#[path = "lex/error_test.rs"]
+mod error_test;

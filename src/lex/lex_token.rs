@@ -104,7 +104,12 @@ impl<'a, 's> LexToken<'a, 's> {
         }
 
         loop {
-            if let Some(token) = self.next_token() {
+            let maybe_token = self.next_token();
+            // 每轮循环都将预处理阶段收集的错误合并到 LexToken
+            for e in self.preprocessor.take_errors() {
+                self.errors.push(e);
+            }
+            if let Some(token) = maybe_token {
                 return Some(token);
             }
             // 处理pending include
@@ -306,7 +311,10 @@ impl<'a, 's> LexToken<'a, 's> {
                 self.scan_buffer.push_back(expanded);
                 self.current_text.clear();
                 self.current_pos = 0;
-                self.load_next_text()
+                let result = self.load_next_text();
+                // 展开完成后从栈中弹出，防止栈泄漏导致深度误判
+                self.preprocessor.expansion.pop();
+                result
             }
             Err(err) => {
                 self.preprocessor.expansion.pop();

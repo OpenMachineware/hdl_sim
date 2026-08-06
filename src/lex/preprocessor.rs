@@ -4,7 +4,7 @@
 //! 所有语义判断（如`timescale`合法性、`default_nettype`取值）交由后续Parser/Checker处理
 
 use crate::base::{Span, SymbolId, SymbolKind, SymbolPool};
-use crate::lex::{CharStream, LexError, LexErrorKind};
+use crate::lex::{CharStream, LexError, LexErrorCollector, LexErrorKind};
 use rustc_hash::FxHashMap;
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -69,11 +69,13 @@ pub enum PreprocessResult {
 #[derive(Debug, Clone)]
 pub struct MacroExpansionState {
     pub stack: Vec<SymbolId>,
+    /// 宏展开最大深度，超过此值报错（对应SV-2017 22.5.2节递归限制）
+    pub max_depth: usize,
 }
 
 impl MacroExpansionState {
     pub fn new() -> Self {
-        Self { stack: Vec::new() }
+        Self { stack: Vec::new(), max_depth: 50 }
     }
     pub fn push(&mut self, id: SymbolId) {
         self.stack.push(id);
@@ -83,6 +85,9 @@ impl MacroExpansionState {
     }
     pub fn is_in_expansion(&self) -> bool {
         !self.stack.is_empty()
+    }
+    pub fn is_overflow(&self) -> bool {
+        self.stack.len() >= self.max_depth
     }
 }
 
@@ -98,6 +103,8 @@ pub struct Preprocessor<'a> {
     active: bool,
     /// 宏展开栈：检测直接递归宏（如`define A `A），对应SV-2017 22.5.2节递归限制
     pub(crate) expansion: MacroExpansionState,
+    /// 预处理阶段收集的错误
+    errors: LexErrorCollector,
     /// 显式关联生命周期，确保Preprocessor生命周期不超过SymbolPool
     _marker: PhantomData<&'a ()>,
 }
@@ -109,8 +116,14 @@ impl<'a> Preprocessor<'a> {
             ifdef_stack: Vec::new(),
             active: true,
             expansion: MacroExpansionState::new(),
+            errors: LexErrorCollector::new(),
             _marker: PhantomData,
         }
+    }
+
+    /// 取出预处理阶段收集的错误，在上层 LexToken 中合并
+    pub fn take_errors(&mut self) -> Vec<LexError> {
+        std::mem::take(&mut self.errors).into_errors()
     }
 
     // ========================================================================
@@ -303,6 +316,16 @@ impl<'a> Preprocessor<'a> {
         }
 
         let body = self.read_to_line_end(stream);
+
+        // 检测自递归宏定义（如 `define A `A）
+        let self_ref = format!("`{}", name);
+        if body.contains(&self_ref) {
+            self.errors.push(LexError::new(
+                LexErrorKind::MacroRecursiveDef { name: name.to_string() },
+                span,
+            ));
+        }
+
         self.macros.insert(sym, MacroDef { name: sym, body, params, span });
         self.skip_to_line_end(stream);
         PreprocessResult::Text(String::new(), span)
@@ -395,6 +418,15 @@ impl<'a> Preprocessor<'a> {
         span: Span,
     ) -> PreprocessResult {
         stream.skip_whitespace();
+        if self.ifdef_stack.is_empty() {
+            // mismatched `elsif without matching `ifdef/`ifndef
+            self.errors.push(LexError::new(
+                LexErrorKind::MismatchedConditionalCompilation,
+                span,
+            ));
+            self.skip_to_line_end(stream);
+            return PreprocessResult::Text(String::new(), span);
+        }
         let name = self.read_identifier(stream);
         let sym = symbols.create_symbol(&name, SymbolKind::Macro);
         let exists = self.macros.contains_key(&sym);
@@ -419,6 +451,15 @@ impl<'a> Preprocessor<'a> {
         stream: &mut CharStream<'a>,
         span: Span,
     ) -> PreprocessResult {
+        if self.ifdef_stack.is_empty() {
+            // mismatched `else without matching `ifdef/`ifndef
+            self.errors.push(LexError::new(
+                LexErrorKind::MismatchedConditionalCompilation,
+                span,
+            ));
+            self.skip_to_line_end(stream);
+            return PreprocessResult::Text(String::new(), span);
+        }
         if let Some(last) = self.ifdef_stack.last_mut() {
             // 只有当前层级是 active 时才处理 else
             // 如果当前层级是 inactive，else 也必须保持 inactive
@@ -445,7 +486,13 @@ impl<'a> Preprocessor<'a> {
         stream: &mut CharStream<'a>,
         span: Span,
     ) -> PreprocessResult {
-        self.ifdef_stack.pop();
+        if self.ifdef_stack.pop().is_none() {
+            // mismatched `endif without matching `ifdef/`ifndef
+            self.errors.push(LexError::new(
+                LexErrorKind::MismatchedConditionalCompilation,
+                span,
+            ));
+        }
         // 恢复为栈顶的外层活跃状态，栈空则默认活跃
         self.active = self.ifdef_stack.last().map_or(true, |e| e.parent_active);
         self.skip_to_line_end(stream);
@@ -663,10 +710,14 @@ impl<'a> Preprocessor<'a> {
 
         // 解析宏参数
         let mut args = Vec::new();
+        let mut found_closing_paren = false;
+
         if stream.peek_char() == Some('(') {
-            stream.next_char();
+            stream.next_char(); // 吞掉 (
             while let Some(ch) = stream.peek_char() {
                 if ch == ')' {
+                    stream.next_char();
+                    found_closing_paren = true;
                     break;
                 }
                 let arg = self.read_macro_arg(stream);
@@ -675,17 +726,28 @@ impl<'a> Preprocessor<'a> {
                     stream.next_char();
                 }
             }
-            // 防御性，确保没问题才能删
-            if stream.peek_char() == Some(')') {
-                stream.next_char();
+            // 检测未闭合的宏调用 ( 存在但 ) 缺失
+            if !found_closing_paren {
+                return PreprocessResult::Error(LexError::new(
+                    LexErrorKind::UnclosedMacroCall,
+                    span,
+                ));
             }
         }
 
         // 检查是否为已定义宏
-        // 检查是否为已定义宏
         let exists = self.macros.contains_key(&sym);
 
         if exists {
+            // 检查宏展开深度，防止无限递归
+            if self.expansion.is_overflow() {
+                return PreprocessResult::Error(LexError::new(
+                    LexErrorKind::MacroExpansionDepthExceeded {
+                        name: name.to_string(),
+                    },
+                    span,
+                ));
+            }
             self.expansion.push(sym);
             PreprocessResult::MacroCall(MacroCall { name: sym, args, span })
         } else {

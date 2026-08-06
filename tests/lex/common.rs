@@ -1,7 +1,7 @@
 extern crate hdlsim;
 use hdlsim::base::{SourceDb, StringPool, SymbolPool};
 use hdlsim::lex::LexToken;
-use hdlsim::lex::error::LexError;
+use hdlsim::lex::error::{LexError, LexErrorKind};
 use hdlsim::lex::token::{Token, TokenKind};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,6 +23,31 @@ where
     let mut lt = LexToken::new(&db, file_id, &mut symbols);
 
     f(&mut lt, &path_to_id);
+}
+
+/// 简化版：单文件无 include 的测试辅助
+pub fn lex_simple(source: &str) -> Tokens {
+    let mut tokens = None;
+    with_lexer(source, &[], |lt, _| {
+        tokens = Some(Tokens::collect_simple(lt));
+    });
+    tokens.unwrap()
+}
+
+/// 带 include 解析的测试辅助
+pub fn lex_with_includes<F>(
+    source: &str,
+    extra_files: &[(&str, &str)],
+    mut resolve: F,
+) -> Tokens
+where
+    F: FnMut(&PathBuf) -> Option<hdlsim::base::FileId>,
+{
+    let mut tokens = None;
+    with_lexer(source, extra_files, |lt, _| {
+        tokens = Some(Tokens::collect(lt, &mut resolve));
+    });
+    tokens.unwrap()
 }
 
 #[derive(Debug)]
@@ -51,6 +76,148 @@ impl Tokens {
     #[allow(dead_code)]
     pub fn assert_no_errors(&self) {
         assert!(self.errors.is_empty(), "Lex errors: {:?}", self.errors);
+    }
+
+    /// 断言包含匹配指定模式种类的错误（忽略运行时字段差异）
+    #[allow(dead_code)]
+    pub fn assert_has_error_kind(&self, expected: &LexErrorKind) {
+        let matches_expected = |actual: &LexErrorKind| -> bool {
+            match (expected, actual) {
+                (
+                    LexErrorKind::MacroArgCountMismatch { .. },
+                    LexErrorKind::MacroArgCountMismatch { .. },
+                ) => true,
+                (
+                    LexErrorKind::MacroRecursiveDef { .. },
+                    LexErrorKind::MacroRecursiveDef { .. },
+                ) => true,
+                (
+                    LexErrorKind::PreprocessorDirectiveInMacro { .. },
+                    LexErrorKind::PreprocessorDirectiveInMacro { .. },
+                ) => true,
+                (
+                    LexErrorKind::MacroExpandsToInclude { .. },
+                    LexErrorKind::MacroExpandsToInclude { .. },
+                ) => true,
+                (
+                    LexErrorKind::MacroExpansionDepthExceeded { .. },
+                    LexErrorKind::MacroExpansionDepthExceeded { .. },
+                ) => true,
+                (
+                    LexErrorKind::MacroRedefined { .. },
+                    LexErrorKind::MacroRedefined { .. },
+                ) => true,
+                (
+                    LexErrorKind::UndefinedMacro { .. },
+                    LexErrorKind::UndefinedMacro { .. },
+                ) => true,
+                (
+                    LexErrorKind::UnknownPreprocessorDirective { .. },
+                    LexErrorKind::UnknownPreprocessorDirective { .. },
+                ) => true,
+                (
+                    LexErrorKind::IncludeFileNotFound { .. },
+                    LexErrorKind::IncludeFileNotFound { .. },
+                ) => true,
+                (
+                    LexErrorKind::InvalidCharacter { .. },
+                    LexErrorKind::InvalidCharacter { .. },
+                ) => true,
+                (
+                    LexErrorKind::InvalidOperator { .. },
+                    LexErrorKind::InvalidOperator { .. },
+                ) => true,
+                (
+                    LexErrorKind::NumberParseError(_),
+                    LexErrorKind::NumberParseError(_),
+                ) => true,
+                (
+                    LexErrorKind::InvalidEscapeSequence { .. },
+                    LexErrorKind::InvalidEscapeSequence { .. },
+                ) => true,
+                (
+                    LexErrorKind::MismatchedConditionalCompilation,
+                    LexErrorKind::MismatchedConditionalCompilation,
+                ) => true,
+                (
+                    LexErrorKind::UnclosedString,
+                    LexErrorKind::UnclosedString,
+                ) => true,
+                (
+                    LexErrorKind::UnclosedMacroCall,
+                    LexErrorKind::UnclosedMacroCall,
+                ) => true,
+                (
+                    LexErrorKind::UnclosedEscapedIdentifier,
+                    LexErrorKind::UnclosedEscapedIdentifier,
+                ) => true,
+                (
+                    LexErrorKind::UnclosedBlockComment,
+                    LexErrorKind::UnclosedBlockComment,
+                ) => true,
+                (
+                    LexErrorKind::UnclosedGroup { .. },
+                    LexErrorKind::UnclosedGroup { .. },
+                ) => true,
+                (
+                    LexErrorKind::InvalidEscapedIdentifier,
+                    LexErrorKind::InvalidEscapedIdentifier,
+                ) => true,
+                (
+                    LexErrorKind::InvalidSystemName,
+                    LexErrorKind::InvalidSystemName,
+                ) => true,
+                (
+                    LexErrorKind::InvalidTimescale,
+                    LexErrorKind::InvalidTimescale,
+                ) => true,
+                (
+                    LexErrorKind::UnexpectedMacroArguments,
+                    LexErrorKind::UnexpectedMacroArguments,
+                ) => true,
+                (
+                    LexErrorKind::InvalidMacroArgument { .. },
+                    LexErrorKind::InvalidMacroArgument { .. },
+                ) => true,
+                _ => false,
+            }
+        };
+        assert!(
+            self.errors.iter().any(|e| matches_expected(&e.kind)),
+            "Expected error matching {:?}, but got errors: {:?}",
+            expected,
+            self.errors
+        );
+    }
+
+    /// 断言错误种类数量
+    #[allow(dead_code)]
+    pub fn assert_error_count(&self, expected_count: usize) {
+        assert_eq!(
+            self.errors.len(),
+            expected_count,
+            "Expected {} errors, got {:?}",
+            expected_count,
+            self.errors
+        );
+    }
+
+    /// 获取所有成功的 token kind（跳过 Err 和 Eof）
+    #[allow(dead_code)]
+    pub fn token_kinds(&self) -> Vec<TokenKind> {
+        self.tokens
+            .iter()
+            .filter_map(|t| t.as_ref().ok())
+            .filter(|t| t.kind != TokenKind::Eof)
+            .map(|t| t.kind.clone())
+            .collect()
+    }
+
+    /// 断言 Token 序列（不包括 Eof）
+    #[allow(dead_code)]
+    pub fn assert_token_kinds(&self, expected: &[TokenKind]) {
+        let actual = self.token_kinds();
+        assert_eq!(actual, expected, "Token kinds mismatch");
     }
 
     pub fn assert_last_is_eof(&self) {
