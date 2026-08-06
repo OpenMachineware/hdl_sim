@@ -136,7 +136,7 @@ impl<'a> Preprocessor<'a> {
                 stream.next_char(); // 吃掉`
                 let directive = self.read_identifier(stream);
 
-                match directive.as_str() {
+                match directive {
                     // 条件编译指令：直接使用已读取的指令名，不回退
                     "ifdef" | "ifndef" | "elsif" | "else" | "endif" => {
                         // 不回退，直接用已有的 directive
@@ -195,7 +195,7 @@ impl<'a> Preprocessor<'a> {
 
         let end = stream.pos();
         let span = Span::new(stream.file_id(), start, end);
-        let text = stream.get_content_slice(start, end);
+        let text = stream.get_content_slice(start, end).to_string();
         PreprocessResult::Text(text, span)
     }
 
@@ -206,10 +206,10 @@ impl<'a> Preprocessor<'a> {
         &mut self,
         stream: &mut CharStream<'a>,
         symbols: &mut SymbolPool<'a>,
-        name: String,
+        name: &str,
         span: Span,
     ) -> PreprocessResult {
-        let result = match name.as_str() {
+        let result = match name {
             "define" => self.handle_define(stream, symbols, span),
             "undef" => self.handle_undef(stream, symbols, span),
             "ifdef" => self.handle_ifdef(stream, symbols, span),
@@ -232,11 +232,26 @@ impl<'a> Preprocessor<'a> {
             "begin_keywords" | "end_keywords" => {
                 self.handle_keywords(stream, span)
             }
-            _ => self.handle_unknown_or_macro(stream, symbols, &name, span),
+            _ => self.handle_unknown_or_macro(stream, symbols, name, span),
         };
 
         // handler已经处理了skip_to_line_end，所以这里不需要再处理
         result
+    }
+
+    // ========================================================================
+    // 不活跃分支守卫：减少各 handler 中重复的模式
+    // ========================================================================
+    fn skip_if_inactive(
+        &self,
+        stream: &mut CharStream<'a>,
+        span: Span,
+    ) -> Option<PreprocessResult> {
+        if !self.active {
+            self.skip_to_line_end(stream);
+            return Some(PreprocessResult::Text(String::new(), span));
+        }
+        None
     }
 
     // ========================================================================
@@ -248,11 +263,10 @@ impl<'a> Preprocessor<'a> {
         symbols: &mut SymbolPool<'a>,
         span: Span,
     ) -> PreprocessResult {
-        stream.skip_whitespace();
-        if !self.active {
-            self.skip_to_line_end(stream);
-            return PreprocessResult::Text(String::new(), span);
+        if let Some(result) = self.skip_if_inactive(stream, span) {
+            return result;
         }
+        stream.skip_whitespace();
 
         let name = self.read_identifier(stream);
         // 先查已有符号，存在则重用（报重定义），不存在再创建
@@ -300,10 +314,8 @@ impl<'a> Preprocessor<'a> {
         symbols: &mut SymbolPool<'a>,
         span: Span,
     ) -> PreprocessResult {
-        // 不活跃分支：直接吞掉整行
-        if !self.active {
-            self.skip_to_line_end(stream);
-            return PreprocessResult::Text(String::new(), span);
+        if let Some(result) = self.skip_if_inactive(stream, span) {
+            return result;
         }
 
         // 读宏名
@@ -448,9 +460,8 @@ impl<'a> Preprocessor<'a> {
         stream: &mut CharStream<'a>,
         span: Span,
     ) -> PreprocessResult {
-        if !self.active {
-            self.skip_to_line_end(stream);
-            return PreprocessResult::Text(String::new(), span);
+        if let Some(result) = self.skip_if_inactive(stream, span) {
+            return result;
         }
 
         // 跳过`include关键字和空白
@@ -490,13 +501,11 @@ impl<'a> Preprocessor<'a> {
         stream: &mut CharStream<'a>,
         span: Span,
     ) -> PreprocessResult {
-        stream.skip_whitespace();
         // 对应SV-2017 22.7节`timescale指令规则
-        if !self.active {
-            // 不活跃分支：直接吞掉整行
-            self.skip_to_line_end(stream);
-            return PreprocessResult::Text(String::new(), span);
+        if let Some(result) = self.skip_if_inactive(stream, span) {
+            return result;
         }
+        stream.skip_whitespace();
 
         // 一次性读取整行内容（不包含换行符）
         // 这样 Lexer 就永远看不到 `1ps/1ps`
@@ -526,9 +535,8 @@ impl<'a> Preprocessor<'a> {
         span: Span,
     ) -> PreprocessResult {
         // 对应SV-2017 22.8节`default_nettype指令规则
-        if !self.active {
-            self.skip_to_line_end(stream);
-            return PreprocessResult::Text(String::new(), span);
+        if let Some(result) = self.skip_if_inactive(stream, span) {
+            return result;
         }
 
         #[allow(unused_variables)]
@@ -543,9 +551,8 @@ impl<'a> Preprocessor<'a> {
         span: Span,
     ) -> PreprocessResult {
         // 对应SV-2017 22.9节`resetall指令规则
-        if !self.active {
-            self.skip_to_line_end(stream);
-            return PreprocessResult::Text(String::new(), span);
+        if let Some(result) = self.skip_if_inactive(stream, span) {
+            return result;
         }
 
         self.skip_to_line_end(stream);
@@ -578,9 +585,8 @@ impl<'a> Preprocessor<'a> {
         span: Span,
     ) -> PreprocessResult {
         // 对应SV-2017 22.11节`unconnected_drive指令规则
-        if !self.active {
-            self.skip_to_line_end(stream);
-            return PreprocessResult::Text(String::new(), span);
+        if let Some(result) = self.skip_if_inactive(stream, span) {
+            return result;
         }
 
         #[allow(unused_variables)]
@@ -754,7 +760,7 @@ impl<'a> Preprocessor<'a> {
     // ========================================================================
     // 辅助方法（全部保留，无修改）
     // ========================================================================
-    fn read_identifier(&self, stream: &mut CharStream<'a>) -> String {
+    fn read_identifier(&self, stream: &mut CharStream<'a>) -> &'a str {
         let start = stream.pos();
         while let Some(ch) = stream.peek_char() {
             if !ch.is_alphanumeric() && ch != '_' && ch != '$' {
@@ -778,7 +784,7 @@ impl<'a> Preprocessor<'a> {
             }
             let end = stream.pos();
             stream.next_char();
-            Some(stream.get_content_slice(start, end))
+            Some(stream.get_content_slice(start, end).to_string())
         } else {
             None
         }
@@ -803,7 +809,7 @@ impl<'a> Preprocessor<'a> {
             stream.next_char();
         }
         let end = stream.pos();
-        stream.get_content_slice(start, end)
+        stream.get_content_slice(start, end).to_string()
     }
 
     fn read_to_line_end(&self, stream: &mut CharStream<'a>) -> String {
@@ -815,7 +821,7 @@ impl<'a> Preprocessor<'a> {
             stream.next_char();
         }
         let end = stream.pos();
-        stream.get_content_slice(start, end)
+        stream.get_content_slice(start, end).to_string()
     }
 
     fn skip_to_line_end(&self, stream: &mut CharStream<'a>) {

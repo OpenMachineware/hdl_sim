@@ -4,7 +4,7 @@
 
 use crate::base::{FileId, SourceDb, Span, SymbolPool};
 use crate::lex::char_stream::CharStream;
-use crate::lex::error::{LexError, LexErrorKind};
+use crate::lex::error::{LexError, LexErrorCollector, LexErrorKind};
 use crate::lex::lexer::Lexer;
 use crate::lex::preprocessor::{MacroCall, PreprocessResult, Preprocessor};
 use crate::lex::token::{Token, TokenKind};
@@ -61,7 +61,7 @@ pub struct LexToken<'a, 's> {
     eof: bool,
     eof_returned: bool, // 是否已向调用方返回过Eof
     /// 收集的错误
-    errors: Vec<LexError>,
+    errors: LexErrorCollector,
 }
 
 impl<'a, 's> LexToken<'a, 's> {
@@ -84,7 +84,7 @@ impl<'a, 's> LexToken<'a, 's> {
             pending_include: None,
             eof: false,
             eof_returned: false,
-            errors: Vec::new(),
+            errors: LexErrorCollector::new(),
         }
     }
 
@@ -122,11 +122,11 @@ impl<'a, 's> LexToken<'a, 's> {
     }
 
     pub fn errors(&self) -> &[LexError] {
-        &self.errors
+        self.errors.as_slice()
     }
 
     pub fn take_errors(&mut self) -> Vec<LexError> {
-        std::mem::take(&mut self.errors)
+        std::mem::take(&mut self.errors).into_errors()
     }
 
     pub fn is_eof(&self) -> bool {

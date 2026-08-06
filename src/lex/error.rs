@@ -403,6 +403,10 @@ impl LexErrorCollector {
         self.errors.iter()
     }
 
+    pub fn as_slice(&self) -> &[LexError] {
+        &self.errors
+    }
+
     pub fn into_errors(self) -> Vec<LexError> {
         self.errors
     }

@@ -40,12 +40,12 @@ impl<'a> CharStream<'a> {
     }
 
     /// 获取 [start..end) 范围的文本切片
-    pub fn get_content_slice(&self, start: usize, end: usize) -> String {
+    pub fn get_content_slice(&self, start: usize, end: usize) -> &'a str {
         let content = self.content();
         if start < content.len() && end <= content.len() {
-            content[start..end].to_string()
+            &content[start..end]
         } else {
-            String::new()
+            ""
         }
     }
 
