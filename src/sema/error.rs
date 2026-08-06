@@ -2,6 +2,7 @@
 //!
 //! 所有语义错误在进入 VHIR 之前必须被捕获
 
+use crate::base::SyntaxId;
 use crate::base::{Span, SymbolId, TypeId};
 
 // ============================================================================
@@ -10,6 +11,9 @@ use crate::base::{Span, SymbolId, TypeId};
 
 #[derive(Debug, Clone)]
 pub struct SemaError {
+    /// 关联触发该错误的 AST 语法节点
+    /// 与 Span 互补：Span 定位文本位置，SyntaxNodeId 定位语法树节点
+    pub syntax_id: SyntaxId,
     pub kind: SemaErrorKind,
     pub span: Span,
     pub context: SemaErrorContext,
@@ -25,8 +29,13 @@ pub struct SemaErrorContext {
 }
 
 impl SemaError {
-    pub fn new(kind: SemaErrorKind, span: Span) -> Self {
-        SemaError { kind, span, context: SemaErrorContext::default() }
+    pub fn new(syntax_id: SyntaxId, kind: SemaErrorKind, span: Span) -> Self {
+        SemaError {
+            syntax_id,
+            kind,
+            span,
+            context: SemaErrorContext::default(),
+        }
     }
 
     pub fn with_expected_type(mut self, ty: TypeId) -> Self {
@@ -295,12 +304,12 @@ impl SemaErrorCollector {
 
 #[macro_export]
 macro_rules! sema_error {
-    ($ctx:expr, $kind:expr, $span:expr) => {{
-        let err = $crate::sema::SemaError::new($kind, $span);
+    ($ctx:expr, $syntax_id:expr, $kind:expr, $span:expr) => {{
+        let err = $crate::sema::SemaError::new($syntax_id, $kind, $span);
         $ctx.errors.push(err);
     }};
-    ($ctx:expr, $kind:expr, $span:expr, $($note:tt)+) => {{
-        let err = $crate::sema::SemaError::new($kind, $span)
+    ($ctx:expr, $syntax_id:expr, $kind:expr, $span:expr, $($note:tt)+) => {{
+        let err = $crate::sema::SemaError::new($syntax_id, $kind, $span)
             .with_note(format!($($note)+));
         $ctx.errors.push(err);
     }};

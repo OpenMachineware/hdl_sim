@@ -1,154 +1,194 @@
 //! VHIR 构建器
 //!
-//! 直接从 AST 节点中读取已经解析好的 type_id
+//! 从 AST + SemaContext 注解池构建 Sea of Nodes 风格的 VHIR。
+//!
+//! 设计要点：
+//! - 类型不再从 `AstType::type_id`（已删除）读取，而是通过
+//!   `SemaContext::type_of(syntax_id)` 查语义注解池；未覆盖的节点
+//!   fallback 到 `type_pool.int()`，不阻塞通路（后续 sema 增强 TODO）。
+//! - 节点无 NodeId 字段，所有结构/控制关系走 VHIRPool 的全局边池：
+//!   `data_in` 放操作数与结构子节点，`control_in` 放控制流后继
+//!   （过程体、Block 子语句、Fork 分支等）。
+//! - 时间节点：Process / Delay / EventControl / Wait / Fork / Join 一等公民，
+//!   保留 event-driven 语义，为后续 MIR JIT 与 LIR C++ 翻译打基础。
+//! - VHIR 不做优化（gcc generic 角色），仅做 1:1 语义落地 + 必要去糖
+//!   （如 `a += b` → `a = a + b`）。
 
-use crate::ast::*;
-use crate::base::{Span, SymbolId, TypeId};
-use crate::vhir;
+use crate::ast::{
+    AstType,
+    decl::{
+        AstDecl, AstModuleItem, AstPort, AstPortConnection,
+        PortDirection as AstPortDirection,
+    },
+    expr::{AstEvent, AstExpr, EdgeKind as AstEdgeKind, EventKind},
+    node::{AstNode, AstNodeKind},
+    stmt::{AstStmt, JoinType},
+};
+use crate::base::{SymbolId, TypeId};
+use crate::sema::SemaContext;
 use crate::vhir::node::*;
 use crate::vhir::pool::VHIRPool;
 
-// 完全限定导入，消除歧义
-use crate::ast::decl::PortDirection as AstPortDirection;
-use crate::ast::expr::EdgeKind as AstEdgeKind;
-
-pub struct VHIRBuilder<'a> {
-    pool: &'a VHIRPool,
+pub struct VHIRBuilder<'b, 'a> {
+    pool: &'b mut VHIRPool,
+    ctx: &'b SemaContext<'a>,
 }
 
-impl<'a> VHIRBuilder<'a> {
-    pub fn new(pool: &'a VHIRPool) -> Self {
-        VHIRBuilder { pool }
+impl<'b, 'a> VHIRBuilder<'b, 'a> {
+    pub fn new(pool: &'b mut VHIRPool, ctx: &'b SemaContext<'a>) -> Self {
+        VHIRBuilder { pool, ctx }
     }
 
     // ========================================================================
-    // 辅助方法：获取解析后的 TypeId
+    // 类型查询（吃注解池，替代失效的 ty.type_id）
     // ========================================================================
 
-    /// 从 AstType 获取 TypeId（必须已解析）
-    fn get_type_id(&self, ty: &AstType) -> TypeId {
-        ty.type_id.expect("Type not resolved")
+    /// 从 AstType 查 TypeId（必须已由 sema 解析）。
+    /// 未命中时 fallback 到 int，并记录 TODO（sema 覆盖率问题）。
+    fn ty_of(&self, ty: &AstType) -> TypeId {
+        self.ctx
+            .type_of(ty.syntax_id)
+            .unwrap_or_else(|| self.ctx.type_pool.int())
+    }
+
+    /// 从 AstExpr 查 TypeId。
+    fn expr_ty(&self, expr: &AstExpr) -> TypeId {
+        self.ctx
+            .type_of(expr.syntax_id())
+            .unwrap_or_else(|| self.ctx.type_pool.int())
+    }
+
+    /// 判断类型是否 reg-like（procedurally assigned）。
+    /// v1 用 Reg/Logic 近似；精确分类留待 sema 增强。
+    fn is_reg_type(&self, ty: TypeId) -> bool {
+        matches!(
+            self.ctx.type_pool.get_type(ty),
+            crate::base::type_pool::SvType::Reg(_)
+                | crate::base::type_pool::SvType::Logic(_)
+        )
     }
 
     // ========================================================================
-    // 公共接口
+    // 公共入口
     // ========================================================================
 
-    pub fn build_module(&mut self, ast_module: &AstDecl) -> Option<NodeId> {
-        #[allow(unused_variables)]
-        let span = ast_module.span();
-        match ast_module {
-            AstDecl::Module { name, ports, items, span, params: _ } => {
-                self.build_module_from_parts(*name, ports, items, *span)
+    /// 构建一个顶层声明（Module/Interface/...）。返回其 NodeId。
+    pub fn build_unit(&mut self, decl: &AstDecl) -> Option<NodeId> {
+        match decl {
+            AstDecl::Module { name, ports, items, .. } => {
+                Some(self.build_module(*name, ports, items))
             }
-            _ => None,
+            _ => None, // 其它设计单元 v1 暂不处理
         }
     }
 
+    /// 遍历顶层 AstNode 列表，构建所有 Module 节点。
     pub fn build_all(&mut self, ast_nodes: &[AstNode]) -> Vec<NodeId> {
-        let mut module_ids = Vec::new();
+        let mut unit_ids = Vec::new();
         for node in ast_nodes {
-            if let AstNode::Decl(decl, _) = node {
-                if let Some(module_id) = self.build_module(decl) {
-                    module_ids.push(module_id);
+            if let AstNodeKind::Decl(decl) = &node.kind {
+                if let Some(id) = self.build_unit(decl) {
+                    unit_ids.push(id);
                 }
             }
         }
-        module_ids
+        unit_ids
     }
 
     // ========================================================================
-    // 模块构建
+    // Module 构建
     // ========================================================================
 
-    fn build_module_from_parts(
+    fn build_module(
         &mut self,
         name: SymbolId,
         ports: &[AstPort],
         items: &[AstModuleItem],
-        span: Span,
-    ) -> Option<NodeId> {
-        let mut port_nodes = Vec::new();
-        let mut signal_nodes = Vec::new();
-        let mut logic_nodes = Vec::new();
+    ) -> NodeId {
+        let mut port_nodes: Vec<NodeId> = Vec::new();
+        let mut signal_nodes: Vec<NodeId> = Vec::new();
+        let mut logic_nodes: Vec<NodeId> = Vec::new();
 
         for port in ports {
-            let port_node = self.build_port(port);
-            port_nodes.push(port_node);
+            port_nodes.push(self.build_port(port));
         }
 
         for item in items {
             match item {
-                AstModuleItem::Decl(decl, _) => {
-                    let signals = self.build_signal_decl(decl);
-                    if !signals.is_empty() {
-                        signal_nodes.extend(signals);
-                    } else if let Some(logic) = self.build_decl(decl) {
-                        logic_nodes.push(logic);
+                AstModuleItem::Decl(_, decl, _) => {
+                    let sigs = self.build_signal_decl(decl);
+                    if !sigs.is_empty() {
+                        signal_nodes.extend(sigs);
+                    } else if let Some(n) = self.build_decl(decl) {
+                        logic_nodes.push(n);
                     }
                 }
-                AstModuleItem::Stmt(stmt, _) => {
+                AstModuleItem::Stmt(_, stmt, _) => {
                     logic_nodes.push(self.build_statement(stmt));
                 }
-                AstModuleItem::Generate(r#gen, _) => {
-                    if let Some(gen_nodes) = self.build_generate(r#gen) {
-                        logic_nodes.extend(gen_nodes);
+                AstModuleItem::Generate(_, gen_decl, _) => {
+                    if let Some(ns) = self.build_generate(gen_decl) {
+                        logic_nodes.extend(ns);
                     }
                 }
-                _ => {}
+                _ => {} // TimeUnit/TimePrecision/Clocking v1 暂忽略
             }
         }
 
-        let kind = VHIRKind::Module {
-            name,
-            ports: port_nodes.clone(), // kind 里拿副本
-            signals: signal_nodes.clone(), // kind 里拿副本
-            logic: logic_nodes.clone(), // kind 里拿副本
-        };
-        let mut edges = Vec::new();
-        edges.extend(port_nodes); // edges 拿原始的
-        edges.extend(signal_nodes);
-        edges.extend(logic_nodes);
-        Some(self.pool.alloc_node(kind, edges, span))
+        let port_cnt = port_nodes.len() as u16;
+        let signal_cnt = signal_nodes.len() as u16;
+
+        // data_in 约定: [ports..., signals..., logic...]
+        let mut data_in = Vec::with_capacity(
+            port_nodes.len() + signal_nodes.len() + logic_nodes.len(),
+        );
+        data_in.extend(&port_nodes);
+        data_in.extend(&signal_nodes);
+        data_in.extend(&logic_nodes);
+
+        self.pool.alloc_node(
+            VHIRKind::Module {
+                name,
+                lang: LangTag::SystemVerilog,
+                port_cnt,
+                signal_cnt,
+            },
+            &[],
+            &data_in,
+        )
     }
 
     // ========================================================================
-    // 端口构建
+    // Port
     // ========================================================================
 
     fn build_port(&mut self, port: &AstPort) -> NodeId {
-        let ty = self.get_type_id(port.ty);
-
-        let dir = match port.direction {
-            AstPortDirection::Input => vhir::node::PortDirection::Input,
-            AstPortDirection::Output => vhir::node::PortDirection::Output,
-            AstPortDirection::Inout => vhir::node::PortDirection::Inout,
-            AstPortDirection::Ref => vhir::node::PortDirection::Ref,
-            AstPortDirection::Clocking => vhir::node::PortDirection::Clocking,
-        };
-        let kind = VHIRKind::Port { name: port.name, direction: dir, ty };
-        self.pool.alloc_node(kind, vec![], port.span)
+        let ty = self.ty_of(port.ty);
+        let dir = map_port_dir(port.direction);
+        self.pool.alloc_node(
+            VHIRKind::Port { name: port.name, direction: dir, ty },
+            &[],
+            &[],
+        )
     }
 
     // ========================================================================
-    // 信号构建
+    // Signal 声明（AstDecl::Var → 每个 name 一个 Signal 节点）
     // ========================================================================
 
     fn build_signal_decl(&mut self, decl: &AstDecl) -> Vec<NodeId> {
         match decl {
-            AstDecl::Var { names, ty, rand_modifier, span } => {
-                let ty_id = self.get_type_id(ty);
-                let mut nodes = Vec::new();
+            AstDecl::Var { names, ty, rand_modifier, .. } => {
+                let ty_id = self.ty_of(ty);
+                let is_reg = self.is_reg_type(ty_id);
+                let _ = rand_modifier; // rand/randc 语义留待后续
+                let mut nodes = Vec::with_capacity(names.len());
                 for (name, _init) in *names {
-                    let kind = VHIRKind::Signal {
-                        name: *name,
-                        ty: ty_id,
-                        is_reg: matches!(
-                            rand_modifier,
-                            RandModifier::Rand | RandModifier::Randc
-                        ),
-                    };
-                    nodes.push(self.pool.alloc_node(kind, vec![], *span));
+                    nodes.push(self.pool.alloc_node(
+                        VHIRKind::Signal { name: *name, ty: ty_id, is_reg },
+                        &[],
+                        &[],
+                    ));
                 }
                 nodes
             }
@@ -157,33 +197,46 @@ impl<'a> VHIRBuilder<'a> {
     }
 
     // ========================================================================
-    // 声明构建
+    // 其它声明（Port / Instance / ...）
     // ========================================================================
 
     fn build_decl(&mut self, decl: &AstDecl) -> Option<NodeId> {
         match decl {
-            AstDecl::Port { name, direction, ty, span } => {
-                let ty_id = self.get_type_id(ty);
-
-                let dir = match direction {
-                    AstPortDirection::Input => vhir::node::PortDirection::Input,
-                    AstPortDirection::Output => {
-                        vhir::node::PortDirection::Output
-                    }
-                    AstPortDirection::Inout => vhir::node::PortDirection::Inout,
-                    AstPortDirection::Ref => vhir::node::PortDirection::Ref,
-                    AstPortDirection::Clocking => {
-                        vhir::node::PortDirection::Clocking
-                    }
-                };
-                let kind =
-                    VHIRKind::Port { name: *name, direction: dir, ty: ty_id };
-                Some(self.pool.alloc_node(kind, vec![], *span))
+            AstDecl::Port { name, direction, ty, .. } => {
+                let ty_id = self.ty_of(ty);
+                let dir = map_port_dir(*direction);
+                Some(self.pool.alloc_node(
+                    VHIRKind::Port { name: *name, direction: dir, ty: ty_id },
+                    &[],
+                    &[],
+                ))
             }
-            // Var 已在 build_module_from_parts 里通过 build_signal_decl 处理
-            AstDecl::Var { .. } => None,
+            AstDecl::Instance { module, name, conns, .. } => {
+                let mut conn_nodes = Vec::with_capacity(conns.len());
+                for c in *conns {
+                    conn_nodes.push(self.build_connection(c));
+                }
+                Some(self.pool.alloc_node(
+                    VHIRKind::Instance {
+                        module_name: *module,
+                        instance_name: *name,
+                    },
+                    &[],
+                    &conn_nodes,
+                ))
+            }
+            // Var 已在 build_module 里通过 build_signal_decl 处理
             _ => None,
         }
+    }
+
+    fn build_connection(&mut self, conn: &AstPortConnection) -> NodeId {
+        let expr_node = self.build_expression(conn.expr);
+        self.pool.alloc_node(
+            VHIRKind::Connection { port: conn.port },
+            &[],
+            &[expr_node],
+        )
     }
 
     // ========================================================================
@@ -191,227 +244,322 @@ impl<'a> VHIRBuilder<'a> {
     // ========================================================================
 
     fn build_statement(&mut self, stmt: &AstStmt) -> NodeId {
-        let span = stmt.span();
         match stmt {
-            AstStmt::BlockingAssign { lhs, rhs, span } => {
-                let lhs_node = self.build_expression(lhs);
-                let rhs_node = self.build_expression(rhs);
-                let kind =
-                    VHIRKind::BlockingAssign { lhs: lhs_node, rhs: rhs_node };
-                let edges = vec![lhs_node, rhs_node];
-                self.pool.alloc_node(kind, edges, *span)
+            // ---- 过程块（控制流入口）----
+            AstStmt::Always { event, body, .. } => {
+                let ev = self.build_event(event);
+                let body_n = self.build_statement(body);
+                // data_in = [event], control_in = [body]
+                self.pool.alloc_node(
+                    VHIRKind::Process { kind: ProcessKind::Always },
+                    &[body_n],
+                    &[ev],
+                )
             }
-            AstStmt::NonblockingAssign { lhs, rhs, span } => {
-                let lhs_node = self.build_expression(lhs);
-                let rhs_node = self.build_expression(rhs);
-                let kind = VHIRKind::NonblockingAssign {
-                    lhs: lhs_node,
-                    rhs: rhs_node,
+            AstStmt::AlwaysFf { event, body, .. } => {
+                let ev = self.build_event(event);
+                let body_n = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Process { kind: ProcessKind::AlwaysFF },
+                    &[body_n],
+                    &[ev],
+                )
+            }
+            AstStmt::AlwaysComb { body, .. } => {
+                let body_n = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Process { kind: ProcessKind::AlwaysComb },
+                    &[body_n],
+                    &[],
+                )
+            }
+            AstStmt::AlwaysLatch { body, .. } => {
+                let body_n = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Process { kind: ProcessKind::AlwaysLatch },
+                    &[body_n],
+                    &[],
+                )
+            }
+            AstStmt::Initial { body, .. } => {
+                let body_n = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Process { kind: ProcessKind::Initial },
+                    &[body_n],
+                    &[],
+                )
+            }
+            AstStmt::Final { body, .. } => {
+                let body_n = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Process { kind: ProcessKind::Final },
+                    &[body_n],
+                    &[],
+                )
+            }
+
+            // ---- 时间 / 事件控制 ----
+            AstStmt::DelayControl { delay, body, .. } => {
+                // 尝试把 delay 折叠为常量；非常量则挂到 data_in 保留信息。
+                let amount = self.eval_const(delay);
+                let body_n = self.build_statement(body);
+                let data_in = match amount {
+                    Some(_) => Vec::new(),
+                    None => vec![self.build_expression(delay)],
                 };
-                let edges = vec![lhs_node, rhs_node];
-                self.pool.alloc_node(kind, edges, *span)
+                self.pool.alloc_node(
+                    VHIRKind::Delay {
+                        amount: amount.unwrap_or(ConstValue::Undefined),
+                    },
+                    &[body_n],
+                    &data_in,
+                )
             }
-            AstStmt::Assign { lhs, rhs, span } => {
-                let lhs_node = self.build_expression(lhs);
-                let rhs_node = self.build_expression(rhs);
-                let kind =
-                    VHIRKind::ContinuousAssign { lhs: lhs_node, rhs: rhs_node };
-                let edges = vec![lhs_node, rhs_node];
-                self.pool.alloc_node(kind, edges, *span)
+            AstStmt::EventControl { event, stmt, .. } => {
+                let ev = self.build_event_from_expr(event);
+                let body_n = self.build_statement(stmt);
+                // EventControl 的 edge 由内部 expr 决定；这里用 ev 节点承载。
+                // 简化：直接生成 EventControl{edge:None} + data_in=[ev, body]，
+                //   control_in=[]。HIR 再建精确 CFG。
+                self.pool.alloc_node(
+                    VHIRKind::EventControl { edge: None },
+                    &[body_n],
+                    &[ev],
+                )
             }
-            AstStmt::Begin { items, span } => {
-                let mut stmt_nodes = Vec::new();
-                for item in *items {
-                    stmt_nodes.push(self.build_statement(item));
+            AstStmt::Wait { cond, stmt, .. } => {
+                let cond_n = self.build_expression(cond);
+                let mut ctrl = Vec::new();
+                if let Some(s) = stmt {
+                    ctrl.push(self.build_statement(s));
                 }
-                let kind = VHIRKind::Block { stmts: stmt_nodes.clone() };
-                // Block 的 edges = 所有子语句
-                let edges = stmt_nodes;
-                self.pool.alloc_node(kind, edges, *span)
+                self.pool.alloc_node(VHIRKind::Wait, &ctrl, &[cond_n])
             }
-            AstStmt::If { cond, then_block, else_block, span } => {
-                let cond_node = self.build_expression(cond);
-                let then_node = self.build_statement(then_block);
-                let else_node = else_block.map(|b| self.build_statement(b));
-                let kind = VHIRKind::If {
-                    cond: cond_node,
-                    then_branch: then_node,
-                    else_branch: else_node,
+            AstStmt::Fork { items, join_type, .. } => {
+                let mut branches = Vec::with_capacity(items.len());
+                for it in *items {
+                    branches.push(self.build_statement(it));
+                }
+                let fork_n =
+                    self.pool.alloc_node(VHIRKind::Fork, &branches, &[]);
+                let join_kind = match join_type {
+                    JoinType::Join => JoinKind::All,
+                    JoinType::JoinAny => JoinKind::Any,
+                    JoinType::JoinNone => JoinKind::None,
                 };
-                let mut edges = vec![cond_node, then_node];
-                if let Some(else_node) = else_node {
-                    edges.push(else_node);
-                }
-                self.pool.alloc_node(kind, edges, *span)
+                // Join 作为 Fork 的合并点；后续语句接在 Join 之后。
+                self.pool.alloc_node(
+                    VHIRKind::Join { kind: join_kind },
+                    &[fork_n],
+                    &[],
+                )
             }
-            AstStmt::Case { expr, items, span } => {
-                let expr_node = self.build_expression(expr);
-                let mut case_items = Vec::new();
-                let mut default_node = None;
-                for item in *items {
-                    if item.patterns.is_empty() {
-                        default_node = Some(self.build_statement(item.stmt));
+
+            // ---- 赋值 ----
+            AstStmt::BlockingAssign { lhs, rhs, .. } => {
+                let l = self.build_expression(lhs);
+                let r = self.build_expression(rhs);
+                self.pool.alloc_node(
+                    VHIRKind::Assign { kind: AssignKind::Blocking },
+                    &[],
+                    &[l, r],
+                )
+            }
+            AstStmt::NonblockingAssign { lhs, rhs, .. } => {
+                let l = self.build_expression(lhs);
+                let r = self.build_expression(rhs);
+                self.pool.alloc_node(
+                    VHIRKind::Assign { kind: AssignKind::NonBlocking },
+                    &[],
+                    &[l, r],
+                )
+            }
+            AstStmt::Assign { lhs, rhs, .. } => {
+                let l = self.build_expression(lhs);
+                let r = self.build_expression(rhs);
+                self.pool.alloc_node(
+                    VHIRKind::Assign { kind: AssignKind::Continuous },
+                    &[],
+                    &[l, r],
+                )
+            }
+            AstStmt::AssignOp { op, lhs, rhs, .. } => {
+                // 去糖: a op= b  →  a = a op b (blocking)
+                let l = self.build_expression(lhs);
+                let r = self.build_expression(rhs);
+                let bin_ty = self.expr_ty(lhs);
+                let bin_n = self.pool.alloc_node(
+                    VHIRKind::BinaryOp {
+                        op: map_assignop_to_binop(*op),
+                        ty: bin_ty,
+                    },
+                    &[],
+                    &[l, r],
+                );
+                self.pool.alloc_node(
+                    VHIRKind::Assign { kind: AssignKind::Blocking },
+                    &[],
+                    &[l, bin_n],
+                )
+            }
+
+            // ---- 控制流 ----
+            AstStmt::Begin { items, .. } => {
+                let mut child = Vec::with_capacity(items.len());
+                for it in *items {
+                    child.push(self.build_statement(it));
+                }
+                self.pool.alloc_node(VHIRKind::Block, &child, &[])
+            }
+            AstStmt::If { cond, then_block, else_block, .. } => {
+                let c = self.build_expression(cond);
+                let t = self.build_statement(then_block);
+                let mut data = vec![c, t];
+                if let Some(e) = else_block {
+                    data.push(self.build_statement(e));
+                }
+                self.pool.alloc_node(VHIRKind::If, &[], &data)
+            }
+            AstStmt::Case { expr, items, .. } => {
+                let e = self.build_expression(expr);
+                let mut data = vec![e];
+                let mut has_default = false;
+                for it in *items {
+                    if it.patterns.is_empty() {
+                        has_default = true;
+                        data.push(self.build_statement(it.stmt));
                     } else {
-                        let mut pattern_nodes = Vec::new();
-                        for pat in item.patterns {
-                            pattern_nodes.push(self.build_expression(pat));
+                        // 每个模式项: 把 patterns + stmt 平铺进 data_in
+                        // （v1 不单独建 CaseItem 节点；HIR 再结构化）
+                        for p in it.patterns {
+                            data.push(self.build_expression(p));
                         }
-                        let stmt_node = self.build_statement(item.stmt);
-                        let case_item_kind = VHIRKind::CaseItem {
-                            patterns: pattern_nodes.clone(),
-                            stmt: stmt_node,
-                        };
-                        let case_item_edges = {
-                            let mut e = pattern_nodes;
-                            e.push(stmt_node);
-                            e
-                        };
-                        case_items.push(self.pool.alloc_node(
-                            case_item_kind,
-                            case_item_edges,
-                            item.span,
-                        ));
+                        data.push(self.build_statement(it.stmt));
                     }
                 }
-                let kind = VHIRKind::Case {
-                    expr: expr_node,
-                    items: case_items.clone(),
-                    default: default_node,
-                };
-                let mut edges = vec![expr_node];
-                edges.extend(case_items);
-                if let Some(default) = default_node {
-                    edges.push(default);
+                self.pool.alloc_node(
+                    VHIRKind::Case { style: CaseStyle::Case, has_default },
+                    &[],
+                    &data,
+                )
+            }
+            AstStmt::For { init, cond, step, body, .. } => {
+                let init_n = self.build_opt_stmt(*init);
+                let cond_n = self.build_opt_expr_cond(*cond);
+                let step_n = self.build_opt_stmt(*step);
+                let body_n = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Loop { kind: LoopKind::For },
+                    &[],
+                    &[init_n, cond_n, step_n, body_n],
+                )
+            }
+            AstStmt::While { cond, body, .. } => {
+                let c = self.build_expression(cond);
+                let b = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Loop { kind: LoopKind::While },
+                    &[],
+                    &[c, b],
+                )
+            }
+            AstStmt::DoWhile { body, cond, .. } => {
+                let b = self.build_statement(body);
+                let c = self.build_expression(cond);
+                self.pool.alloc_node(
+                    VHIRKind::Loop { kind: LoopKind::DoWhile },
+                    &[],
+                    &[b, c],
+                )
+            }
+            AstStmt::Repeat { count, body, .. } => {
+                let c = self.build_expression(count);
+                let b = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Loop { kind: LoopKind::Repeat },
+                    &[],
+                    &[c, b],
+                )
+            }
+            AstStmt::Forever { body, .. } => {
+                let b = self.build_statement(body);
+                self.pool.alloc_node(
+                    VHIRKind::Loop { kind: LoopKind::Forever },
+                    &[],
+                    &[b],
+                )
+            }
+            AstStmt::Foreach { array, vars, body, .. } => {
+                let a = self.build_expression(array);
+                let b = self.build_statement(body);
+                let _ = vars; // 迭代变量绑定留待 sema/HIR
+                self.pool.alloc_node(
+                    VHIRKind::Loop { kind: LoopKind::Foreach },
+                    &[],
+                    &[a, b],
+                )
+            }
+
+            // ---- 跳转 / 过程控制（v1 用 Block 占位，HIR 再建 CFG）----
+            AstStmt::Break { .. }
+            | AstStmt::Continue { .. }
+            | AstStmt::Return { .. }
+            | AstStmt::Disable { .. }
+            | AstStmt::DisableFork { .. }
+            | AstStmt::WaitFork { .. }
+            | AstStmt::WaitOrder { .. }
+            | AstStmt::Deassign { .. }
+            | AstStmt::Force { .. }
+            | AstStmt::Release { .. } => {
+                self.pool.alloc_node(VHIRKind::Block, &[], &[])
+            }
+
+            // ---- 声明语句 / 表达式语句 / 空 ----
+            AstStmt::Decl { decl, .. } => {
+                let sigs = self.build_signal_decl(decl);
+                if sigs.len() == 1 {
+                    sigs[0]
+                } else {
+                    // 多个或零个：包一个 Block
+                    self.pool.alloc_node(VHIRKind::Block, &sigs, &[])
                 }
-                self.pool.alloc_node(kind, edges, *span)
             }
-            AstStmt::For { init, cond, step, body, span } => {
-                let init_node = init
-                    .map(|s| self.build_statement(s))
-                    .unwrap_or_else(|| {
-                        let kind = VHIRKind::Empty;
-                        self.pool.alloc_node(kind, vec![], *span)
-                    });
-                let cond_node = cond
-                    .map(|e| self.build_expression(e))
-                    .unwrap_or_else(|| {
-                        let kind =
-                            VHIRKind::Const { value: ConstValue::Int(1) };
-                        self.pool.alloc_node(kind, vec![], *span)
-                    });
-                let step_node = step
-                    .map(|s| self.build_statement(s))
-                    .unwrap_or_else(|| {
-                        let kind = VHIRKind::Empty;
-                        self.pool.alloc_node(kind, vec![], *span)
-                    });
-                let body_node = self.build_statement(body);
-                let kind = VHIRKind::For {
-                    init: init_node,
-                    cond: cond_node,
-                    step: step_node,
-                    body: body_node,
-                };
-                let edges = vec![init_node, cond_node, step_node, body_node];
-                self.pool.alloc_node(kind, edges, *span)
+            AstStmt::ExprStmt { expr, .. } => {
+                let e = self.build_expression(expr);
+                self.pool.alloc_node(VHIRKind::Block, &[], &[e])
             }
-            AstStmt::While { cond, body, span } => {
-                let cond_node = self.build_expression(cond);
-                let body_node = self.build_statement(body);
-                let kind = VHIRKind::While { cond: cond_node, body: body_node };
-                let edges = vec![cond_node, body_node];
-                self.pool.alloc_node(kind, edges, *span)
+            AstStmt::Empty { .. } => {
+                self.pool.alloc_node(VHIRKind::Block, &[], &[])
             }
-            AstStmt::ExprStmt { expr, span } => {
-                let expr_node = self.build_expression(expr);
-                let kind = VHIRKind::ExprStmt { expr: expr_node };
-                let edges = vec![expr_node];
-                self.pool.alloc_node(kind, edges, *span)
+
+            // ---- 断言（v1 占位）----
+            AstStmt::ImmediateAssert { .. } => {
+                self.pool.alloc_node(VHIRKind::Block, &[], &[])
             }
-            AstStmt::Always { event, body, span } => {
-                let event_node = self.build_event(event);
-                let body_node = self.build_statement(body);
-                let kind = VHIRKind::ProceduralBlock {
-                    event: Some(event_node),
-                    stmts: vec![body_node],
-                };
-                let edges = vec![event_node, body_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstStmt::AlwaysFf { event, body, span } => {
-                let event_node = self.build_event(event);
-                let body_node = self.build_statement(body);
-                let kind = VHIRKind::ProceduralBlock {
-                    event: Some(event_node),
-                    stmts: vec![body_node],
-                };
-                let edges = vec![event_node, body_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstStmt::AlwaysComb { body, span } => {
-                let body_node = self.build_statement(body);
-                let kind = VHIRKind::ProceduralBlock {
-                    event: None,
-                    stmts: vec![body_node],
-                };
-                let edges = vec![body_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstStmt::AlwaysLatch { body, span } => {
-                let body_node = self.build_statement(body);
-                let kind = VHIRKind::ProceduralBlock {
-                    event: None,
-                    stmts: vec![body_node],
-                };
-                let edges = vec![body_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            // 注意：EventControl 的事件是 AstExpr，不是 AstEvent
-            // 需要把 AstExpr 包装成 AstEvent，或者直接使用 expr 构建事件节点
-            // 这里暂不处理，因为 AstEvent 是结构化的，EventControl 的事件表达式可能需要解析为 AstEvent
-            // 在 SV 中 EventControl 的事件通常是 @(posedge clk) 这种，而 @ 是 token，解析后是 AstEvent
-            // 实际上 Parser 中 EventControl 的 event 字段是 &'a AstExpr，而不是 AstEvent，所以这里需要直接构建事件节点
-            // 但为了简单，我们可以先忽略 EventControl 的事件节点，或者直接使用 expr 构建事件
-            // 根据实际情况，EventControl 的事件是一个表达式，比如 `posedge clk`，它被解析为 AstExpr，其中包含了 EdgeKind 信息。
-            // 我们可以尝试从 expr 中提取边沿信息，但直接使用 AstExpr 也能工作，只是丢失了边沿信息。
-            // 为了完整性，建议在 Parser 中生成 AstEvent 而不是 AstExpr，但那是 parser 的修改。
-            // 目前先简单处理：生成一个不带边沿的事件节点。
-            AstStmt::EventControl { event, stmt, span } => {
-                let event_node = self.build_event_from_expr(event);
-                let stmt_node = self.build_statement(stmt);
-                let kind = VHIRKind::ProceduralBlock {
-                    event: Some(event_node),
-                    stmts: vec![stmt_node],
-                };
-                let edges = vec![event_node, stmt_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstStmt::Empty { span } => {
-                self.pool.alloc_node(VHIRKind::Empty, vec![], *span)
-            }
-            _ => self.pool.alloc_node(VHIRKind::Empty, vec![], span),
         }
     }
 
-    /// 从表达式构建事件节点（用于 EventControl）
-    fn build_event_from_expr(&mut self, expr: &AstExpr) -> NodeId {
-        // 尝试匹配 AstExpr::EventExpr
-        if let AstExpr::EventExpr { kind, expr: inner, span } = expr {
-            let edge = match kind {
-                EventKind::Posedge => Some(vhir::node::EdgeKind::Posedge),
-                EventKind::Negedge => Some(vhir::node::EdgeKind::Negedge),
-                EventKind::Edge => Some(vhir::node::EdgeKind::Edge),
-                EventKind::Any => None,
-            };
-            let expr_node = self.build_expression(inner);
-            let kind = VHIRKind::Event { edge, expr: expr_node };
-            let edges = vec![expr_node];
-            self.pool.alloc_node(kind, edges, *span)
-        } else {
-            // 如果不是 EventExpr，直接使用表达式作为事件（不带边沿）
-            let expr_node = self.build_expression(expr);
-            let kind = VHIRKind::Event { edge: None, expr: expr_node };
-            self.pool.alloc_node(kind, vec![expr_node], expr.span())
+    fn build_opt_stmt(&mut self, s: Option<&AstStmt>) -> NodeId {
+        match s {
+            Some(stmt) => self.build_statement(stmt),
+            None => self.pool.alloc_node(VHIRKind::Block, &[], &[]),
+        }
+    }
+
+    fn build_opt_expr_cond(&mut self, e: Option<&AstExpr>) -> NodeId {
+        match e {
+            Some(expr) => self.build_expression(expr),
+            None => {
+                // 默认 true
+                self.pool.alloc_node(
+                    VHIRKind::Const {
+                        value: ConstValue::Int(1),
+                        ty: self.ctx.type_pool.int(),
+                    },
+                    &[],
+                    &[],
+                )
+            }
         }
     }
 
@@ -420,183 +568,228 @@ impl<'a> VHIRBuilder<'a> {
     // ========================================================================
 
     fn build_expression(&mut self, expr: &AstExpr) -> NodeId {
-        let span = expr.span();
+        let ty = self.expr_ty(expr);
         match expr {
-            AstExpr::LiteralInt {
-                value,
-                width: _,
-                signed: _,
-                base: _,
-                span,
-            } => {
-                let val = value.parse::<u64>().unwrap_or(0);
-                let kind = VHIRKind::Const { value: ConstValue::Int(val) };
-                self.pool.alloc_node(kind, vec![], *span)
+            AstExpr::LiteralInt { value, .. } => {
+                let v = value.parse::<u64>().unwrap_or(0);
+                self.pool.alloc_node(
+                    VHIRKind::Const { value: ConstValue::Int(v), ty },
+                    &[],
+                    &[],
+                )
             }
-            AstExpr::LiteralReal { value, span } => {
-                let kind = VHIRKind::Const { value: ConstValue::Real(*value) };
-                self.pool.alloc_node(kind, vec![], *span)
+            AstExpr::LiteralReal { value, .. } => self.pool.alloc_node(
+                VHIRKind::Const { value: ConstValue::Real(*value), ty },
+                &[],
+                &[],
+            ),
+            AstExpr::LiteralString { value, .. } => self.pool.alloc_node(
+                VHIRKind::Const { value: ConstValue::String(*value), ty },
+                &[],
+                &[],
+            ),
+            AstExpr::LiteralTime { value, .. } => self.pool.alloc_node(
+                VHIRKind::Const { value: ConstValue::Time(*value), ty },
+                &[],
+                &[],
+            ),
+
+            AstExpr::Identifier { name, .. } => self.pool.alloc_node(
+                VHIRKind::Ref { symbol: *name, ty },
+                &[],
+                &[],
+            ),
+            AstExpr::HierarchicalPath { segments, .. } => {
+                // v1: 折叠为对最后一段的 Ref（HIR 做真实层次解析）
+                let last =
+                    segments.last().copied().unwrap_or(SymbolId::INVALID);
+                self.pool.alloc_node(
+                    VHIRKind::Ref { symbol: last, ty },
+                    &[],
+                    &[],
+                )
             }
-            AstExpr::LiteralString { value, span } => {
-                let kind =
-                    VHIRKind::Const { value: ConstValue::String(*value) };
-                self.pool.alloc_node(kind, vec![], *span)
+
+            AstExpr::UnaryOp { op, operand, .. } => {
+                let o = self.build_expression(operand);
+                self.pool.alloc_node(
+                    VHIRKind::UnaryOp { op: map_unary_op(*op), ty },
+                    &[],
+                    &[o],
+                )
             }
-            AstExpr::Identifier { name, span } => {
-                let kind = VHIRKind::VarRef { symbol: *name };
-                self.pool.alloc_node(kind, vec![], *span)
+            AstExpr::PostIncrement { operand, .. } => {
+                // i++ → UnaryOp(Plus) 近似（HIR 精确化）
+                let o = self.build_expression(operand);
+                self.pool.alloc_node(
+                    VHIRKind::UnaryOp { op: UnaryOpKind::Plus, ty },
+                    &[],
+                    &[o],
+                )
             }
-            AstExpr::UnaryOp { op, operand, span } => {
-                let operand_node = self.build_expression(operand);
-                let op_kind = self.convert_unary_op(*op);
-                let kind =
-                    VHIRKind::UnaryOp { op: op_kind, operand: operand_node };
-                let edges = vec![operand_node];
-                self.pool.alloc_node(kind, edges, *span)
+            AstExpr::BinaryOp { op, left, right, .. } => {
+                let l = self.build_expression(left);
+                let r = self.build_expression(right);
+                self.pool.alloc_node(
+                    VHIRKind::BinaryOp { op: map_binary_op(*op), ty },
+                    &[],
+                    &[l, r],
+                )
             }
-            AstExpr::BinaryOp { op, left, right, span } => {
-                let left_node = self.build_expression(left);
-                let right_node = self.build_expression(right);
-                let op_kind = self.convert_binary_op(*op);
-                let kind = VHIRKind::BinaryOp {
-                    op: op_kind,
-                    lhs: left_node,
-                    rhs: right_node,
+            AstExpr::SeqDelay { left, delay, right, .. } => {
+                let l = self.build_expression(left);
+                let d = self.build_expression(delay);
+                let r = self.build_expression(right);
+                self.pool.alloc_node(VHIRKind::SeqDelay, &[], &[l, d, r])
+            }
+            AstExpr::Conditional { cond, then_expr, else_expr, .. } => {
+                let c = self.build_expression(cond);
+                let t = self.build_expression(then_expr);
+                let e = self.build_expression(else_expr);
+                self.pool.alloc_node(
+                    VHIRKind::Conditional { ty },
+                    &[],
+                    &[c, t, e],
+                )
+            }
+            AstExpr::MemberAccess { object, field, .. } => {
+                let o = self.build_expression(object);
+                self.pool.alloc_node(
+                    VHIRKind::MemberAccess { field: *field, ty },
+                    &[],
+                    &[o],
+                )
+            }
+            AstExpr::Index { array, index, .. } => {
+                let a = self.build_expression(array);
+                let i = self.build_expression(index);
+                self.pool.alloc_node(VHIRKind::Index { ty }, &[], &[a, i])
+            }
+            AstExpr::Slice { array, left, right, .. } => {
+                let a = self.build_expression(array);
+                let l = self.build_expression(left);
+                let r = self.build_expression(right);
+                self.pool.alloc_node(VHIRKind::Slice { ty }, &[], &[a, l, r])
+            }
+            AstExpr::PartSelect { array, msb, lsb, .. } => {
+                // PartSelect 当作 Slice 复用（v1）
+                let a = self.build_expression(array);
+                let m = self.build_expression(msb);
+                let l = self.build_expression(lsb);
+                self.pool.alloc_node(VHIRKind::Slice { ty }, &[], &[a, m, l])
+            }
+            AstExpr::Call { func, args, .. } => {
+                let f = self.build_expression(func);
+                let mut data = Vec::with_capacity(args.len() + 1);
+                data.push(f);
+                for a in *args {
+                    data.push(self.build_expression(a));
+                }
+                // target 用 func 的 symbol（若是 Identifier）；否则 INVALID
+                let target = match func {
+                    AstExpr::Identifier { name, .. } => *name,
+                    _ => SymbolId::INVALID,
                 };
-                let edges = vec![left_node, right_node];
-                self.pool.alloc_node(kind, edges, *span)
+                self.pool.alloc_node(VHIRKind::Call { target, ty }, &[], &data)
             }
-            AstExpr::Conditional { cond, then_expr, else_expr, span } => {
-                let cond_node = self.build_expression(cond);
-                let true_node = self.build_expression(then_expr);
-                let false_node = self.build_expression(else_expr);
-                let kind = VHIRKind::Conditional {
-                    cond: cond_node,
-                    true_val: true_node,
-                    false_val: false_node,
-                };
-                let edges = vec![cond_node, true_node, false_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstExpr::MemberAccess { object, field, span } => {
-                let object_node = self.build_expression(object);
-                let kind = VHIRKind::MemberAccess {
-                    object: object_node,
-                    field: *field,
-                };
-                let edges = vec![object_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstExpr::Index { array, index, span } => {
-                let array_node = self.build_expression(array);
-                let index_node = self.build_expression(index);
-                let kind =
-                    VHIRKind::Index { array: array_node, index: index_node };
-                let edges = vec![array_node, index_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstExpr::Call { func, args, span } => {
-                let func_node = self.build_expression(func);
-                let mut arg_nodes = Vec::new();
-                for arg in *args {
-                    arg_nodes.push(self.build_expression(arg));
+            AstExpr::SystemCall { name, args, .. } => {
+                let mut data = Vec::with_capacity(args.len());
+                for a in *args {
+                    data.push(self.build_expression(a));
                 }
-                let args_clone = arg_nodes.clone();
-                let kind = VHIRKind::Call { func: func_node, args: args_clone };
-                let edges = std::iter::once(func_node)
-                    .chain(arg_nodes)
-                    .collect::<Vec<_>>(); // arg_nodes 没被 move
-                self.pool.alloc_node(kind, edges, *span)
+                self.pool.alloc_node(
+                    VHIRKind::SystemCall { name: *name, ty },
+                    &[],
+                    &data,
+                )
             }
-            AstExpr::SystemCall { name, args, span } => {
-                let mut arg_nodes = Vec::new();
-                for arg in *args {
-                    arg_nodes.push(self.build_expression(arg));
+            AstExpr::Cast { expr, .. } => {
+                let e = self.build_expression(expr);
+                self.pool.alloc_node(VHIRKind::Cast { ty }, &[], &[e])
+            }
+            AstExpr::Concatenate { elems, .. } => {
+                let mut data = Vec::with_capacity(elems.len());
+                for e in *elems {
+                    data.push(self.build_expression(e));
                 }
-                let args_clone = arg_nodes.clone();
-                let kind =
-                    VHIRKind::SystemCall { name: *name, args: args_clone };
-                let edges = arg_nodes; // arg_nodes 已经被 clone 给 kind 了，这里直接消费
-                self.pool.alloc_node(kind, edges, *span)
+                self.pool.alloc_node(VHIRKind::Concatenate { ty }, &[], &data)
             }
-            AstExpr::Concatenate { elems, span } => {
-                let mut elem_nodes = Vec::new();
-                for elem in *elems {
-                    elem_nodes.push(self.build_expression(elem));
+            AstExpr::Replicate { count, expr, .. } => {
+                let c = self.build_expression(count);
+                let e = self.build_expression(expr);
+                self.pool.alloc_node(VHIRKind::Replicate { ty }, &[], &[c, e])
+            }
+            AstExpr::Stream { slice, .. } => {
+                // v1: 流操作按 Concatenate 近似
+                let s = self.build_expression(slice);
+                self.pool.alloc_node(VHIRKind::Concatenate { ty }, &[], &[s])
+            }
+            AstExpr::Inside { expr, set, .. } => {
+                let e = self.build_expression(expr);
+                let mut data = vec![e];
+                for s in *set {
+                    data.push(self.build_expression(s));
                 }
-                let elems_clone = elem_nodes.clone();
-                let kind = VHIRKind::Concatenate { elems: elems_clone };
-                let edges = elem_nodes;
-                self.pool.alloc_node(kind, edges, *span)
+                self.pool.alloc_node(VHIRKind::Inside, &[], &data)
             }
-            AstExpr::Replicate { count, expr, span } => {
-                let count_node = self.build_expression(count);
-                let expr_node = self.build_expression(expr);
-                let kind =
-                    VHIRKind::Replicate { count: count_node, expr: expr_node };
-                let edges = vec![count_node, expr_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstExpr::Cast { ty, expr, span } => {
-                let _ty_id = self.get_type_id(ty);
-                let expr_node = self.build_expression(expr);
-                let kind = VHIRKind::Cast { ty: _ty_id, expr: expr_node };
-                let edges = vec![expr_node];
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstExpr::Inside { expr, set, span } => {
-                let expr_node = self.build_expression(expr);
-                let mut set_nodes = Vec::new();
-                for item in *set {
-                    set_nodes.push(self.build_expression(item));
-                }
-                let set_clone = set_nodes.clone();
-                let kind = VHIRKind::Inside { expr: expr_node, set: set_clone };
-                let mut edges = vec![expr_node];
-                edges.extend(set_nodes);
-                self.pool.alloc_node(kind, edges, *span)
-            }
-            AstExpr::Dist { expr, dist_list, span } => {
-                let expr_node = self.build_expression(expr);
-                let mut item_nodes = Vec::new();
+            AstExpr::Dist { expr, dist_list, .. } => {
+                let e = self.build_expression(expr);
+                let mut data = vec![e];
                 for item in *dist_list {
-                    let value_node = self.build_expression(item.expr);
-                    // 直接是 &AstExpr，不是 Option
-                    let weight_node = self.build_expression(item.weight);
-                    let dist_item_kind = VHIRKind::DistItem {
-                        value: value_node,
-                        // VHIR 里用 Option 保留灵活性
-                        weight: Some(weight_node),
-                    };
-                    let dist_item_node = self.pool.alloc_node(
-                        dist_item_kind,
-                        vec![value_node, weight_node],
-                        item.span,
-                    );
-                    item_nodes.push(dist_item_node);
+                    let v = self.build_expression(item.expr);
+                    let w = self.build_expression(item.weight);
+                    let item_n =
+                        self.pool.alloc_node(VHIRKind::DistItem, &[], &[v, w]);
+                    data.push(item_n);
                 }
-                let items_clone = item_nodes.clone();
-                let kind =
-                    VHIRKind::Dist { expr: expr_node, items: items_clone };
-                let mut edges = vec![expr_node];
-                edges.extend(item_nodes);
-                self.pool.alloc_node(kind, edges, *span)
+                self.pool.alloc_node(VHIRKind::Dist, &[], &data)
             }
-            AstExpr::SeqDelay { left, delay, right, span } => {
-                let left_node = self.build_expression(left);
-                let delay_node = self.build_expression(delay);
-                let right_node = self.build_expression(right);
-                let kind = VHIRKind::SeqDelay {
-                    left: left_node,
-                    delay: delay_node,
-                    right: right_node,
-                };
-                let edges = vec![left_node, delay_node, right_node];
-                self.pool.alloc_node(kind, edges, *span)
+            AstExpr::Matches { expr, pattern, .. } => {
+                let e = self.build_expression(expr);
+                let p = self.build_expression(pattern);
+                // v1: 用 Inside 近似 matches
+                self.pool.alloc_node(VHIRKind::Inside, &[], &[e, p])
             }
-            _ => {
-                let kind = VHIRKind::Const { value: ConstValue::Int(0) };
-                self.pool.alloc_node(kind, vec![], span)
+            AstExpr::EventExpr { kind, expr, .. } => {
+                // 作为事件表达式，直接生成 EventControl 节点
+                let inner = self.build_expression(expr);
+                let edge = map_event_kind(*kind);
+                self.pool.alloc_node(
+                    VHIRKind::EventControl { edge },
+                    &[],
+                    &[inner],
+                )
+            }
+            AstExpr::ArrayLiteral { elems, .. } => {
+                let mut data = Vec::with_capacity(elems.len());
+                for e in *elems {
+                    data.push(self.build_expression(e));
+                }
+                self.pool.alloc_node(VHIRKind::Concatenate { ty }, &[], &data)
+            }
+            AstExpr::StructLiteral { fields, .. } => {
+                // v1: 把各 field value 平铺为 Concatenate
+                let mut data = Vec::with_capacity(fields.len());
+                for f in *fields {
+                    data.push(self.build_expression(f.value));
+                }
+                self.pool.alloc_node(VHIRKind::Concatenate { ty }, &[], &data)
+            }
+            AstExpr::Range { range: _, .. } => {
+                // Range 节点 v1 用 Const(Undefined) 占位
+                self.pool.alloc_node(
+                    VHIRKind::Const { value: ConstValue::Undefined, ty },
+                    &[],
+                    &[],
+                )
+            }
+            AstExpr::DistItem { value, weight, .. } => {
+                let v = self.build_expression(value);
+                let mut data = vec![v];
+                if let Some(w) = weight {
+                    data.push(self.build_expression(w));
+                }
+                self.pool.alloc_node(VHIRKind::DistItem, &[], &data)
             }
         }
     }
@@ -605,112 +798,185 @@ impl<'a> VHIRBuilder<'a> {
     // 事件构建
     // ========================================================================
 
+    /// 从 AstEvent（结构化）构建 EventControl 节点。
     fn build_event(&mut self, event: &AstEvent) -> NodeId {
-        let expr_node = self.build_expression(event.expr);
-        let edge = event.edge.map(|e| match e {
-            AstEdgeKind::Posedge => vhir::node::EdgeKind::Posedge,
-            AstEdgeKind::Negedge => vhir::node::EdgeKind::Negedge,
-            AstEdgeKind::Edge => vhir::node::EdgeKind::Edge,
-        });
-        let kind = VHIRKind::Event { edge, expr: expr_node };
-        let edges = vec![expr_node];
-        self.pool.alloc_node(kind, edges, event.span)
+        let expr_n = self.build_expression(event.expr);
+        let edge = event.edge.map(map_edge_kind);
+        self.pool.alloc_node(VHIRKind::EventControl { edge }, &[], &[expr_n])
+    }
+
+    /// 从 AstExpr（EventExpr 或普通表达式）构建事件节点。
+    fn build_event_from_expr(&mut self, expr: &AstExpr) -> NodeId {
+        if let AstExpr::EventExpr { kind, expr: inner, .. } = expr {
+            let inner_n = self.build_expression(inner);
+            let edge = map_event_kind(*kind);
+            return self.pool.alloc_node(
+                VHIRKind::EventControl { edge },
+                &[],
+                &[inner_n],
+            );
+        }
+        // 非事件表达式：生成无 edge 的事件节点
+        let e = self.build_expression(expr);
+        self.pool.alloc_node(VHIRKind::EventControl { edge: None }, &[], &[e])
     }
 
     // ========================================================================
-    // Generate 展开
+    // 常量折叠（仅字面量；非常量返回 None）
     // ========================================================================
 
-    fn build_generate(&mut self, r#gen: &AstDecl) -> Option<Vec<NodeId>> {
-        match r#gen {
-            AstDecl::Generate { items, span: _ } => {
-                let mut gen_nodes = Vec::new();
-                for item in *items {
-                    match item {
-                        AstGenItem::Decl(decl, _) => {
-                            if let Some(node) = self.build_decl(decl) {
-                                gen_nodes.push(node);
-                            }
-                        }
-                        AstGenItem::Stmt(stmt, _) => {
-                            gen_nodes.push(self.build_statement(stmt));
-                        }
-                        AstGenItem::Generate(gen_decl, _) => {
-                            if let Some(nodes) = self.build_generate(gen_decl) {
-                                gen_nodes.extend(nodes);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                Some(gen_nodes)
+    fn eval_const(&self, expr: &AstExpr) -> Option<ConstValue> {
+        match expr {
+            AstExpr::LiteralInt { value, .. } => {
+                Some(ConstValue::Int(value.parse::<u64>().unwrap_or(0)))
+            }
+            AstExpr::LiteralReal { value, .. } => {
+                Some(ConstValue::Real(*value))
+            }
+            AstExpr::LiteralTime { value, .. } => {
+                Some(ConstValue::Time(*value))
             }
             _ => None,
         }
     }
 
     // ========================================================================
-    // 操作符转换
+    // Generate 展开
     // ========================================================================
 
-    fn convert_binary_op(
-        &self,
-        op: crate::ast::expr::BinaryOp,
-    ) -> BinaryOpKind {
-        use crate::ast::expr::BinaryOp as AstOp;
-        match op {
-            AstOp::Add => BinaryOpKind::Add,
-            AstOp::Sub => BinaryOpKind::Sub,
-            AstOp::Mul => BinaryOpKind::Mul,
-            AstOp::Div => BinaryOpKind::Div,
-            AstOp::Mod => BinaryOpKind::Mod,
-            AstOp::Power => BinaryOpKind::Power,
-            AstOp::LShift => BinaryOpKind::LShift,
-            AstOp::RShift => BinaryOpKind::RShift,
-            AstOp::ArithLShift => BinaryOpKind::ArithLShift,
-            AstOp::ArithRShift => BinaryOpKind::ArithRShift,
-            AstOp::Eq => BinaryOpKind::Eq,
-            AstOp::Neq => BinaryOpKind::Neq,
-            AstOp::WildcardEq => BinaryOpKind::WildcardEq,
-            AstOp::WildcardNeq => BinaryOpKind::WildcardNeq,
-            AstOp::Lt => BinaryOpKind::Lt,
-            AstOp::Gt => BinaryOpKind::Gt,
-            AstOp::Le => BinaryOpKind::Le,
-            AstOp::Ge => BinaryOpKind::Ge,
-            AstOp::CaseEq => BinaryOpKind::CaseEq,
-            AstOp::CaseNeq => BinaryOpKind::CaseNeq,
-            AstOp::WildcardCaseEq => BinaryOpKind::WildcardEq,
-            AstOp::WildcardCaseNeq => BinaryOpKind::WildcardNeq,
-            AstOp::LogicalAnd => BinaryOpKind::LogicalAnd,
-            AstOp::LogicalOr => BinaryOpKind::LogicalOr,
-            AstOp::BitAnd => BinaryOpKind::BitAnd,
-            AstOp::BitOr => BinaryOpKind::BitOr,
-            AstOp::BitXor => BinaryOpKind::BitXor,
-            AstOp::BitXnor => BinaryOpKind::BitXnor,
-            AstOp::Inside => BinaryOpKind::Inside,
-            AstOp::Dist => BinaryOpKind::Dist,
-            AstOp::Matches => BinaryOpKind::Matches,
-            AstOp::Implication => BinaryOpKind::Implication,
-            AstOp::Equivalence => BinaryOpKind::Equivalence,
+    fn build_generate(&mut self, gen_decl: &AstDecl) -> Option<Vec<NodeId>> {
+        match gen_decl {
+            AstDecl::Generate { items, .. } => {
+                let mut out = Vec::new();
+                for item in *items {
+                    match item {
+                        crate::ast::decl::AstGenItem::Decl(_, decl, _) => {
+                            if let Some(n) = self.build_decl(decl) {
+                                out.push(n);
+                            }
+                        }
+                        crate::ast::decl::AstGenItem::Stmt(_, stmt, _) => {
+                            out.push(self.build_statement(stmt));
+                        }
+                        crate::ast::decl::AstGenItem::Generate(_, g, _) => {
+                            if let Some(ns) = self.build_generate(g) {
+                                out.extend(ns);
+                            }
+                        }
+                        // If / For generate v1 暂不展开（需 elaboration）
+                        _ => {}
+                    }
+                }
+                Some(out)
+            }
+            _ => None,
         }
     }
+}
 
-    fn convert_unary_op(&self, op: crate::ast::expr::UnaryOp) -> UnaryOpKind {
-        use crate::ast::expr::UnaryOp as AstOp;
-        match op {
-            AstOp::Plus => UnaryOpKind::Plus,
-            AstOp::Minus => UnaryOpKind::Minus,
-            AstOp::LogicalNot => UnaryOpKind::LogicalNot,
-            AstOp::BitNot => UnaryOpKind::BitNot,
-            AstOp::BitAnd => UnaryOpKind::BitAnd,
-            AstOp::BitNand => UnaryOpKind::BitNand,
-            AstOp::BitOr => UnaryOpKind::BitOr,
-            AstOp::BitNor => UnaryOpKind::BitNor,
-            AstOp::BitXor => UnaryOpKind::BitXor,
-            AstOp::BitXnor => UnaryOpKind::BitXnor,
-            AstOp::ReductionAnd => UnaryOpKind::BitAnd,
-            AstOp::ReductionOr => UnaryOpKind::BitOr,
-            AstOp::ReductionXor => UnaryOpKind::BitXor,
-        }
+// ============================================================================
+// AST → VHIR 枚举映射
+// ============================================================================
+
+fn map_port_dir(d: AstPortDirection) -> PortDirection {
+    match d {
+        AstPortDirection::Input => PortDirection::Input,
+        AstPortDirection::Output => PortDirection::Output,
+        AstPortDirection::Inout => PortDirection::Inout,
+        AstPortDirection::Ref => PortDirection::Ref,
+        AstPortDirection::Clocking => PortDirection::Clocking,
+    }
+}
+
+fn map_edge_kind(e: AstEdgeKind) -> EdgeKind {
+    match e {
+        AstEdgeKind::Posedge => EdgeKind::Posedge,
+        AstEdgeKind::Negedge => EdgeKind::Negedge,
+        AstEdgeKind::Edge => EdgeKind::Edge,
+    }
+}
+
+fn map_event_kind(k: EventKind) -> Option<EdgeKind> {
+    match k {
+        EventKind::Posedge => Some(EdgeKind::Posedge),
+        EventKind::Negedge => Some(EdgeKind::Negedge),
+        EventKind::Edge => Some(EdgeKind::Edge),
+        EventKind::Any => None,
+    }
+}
+
+fn map_binary_op(op: crate::ast::expr::BinaryOp) -> BinaryOpKind {
+    use crate::ast::expr::BinaryOp as A;
+    match op {
+        A::Add => BinaryOpKind::Add,
+        A::Sub => BinaryOpKind::Sub,
+        A::Mul => BinaryOpKind::Mul,
+        A::Div => BinaryOpKind::Div,
+        A::Mod => BinaryOpKind::Mod,
+        A::Power => BinaryOpKind::Power,
+        A::LShift => BinaryOpKind::LShift,
+        A::RShift => BinaryOpKind::RShift,
+        A::ArithLShift => BinaryOpKind::ArithLShift,
+        A::ArithRShift => BinaryOpKind::ArithRShift,
+        A::Eq => BinaryOpKind::Eq,
+        A::Neq => BinaryOpKind::Neq,
+        A::WildcardEq => BinaryOpKind::WildcardEq,
+        A::WildcardNeq => BinaryOpKind::WildcardNeq,
+        A::Lt => BinaryOpKind::Lt,
+        A::Gt => BinaryOpKind::Gt,
+        A::Le => BinaryOpKind::Le,
+        A::Ge => BinaryOpKind::Ge,
+        A::CaseEq => BinaryOpKind::CaseEq,
+        A::CaseNeq => BinaryOpKind::CaseNeq,
+        A::WildcardCaseEq => BinaryOpKind::WildcardEq,
+        A::WildcardCaseNeq => BinaryOpKind::WildcardNeq,
+        A::LogicalAnd => BinaryOpKind::LogicalAnd,
+        A::LogicalOr => BinaryOpKind::LogicalOr,
+        A::BitAnd => BinaryOpKind::BitAnd,
+        A::BitOr => BinaryOpKind::BitOr,
+        A::BitXor => BinaryOpKind::BitXor,
+        A::BitXnor => BinaryOpKind::BitXnor,
+        A::Inside => BinaryOpKind::Inside,
+        A::Dist => BinaryOpKind::Dist,
+        A::Matches => BinaryOpKind::Matches,
+        A::Implication => BinaryOpKind::Implication,
+        A::Equivalence => BinaryOpKind::Equivalence,
+    }
+}
+
+fn map_unary_op(op: crate::ast::expr::UnaryOp) -> UnaryOpKind {
+    use crate::ast::expr::UnaryOp as A;
+    match op {
+        A::Plus => UnaryOpKind::Plus,
+        A::Minus => UnaryOpKind::Minus,
+        A::LogicalNot => UnaryOpKind::LogicalNot,
+        A::BitNot => UnaryOpKind::BitNot,
+        A::BitAnd => UnaryOpKind::BitAnd,
+        A::BitNand => UnaryOpKind::BitNand,
+        A::BitOr => UnaryOpKind::BitOr,
+        A::BitNor => UnaryOpKind::BitNor,
+        A::BitXor => UnaryOpKind::BitXor,
+        A::BitXnor => UnaryOpKind::BitXnor,
+        A::ReductionAnd => UnaryOpKind::BitAnd,
+        A::ReductionOr => UnaryOpKind::BitOr,
+        A::ReductionXor => UnaryOpKind::BitXor,
+    }
+}
+
+fn map_assignop_to_binop(op: crate::ast::stmt::AssignOp) -> BinaryOpKind {
+    use crate::ast::stmt::AssignOp as A;
+    match op {
+        A::Plus => BinaryOpKind::Add,
+        A::Minus => BinaryOpKind::Sub,
+        A::Mul => BinaryOpKind::Mul,
+        A::Div => BinaryOpKind::Div,
+        A::Mod => BinaryOpKind::Mod,
+        A::And => BinaryOpKind::BitAnd,
+        A::Or => BinaryOpKind::BitOr,
+        A::Xor => BinaryOpKind::BitXor,
+        A::LShift => BinaryOpKind::LShift,
+        A::RShift => BinaryOpKind::RShift,
+        A::ArithLShift => BinaryOpKind::ArithLShift,
+        A::ArithRShift => BinaryOpKind::ArithRShift,
     }
 }

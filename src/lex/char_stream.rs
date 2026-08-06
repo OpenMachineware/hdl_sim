@@ -1,9 +1,9 @@
 //! 字符流管理 - 零拷贝源文件访问
-use crate::base::{FileId, FileRepo, Span};
+use crate::base::{FileId, SourceDb, Span};
 use std::ops::Range;
 
 pub struct CharStream<'a> {
-    repo: &'a FileRepo,
+    db: &'a SourceDb,
     current_file: FileId,
     pos: usize,
     line: usize,
@@ -19,9 +19,9 @@ pub struct ExpansionEntry {
 }
 
 impl<'a> CharStream<'a> {
-    pub fn new(repo: &'a FileRepo, file_id: FileId) -> Self {
+    pub fn new(db: &'a SourceDb, file_id: FileId) -> Self {
         Self {
-            repo,
+            db,
             current_file: file_id,
             pos: 0,
             line: 0,
@@ -31,12 +31,12 @@ impl<'a> CharStream<'a> {
     }
 
     fn content(&self) -> &'a str {
-        self.repo.get_content(self.current_file)
+        self.db.content(self.current_file)
     }
 
-    /// 获取关联的FileRepo引用（只读）
-    pub fn repo(&self) -> &'a FileRepo {
-        self.repo
+    /// 获取关联的 SourceDb 引用（只读）
+    pub fn db(&self) -> &'a SourceDb {
+        self.db
     }
 
     /// 获取 [start..end) 范围的文本切片
@@ -171,7 +171,7 @@ impl<'a> CharStream<'a> {
         });
     }
 
-    /// 切换文件 - 所有文件都在同一个 FileRepo 里，只需改 FileId
+    /// 切换文件 - 所有文件都在同一个 SourceDb 里，只需改 FileId
     pub fn switch_file(&mut self, file_id: FileId) {
         self.current_file = file_id;
         self.pos = 0;

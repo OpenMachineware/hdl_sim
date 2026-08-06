@@ -172,7 +172,7 @@ impl Default for GlobalTimer {
 #[macro_export]
 macro_rules! time {
     ($label:expr, $block:block) => {{
-        let _timer = $crate::timer::Timer::new($label);
+        let _timer = $crate::base::timer::Timer::new($label);
         $block
     }};
 }
@@ -180,7 +180,7 @@ macro_rules! time {
 #[macro_export]
 macro_rules! time_guard {
     ($label:expr) => {
-        $crate::timer::TimerGuard::new($label)
+        $crate::base::timer::TimerGuard::new($label)
     };
 }
 

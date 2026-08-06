@@ -1,5 +1,5 @@
-use crate::string_pool::{StringId, StringPool};
-use crate::type_pool::TypeId;
+use crate::base::string_pool::{StringId, StringPool};
+use crate::base::type_pool::TypeId;
 use rustc_hash::FxHashMap;
 use std::fmt;
 
@@ -94,7 +94,7 @@ impl SymbolData {
 /// 5. 与 StringPool 集成
 pub struct SymbolPool<'a> {
     /// 字符串池（用于获取符号名称）
-    strings: &'a mut StringPool<'a>,
+    strings: &'a mut StringPool,
 
     /// 从符号 ID 到数据的映射
     symbols: Vec<SymbolData>,
@@ -111,7 +111,7 @@ pub struct SymbolPool<'a> {
 
 impl<'a> SymbolPool<'a> {
     /// 创建新的符号池
-    pub fn new(strings: &'a mut StringPool<'a>) -> Self {
+    pub fn new(strings: &'a mut StringPool) -> Self {
         SymbolPool {
             strings,
             symbols: Vec::with_capacity(1024),
@@ -182,7 +182,7 @@ impl<'a> SymbolPool<'a> {
         ty: TypeId,
     ) -> Result<SymbolId, SymbolError> {
         // 当前作用域查重（用你已有的 lookup_current_scope）
-        if self.lookup_current_scope(self.strings.get(name_id)).is_some() {
+        if self.lookup_current_scope_by_id(name_id).is_some() {
             return Err(SymbolError::Redefinition);
         }
 
@@ -196,9 +196,8 @@ impl<'a> SymbolPool<'a> {
     // ------------------------------------------------------------
     // 查找类型名字
     // ------------------------------------------------------------
-    pub fn lookup_type(&mut self, name_id: StringId) -> Option<TypeId> {
-        let name = self.strings.get(name_id);
-        self.lookup(name)
+    pub fn lookup_type(&self, name_id: StringId) -> Option<TypeId> {
+        self.lookup_by_id(name_id)
             .and_then(|sym| self.symbols.get(sym.0 as usize))
             .and_then(|data| data.type_id)
     }
@@ -272,13 +271,22 @@ impl<'a> SymbolPool<'a> {
         self.scope_names.get(&name_id).copied()
     }
 
+    /// Lookup in current scope by StringId (no intern, &self only).
+    /// Avoids borrow conflict when caller already holds a StringId.
+    pub fn lookup_current_scope_by_id(
+        &self,
+        name_id: StringId,
+    ) -> Option<SymbolId> {
+        self.scope_names.get(&name_id).copied()
+    }
+
     /// 获取符号数据
     pub fn get(&self, id: SymbolId) -> Option<&SymbolData> {
         self.symbols.get(id.0 as usize)
     }
 
     /// 获取符号名称
-    pub fn get_name(&self, id: SymbolId) -> &'a str {
+    pub fn get_name(&self, id: SymbolId) -> &str {
         self.symbols
             .get(id.0 as usize)
             .and_then(|data| Some(self.strings.get(data.name_id)))
@@ -434,7 +442,7 @@ impl<'a> SymbolPool<'a> {
     }
 
     /// 获取内部的 StringPool 引用（用于创建 StringId）
-    pub fn strings(&mut self) -> &mut StringPool<'a> {
+    pub fn strings(&mut self) -> &mut StringPool {
         self.strings
     }
 }
@@ -446,12 +454,10 @@ impl<'a> SymbolPool<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arena::DroplessArena;
 
     #[test]
     fn test_basic_symbol_creation() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
+        let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
         let x = symbols.create_symbol("x", SymbolKind::Variable);
@@ -466,8 +472,7 @@ mod tests {
 
     #[test]
     fn test_symbol_deduplication() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
+        let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
         let x1 = symbols.create_symbol("x", SymbolKind::Variable);
@@ -479,8 +484,7 @@ mod tests {
 
     #[test]
     fn test_lookup() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
+        let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
         let x = symbols.create_symbol("x", SymbolKind::Variable);
@@ -492,8 +496,7 @@ mod tests {
 
     #[test]
     fn test_scope_management() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
+        let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
         // 全局作用域创建符号 x
@@ -526,8 +529,7 @@ mod tests {
 
     #[test]
     fn test_symbol_kind_and_resolution() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
+        let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
         let x = symbols.create_symbol("x", SymbolKind::Unknown);
@@ -544,8 +546,7 @@ mod tests {
 
     #[test]
     fn test_rename() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
+        let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
         let x = symbols.create_symbol("old_name", SymbolKind::Variable);
@@ -561,8 +562,7 @@ mod tests {
 
     #[test]
     fn test_symbols_by_kind() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
+        let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
         symbols.create_symbol("var1", SymbolKind::Variable);
@@ -579,8 +579,7 @@ mod tests {
 
     #[test]
     fn test_nested_scopes() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
+        let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
         // 全局作用域

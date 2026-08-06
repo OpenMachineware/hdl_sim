@@ -27,7 +27,7 @@ impl<'a> AstNode<'a> {
     pub fn new(syntax_id: SyntaxId, kind: AstNodeKind<'a>, span: Span) -> Self {
         Self { syntax_id, kind, span }
     }
-    /// 获取节点Span（用于错误定位，Span基于FileRepo存活，不受AST Arena释放影响）
+    /// 获取节点Span（用于错误定位，Span基于SourceDb存活，不受AST Arena释放影响）
     pub fn span(&self) -> Span {
         self.span
     }

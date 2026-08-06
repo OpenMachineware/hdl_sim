@@ -2,7 +2,7 @@ pub mod ast;
 pub mod base;
 pub mod diagnostics;
 pub mod display;
-// pub mod driver;
+pub mod driver;
 pub mod lex;
 pub mod parser;
 pub mod sema;
@@ -16,12 +16,12 @@ pub use ast::{
     AstRange, AstStmt, AstStructField, AstStructLiteralField, AstType,
     AstUnionField,
 };
-pub use base::*;
+pub use base::{SourceDb, StringPool, SymbolPool};
 pub use diagnostics::{
     convert_lex_errors, convert_parser_errors, convert_sema_errors,
 };
 pub use display::DiagnosticEmitter;
-// pub use driver::{CompileConfig, OptLevel, run};
+pub use driver::{CompileConfig, CompileCtx, OptLevel, PipelineResult, run};
 pub use lex::{
     CharStream, LexError, LexErrorKind, LexToken, Lexer, Preprocessor, Token,
     TokenKind, Trivia,
@@ -31,7 +31,7 @@ pub use sema::{
     SemaContext, SemaError, SemaErrorCollector, SemaErrorKind, TypeResolver,
 };
 pub use vhir::{
-    BinaryOpKind, ConstValue, EdgeKind, NodeId, PortDirection, UnaryOpKind,
-    VHIRBuilder, VHIRConnection, VHIREvent, VHIRExpr, VHIRKind, VHIRLogic,
-    VHIRModule, VHIRNode, VHIRPool, VHIRPort, VHIRSignal, VHIRStmt,
+    AssignKind, BinaryOpKind, CaseStyle, ConstValue, EdgeKind, EdgeRange,
+    JoinKind, LangTag, LoopKind, NodeId, PortDirection, ProcessKind,
+    UnaryOpKind, VHIRBuilder, VHIRKind, VHIRNode, VHIRPool,
 };

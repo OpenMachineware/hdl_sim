@@ -4,7 +4,6 @@
 use criterion::{
     BenchmarkId, Criterion, black_box, criterion_group, criterion_main,
 };
-use hdlsim::base::arena::DroplessArena;
 use hdlsim::base::string_pool::StringPool;
 
 // ============================================================================
@@ -13,8 +12,7 @@ use hdlsim::base::string_pool::StringPool;
 
 fn bench_intern_short_string(c: &mut Criterion) {
     c.bench_function("StringPool/intern_short", |b| {
-        let arena = DroplessArena::new();
-        let mut pool = StringPool::new(&arena);
+        let mut pool = StringPool::new();
         b.iter(|| {
             black_box(pool.intern("hello"));
         });
@@ -23,8 +21,7 @@ fn bench_intern_short_string(c: &mut Criterion) {
 
 fn bench_intern_long_string(c: &mut Criterion) {
     c.bench_function("StringPool/intern_long_1KB", |b| {
-        let arena = DroplessArena::new();
-        let mut pool = StringPool::new(&arena);
+        let mut pool = StringPool::new();
         let long = "a".repeat(1024);
         b.iter(|| {
             black_box(pool.intern(&long));
@@ -38,8 +35,7 @@ fn bench_intern_long_string(c: &mut Criterion) {
 
 fn bench_intern_duplicate(c: &mut Criterion) {
     c.bench_function("StringPool/intern_duplicate_1K", |b| {
-        let arena = DroplessArena::new();
-        let mut pool = StringPool::new(&arena);
+        let mut pool = StringPool::new();
         let strings: Vec<String> =
             (0..1000).map(|i| format!("string_{}", i)).collect();
         b.iter(|| {
@@ -56,8 +52,7 @@ fn bench_intern_duplicate(c: &mut Criterion) {
 
 fn bench_intern_unique(c: &mut Criterion) {
     c.bench_function("StringPool/intern_unique", |b| {
-        let arena = DroplessArena::new();
-        let mut pool = StringPool::new(&arena);
+        let mut pool = StringPool::new();
         let mut i = 0usize;
         b.iter(|| {
             i += 1;
@@ -73,8 +68,7 @@ fn bench_intern_unique(c: &mut Criterion) {
 
 fn bench_get(c: &mut Criterion) {
     c.bench_function("StringPool/get", |b| {
-        let arena = DroplessArena::new();
-        let mut pool = StringPool::new(&arena);
+        let mut pool = StringPool::new();
         let id = pool.intern("hello");
         b.iter(|| {
             black_box(pool.get(id));
@@ -94,8 +88,7 @@ fn bench_intern_various_sizes(c: &mut Criterion) {
             BenchmarkId::new("StringPool/intern_size", size),
             &size,
             |b, &size| {
-                let arena = DroplessArena::new();
-                let mut pool = StringPool::new(&arena);
+                let mut pool = StringPool::new();
                 let s = "x".repeat(size);
                 b.iter(|| {
                     black_box(pool.intern(&s));

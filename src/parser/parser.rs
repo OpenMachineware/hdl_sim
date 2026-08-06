@@ -4,7 +4,7 @@
 //! 基于 Pratt Parser 处理表达式，递归下降处理语句和声明
 
 use crate::ast::*;
-use crate::base::{DroplessArena, FileRepo, Span, SymbolId, SyntaxId};
+use crate::base::{DroplessArena, SourceDb, Span, SymbolId, SyntaxId};
 use crate::lex::LexToken;
 use crate::lex::token::{Token, TokenKind};
 use crate::parser::error::{
@@ -17,8 +17,8 @@ use crate::parser::precedence::Precedence;
 // Parser 结构
 // ============================================================================
 
-pub struct Parser<'a> {
-    lex: LexToken<'a>,
+pub struct Parser<'a, 's> {
+    lex: LexToken<'a, 's>,
     arena: &'a DroplessArena,
     current: Token,
     next: Option<Token>,
@@ -27,8 +27,8 @@ pub struct Parser<'a> {
     next_syntax_id: u32, // 全局AST节点ID计数器
 }
 
-impl<'a> Parser<'a> {
-    pub fn new(lex: LexToken<'a>, arena: &'a DroplessArena) -> Self {
+impl<'a, 's> Parser<'a, 's> {
+    pub fn new(lex: LexToken<'a, 's>, arena: &'a DroplessArena) -> Self {
         let mut parser = Parser {
             lex,
             arena,
@@ -79,8 +79,8 @@ impl<'a> Parser<'a> {
     // ========================================================================
 
     fn fill_next(&mut self) {
-        let repo = self.file_repo();
-        match self.lex.next_token_drive(|path| repo.get_file_id_by_path(path)) {
+        let db = self.db();
+        match self.lex.next_token_drive(|path| db.find_by_path(path)) {
             Some(Ok(token)) => {
                 self.next = Some(token); // 即使是 Eof 也放进去，不在这里设 eof
             }
@@ -120,8 +120,8 @@ impl<'a> Parser<'a> {
         self.fill_next();
     }
 
-    fn file_repo(&self) -> &'a FileRepo {
-        self.lex.file_repo()
+    fn db(&self) -> &'a SourceDb {
+        self.lex.db()
     }
 
     fn recover_after_error(&mut self) {
@@ -4642,7 +4642,7 @@ impl<'a> Parser<'a> {
 // 实现 Grammar trait
 // ========================================================================
 
-impl<'a> Grammar for Parser<'a> {
+impl<'a, 's> Grammar for Parser<'a, 's> {
     fn current(&self) -> &Token {
         &self.current
     }

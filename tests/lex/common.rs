@@ -1,5 +1,5 @@
 extern crate hdlsim;
-use hdlsim::base::{DroplessArena, FileMgr, StringPool, SymbolPool};
+use hdlsim::base::{SourceDb, StringPool, SymbolPool};
 use hdlsim::lex::LexToken;
 use hdlsim::lex::error::LexError;
 use hdlsim::lex::token::{Token, TokenKind};
@@ -10,19 +10,17 @@ pub fn with_lexer<F>(source: &str, extra_files: &[(&str, &str)], mut f: F)
 where
     F: FnMut(&mut LexToken, &HashMap<PathBuf, hdlsim::base::FileId>),
 {
-    let arena = DroplessArena::new();
-    let mut strings = StringPool::new(&arena);
-    let mut fm = FileMgr::new();
+    let mut strings = StringPool::new();
+    let mut db = SourceDb::new();
     let mut path_to_id: HashMap<PathBuf, hdlsim::base::FileId> = HashMap::new();
     for (path, content) in extra_files {
-        let id = fm.add_memory_file(PathBuf::from(path), content.to_string());
+        let id = db.add_memory_file(PathBuf::from(path), content.to_string());
         path_to_id.insert(PathBuf::from(path), id);
     }
     let file_id =
-        fm.add_memory_file(PathBuf::from("test.sv"), source.to_string());
+        db.add_memory_file(PathBuf::from("test.sv"), source.to_string());
     let mut symbols = SymbolPool::new(&mut strings);
-    let repo = fm.repo();
-    let mut lt = LexToken::new(repo, file_id, &mut symbols);
+    let mut lt = LexToken::new(&db, file_id, &mut symbols);
 
     f(&mut lt, &path_to_id);
 }

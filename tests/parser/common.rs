@@ -1,7 +1,7 @@
 extern crate hdlsim;
 
 use hdlsim::ast::node::AstNode;
-use hdlsim::base::{DroplessArena, FileMgr, StringPool, SymbolPool};
+use hdlsim::base::{DroplessArena, SourceDb, StringPool, SymbolPool};
 use hdlsim::lex::LexToken;
 use hdlsim::parser::error::{ParserError, ParserErrorCollector};
 use std::collections::HashMap;
@@ -16,19 +16,18 @@ where
     ),
 {
     let arena = DroplessArena::new();
-    let mut strings = StringPool::new(&arena);
-    let mut fm = FileMgr::new();
+    let mut strings = StringPool::new();
+    let mut db = SourceDb::new();
     let mut path_to_id: HashMap<PathBuf, hdlsim::base::FileId> = HashMap::new();
     for (path, content) in extra_files {
-        let id = fm.add_memory_file(PathBuf::from(path), content.to_string());
+        let id = db.add_memory_file(PathBuf::from(path), content.to_string());
         path_to_id.insert(PathBuf::from(path), id);
     }
     let file_id =
-        fm.add_memory_file(PathBuf::from("test.sv"), source.to_string());
+        db.add_memory_file(PathBuf::from("test.sv"), source.to_string());
 
     let mut symbols = SymbolPool::new(&mut strings);
-    let repo = fm.repo();
-    let lt = LexToken::new(repo, file_id, &mut symbols);
+    let lt = LexToken::new(&db, file_id, &mut symbols);
 
     let mut parser = hdlsim::parser::Parser::new(lt, &arena);
     let units = parser.parse();
@@ -64,9 +63,10 @@ pub fn assert_node_count(units: &[AstNode], n: usize) {
 
 pub fn assert_module_name(units: &[AstNode], expected: &str) {
     use hdlsim::ast::decl::AstDecl;
+    use hdlsim::ast::node::AstNodeKind;
     let node = units.first().expect("No AstNode produced");
-    match node {
-        AstNode::Decl(decl, _) => match decl {
+    match &node.kind {
+        AstNodeKind::Decl(decl) => match decl {
             AstDecl::Module { name, .. } => {
                 let s = format!("{:?}", name);
                 assert!(

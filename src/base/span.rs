@@ -5,7 +5,7 @@
 //! - 支持合并、扩展、转换
 //! - 用于错误报告、代码生成、调试信息
 
-use crate::file_mgr::{FileId, FileMgr};
+use crate::base::source_db::{FileId, SourceDb};
 use std::fmt;
 
 // ============================================================================
@@ -84,53 +84,64 @@ impl Span {
         }
     }
 
-    /// 通过 FileMgr 获取行号和列号
-    pub fn line_col(&self, file_mgr: &FileMgr) -> Option<(usize, usize)> {
-        file_mgr.offset_to_line_col(self.file, self.start)
+    /// 通过 SourceDb 获取行号和列号 (0-based)。
+    /// INVALID file → None。
+    pub fn line_col(&self, db: &SourceDb) -> Option<(usize, usize)> {
+        if !self.file.is_valid() {
+            return None;
+        }
+        db.line_col(self.file, self.start)
     }
 
-    /// 通过 FileMgr 获取起止行号
-    pub fn start_line(&self, file_mgr: &FileMgr) -> Option<usize> {
-        self.line_col(file_mgr).map(|(line, _)| line)
+    /// 通过 SourceDb 获取起止行号
+    pub fn start_line(&self, db: &SourceDb) -> Option<usize> {
+        self.line_col(db).map(|(line, _)| line)
     }
 
-    /// 通过 FileMgr 获取起止列号
-    pub fn start_col(&self, file_mgr: &FileMgr) -> Option<usize> {
-        self.line_col(file_mgr).map(|(_, col)| col)
+    /// 通过 SourceDb 获取起止列号
+    pub fn start_col(&self, db: &SourceDb) -> Option<usize> {
+        self.line_col(db).map(|(_, col)| col)
     }
 
     /// 获取结束位置的行列
-    pub fn end_line_col(&self, file_mgr: &FileMgr) -> Option<(usize, usize)> {
-        // Same rule: 0-based line/column.
-        // End offset is exclusive; diagnostics will +1 if needed.
-        file_mgr.offset_to_line_col(self.file, self.end)
+    pub fn end_line_col(&self, db: &SourceDb) -> Option<(usize, usize)> {
+        if !self.file.is_valid() {
+            return None;
+        }
+        db.line_col(self.file, self.end)
     }
 
     /// 获取 Span 所在的文件路径
     pub fn file_path<'a>(
         &self,
-        file_mgr: &'a FileMgr,
+        db: &'a SourceDb,
     ) -> Option<&'a std::path::Path> {
-        file_mgr.get_path(self.file)
+        if !self.file.is_valid() {
+            return None;
+        }
+        Some(db.path(self.file))
     }
 
     /// 获取 Span 所在文件的显示名称
-    pub fn file_display_name<'a>(
-        &self,
-        file_mgr: &'a FileMgr,
-    ) -> Option<&'a str> {
-        file_mgr.get_display_name(self.file)
+    pub fn file_display_name<'a>(&self, db: &'a SourceDb) -> Option<&'a str> {
+        if !self.file.is_valid() {
+            return None;
+        }
+        Some(db.display_name(self.file))
     }
 
     /// 获取 Span 所在的行内容
-    pub fn line_content<'a>(&self, file_mgr: &'a FileMgr) -> Option<&'a str> {
-        let (line, _) = self.line_col(file_mgr)?;
-        file_mgr.get_line(self.file, line)
+    pub fn line_content<'a>(&self, db: &'a SourceDb) -> Option<&'a str> {
+        let (line, _) = self.line_col(db)?;
+        db.line(self.file, line)
     }
 
     /// 获取 Span 的代码片段
-    pub fn snippet<'a>(&self, file_mgr: &'a FileMgr) -> Option<&'a str> {
-        let content = file_mgr.get_content(self.file)?;
+    pub fn snippet<'a>(&self, db: &'a SourceDb) -> Option<&'a str> {
+        if !self.file.is_valid() {
+            return None;
+        }
+        let content = db.content(self.file);
         let end = self.end.min(content.len());
         if self.start > end {
             return None;
@@ -191,16 +202,16 @@ impl<T> std::ops::Deref for Spanned<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_mgr::FileMgr;
+    use crate::base::source_db::SourceDb;
 
-    fn setup() -> (FileMgr, Span) {
-        let mut mgr = FileMgr::new();
-        let id = mgr.add_memory_file(
+    fn setup() -> (SourceDb, Span) {
+        let mut db = SourceDb::new();
+        let id = db.add_memory_file(
             std::path::PathBuf::from("test.sv"),
             "module test;\n    logic x;\nendmodule".to_string(),
         );
         let span = Span::new(id, 0, 5); // "module"
-        (mgr, span)
+        (db, span)
     }
 
     #[test]
@@ -235,36 +246,36 @@ mod tests {
 
     #[test]
     fn test_span_line_col() {
-        let (mgr, span) = setup();
+        let (db, span) = setup();
 
-        let (line, col) = span.line_col(&mgr).unwrap();
+        let (line, col) = span.line_col(&db).unwrap();
         assert_eq!(line, 0);
         assert_eq!(col, 0);
 
         // 测试结束位置
-        let end_line = span.end_line_col(&mgr).unwrap();
+        let end_line = span.end_line_col(&db).unwrap();
         assert_eq!(end_line, (0, 5)); // "module" 在第0行，结束于第5列
     }
 
     #[test]
     fn test_span_snippet() {
-        let (mgr, span) = setup();
+        let (db, span) = setup();
 
         // span 是 0..5，内容是 "modul"
-        let snippet = span.snippet(&mgr).unwrap();
+        let snippet = span.snippet(&db).unwrap();
         assert_eq!(snippet, "modul");
 
         // 测试完整的 "module"
         let full_span = Span::new(span.file, 0, 6);
-        let full_snippet = full_span.snippet(&mgr).unwrap();
+        let full_snippet = full_span.snippet(&db).unwrap();
         assert_eq!(full_snippet, "module");
     }
 
     #[test]
     fn test_span_line_content() {
-        let (mgr, span) = setup();
+        let (db, span) = setup();
 
-        let content = span.line_content(&mgr).unwrap();
+        let content = span.line_content(&db).unwrap();
         assert_eq!(content, "module test;");
     }
 

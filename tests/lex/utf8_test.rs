@@ -1,7 +1,7 @@
 extern crate hdlsim;
 
 use super::common::{Tokens, with_lexer};
-use hdlsim::{DroplessArena, FileRepo, LexToken, StringPool, SymbolPool};
+use hdlsim::{LexToken, SourceDb, StringPool, SymbolPool};
 use std::path::PathBuf;
 
 #[test]
@@ -25,27 +25,24 @@ endmodule
 fn test_utf8_multibyte_boundary() {
     let src = "reg [7:0] 数据 = \"😄\";";
 
-    // 1. 创建 arena（关键！）
-    let arena = DroplessArena::new();
+    // 1. SourceDb
+    let mut db = SourceDb::new();
+    let file_id = db.add_memory_file(PathBuf::from("test.sv"), src.into());
 
-    // 2. FileRepo
-    let mut repo = FileRepo::new();
-    let file_id = repo.add_file(PathBuf::from("test.sv"), src.into());
-
-    // 3. StringPool + SymbolPool
-    let mut string_pool = StringPool::new(&arena);
+    // 2. StringPool + SymbolPool
+    let mut string_pool = StringPool::new();
     let mut symbols = SymbolPool::new(&mut string_pool);
 
-    // 4. LexToken
-    let mut lt = LexToken::new(&repo, file_id, &mut symbols);
+    // 3. LexToken
+    let mut lt = LexToken::new(&db, file_id, &mut symbols);
 
-    // 5. 收集tokens
+    // 4. 收集tokens
     let tokens = Tokens::collect_simple(&mut lt);
     tokens.assert_no_errors();
     tokens.assert_last_is_eof();
 
-    // 6. 验证spans（用repo的真实内容，不是src）
-    let file_content = repo.get_content(file_id);
+    // 5. 验证spans（用db的真实内容，不是src）
+    let file_content = db.content(file_id);
     let file_bytes = file_content.as_bytes();
 
     let spans_ok =

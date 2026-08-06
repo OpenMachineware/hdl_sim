@@ -280,6 +280,45 @@ impl<'a> AstExpr<'a> {
             AstExpr::DistItem { span, .. } => *span,
         }
     }
+
+    /// Returns this expression's syntax_id.
+    ///
+    /// Every AstExpr variant carries a `syntax_id` (assigned by the parser).
+    /// This is the canonical handle used to look up resolved semantic info
+    /// (type, symbol binding) in the SemaContext annotation pool.
+    pub fn syntax_id(&self) -> SyntaxId {
+        match self {
+            AstExpr::LiteralInt { syntax_id, .. }
+            | AstExpr::LiteralReal { syntax_id, .. }
+            | AstExpr::LiteralString { syntax_id, .. }
+            | AstExpr::LiteralTime { syntax_id, .. }
+            | AstExpr::Identifier { syntax_id, .. }
+            | AstExpr::HierarchicalPath { syntax_id, .. }
+            | AstExpr::UnaryOp { syntax_id, .. }
+            | AstExpr::PostIncrement { syntax_id, .. }
+            | AstExpr::BinaryOp { syntax_id, .. }
+            | AstExpr::SeqDelay { syntax_id, .. }
+            | AstExpr::Conditional { syntax_id, .. }
+            | AstExpr::MemberAccess { syntax_id, .. }
+            | AstExpr::Index { syntax_id, .. }
+            | AstExpr::Slice { syntax_id, .. }
+            | AstExpr::PartSelect { syntax_id, .. }
+            | AstExpr::Call { syntax_id, .. }
+            | AstExpr::SystemCall { syntax_id, .. }
+            | AstExpr::Cast { syntax_id, .. }
+            | AstExpr::Concatenate { syntax_id, .. }
+            | AstExpr::Replicate { syntax_id, .. }
+            | AstExpr::Stream { syntax_id, .. }
+            | AstExpr::Inside { syntax_id, .. }
+            | AstExpr::Dist { syntax_id, .. }
+            | AstExpr::Matches { syntax_id, .. }
+            | AstExpr::EventExpr { syntax_id, .. }
+            | AstExpr::ArrayLiteral { syntax_id, .. }
+            | AstExpr::StructLiteral { syntax_id, .. }
+            | AstExpr::Range { syntax_id, .. }
+            | AstExpr::DistItem { syntax_id, .. } => *syntax_id,
+        }
+    }
 }
 
 // ============================================================================

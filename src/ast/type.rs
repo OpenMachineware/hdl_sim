@@ -3,7 +3,7 @@
 //! 所有类型节点在 Arena 中分配，生命周期绑定到 'a
 
 use crate::ast::expr::AstExpr;
-use crate::base::{Span, SymbolId, SyntaxId, TypeId};
+use crate::base::{Span, SymbolId, SyntaxId};
 
 // ============================================================================
 // AstType — 类型节点（带 type_id 槽位）

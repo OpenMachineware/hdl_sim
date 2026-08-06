@@ -18,10 +18,9 @@
 //! Sim / Synth ──→ TypePool
 //! ```
 //!
-//! TypePool 是被依赖方，生命周期绑定 Arena。
+//! TypePool 是被依赖方，owning 结构（不绑定 Arena，可 move）。
 
-use crate::arena::DroplessArena;
-use crate::base::symbol_pool::{SymbolId, SymbolPool};
+use crate::base::symbol_pool::SymbolId;
 use rustc_hash::FxHashMap;
 use std::fmt;
 
@@ -267,19 +266,14 @@ pub enum SvType {
 // TypePool — 物理类型仓库
 // ============================================================================
 
-pub struct TypePool<'a> {
-    #[allow(dead_code)]
-    arena: &'a DroplessArena,
-    #[allow(dead_code)]
-    symbols: &'a mut SymbolPool<'a>,
-
-    // 类型存储（只读增长）
+pub struct TypePool {
+    // Type storage (append-only)
     types: Vec<SvType>,
 
-    // 类型去重
+    // Type deduplication
     type_to_id: FxHashMap<SvType, TypeId>,
 
-    // 内置类型快速访问
+    // Builtin type fast access
     builtins: FxHashMap<BuiltinType, TypeId>,
 }
 
@@ -305,14 +299,9 @@ pub enum BuiltinType {
     Semaphore,
 }
 
-impl<'a> TypePool<'a> {
-    pub fn new(
-        arena: &'a DroplessArena,
-        symbols: &'a mut SymbolPool<'a>,
-    ) -> Self {
+impl TypePool {
+    pub fn new() -> Self {
         let mut pool = Self {
-            arena,
-            symbols,
             types: Vec::with_capacity(512),
             type_to_id: FxHashMap::default(),
             builtins: FxHashMap::default(),
@@ -558,6 +547,53 @@ impl<'a> TypePool<'a> {
     pub fn wire(&self) -> TypeId {
         self.builtin(BuiltinType::Wire)
     }
+
+    // --------------------------------------------------------------------
+    // 4-state query (value + x_mask layout needs this)
+    // --------------------------------------------------------------------
+
+    /// Whether a type carries 4-state values (X/Z).
+    /// 4-state types need value + x_mask; 2-state only need value.
+    pub fn is_4state(&self, id: TypeId) -> bool {
+        match &self.types[id.0 as usize] {
+            // Pure 4-state scalar/vector types
+            SvType::Logic(_)
+            | SvType::Reg(_)
+            | SvType::Wire(_)
+            | SvType::Integer(_)
+            | SvType::Time(_)
+            | SvType::Event => true,
+            // 2-state scalar/vector types
+            SvType::Bit(_)
+            | SvType::Byte(_)
+            | SvType::ShortInt(_)
+            | SvType::Int(_)
+            | SvType::LongInt(_)
+            | SvType::Real
+            | SvType::ShortReal
+            | SvType::String
+            | SvType::Void
+            | SvType::Chandle
+            | SvType::Mailbox
+            | SvType::Semaphore => false,
+            // Aggregates: 4-state if element/field is 4-state
+            SvType::PackedArray(d) => self.is_4state(d.element_type),
+            SvType::UnpackedArray(d) => self.is_4state(d.element_type),
+            SvType::DynamicArray(d) => self.is_4state(d.element_type),
+            SvType::AssociativeArray(d) => self.is_4state(d.element_type),
+            SvType::Queue(d) => self.is_4state(d.element_type),
+            SvType::Struct(d) => d.fields.iter().any(|f| self.is_4state(f.ty)),
+            SvType::Union(d) => d.fields.iter().any(|f| self.is_4state(f.ty)),
+            // Others (Class/Interface/Enum/Function/...): conservative
+            _ => true,
+        }
+    }
+}
+
+impl Default for TypePool {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 // ============================================================================
@@ -567,23 +603,10 @@ impl<'a> TypePool<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::base::arena::DroplessArena;
-    use crate::base::string_pool::StringPool;
-    use crate::base::symbol_pool::SymbolPool;
-
-    fn setup<'a>(
-        arena: &'a DroplessArena,
-        symbols: &'a mut SymbolPool<'a>,
-    ) -> TypePool<'a> {
-        TypePool::new(arena, symbols)
-    }
 
     #[test]
     fn test_builtin_types() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
-        let mut symbols = SymbolPool::new(&mut strings);
-        let types = setup(&arena, &mut symbols);
+        let types = TypePool::new();
 
         assert!(types.bit().is_valid());
         assert!(types.logic().is_valid());
@@ -592,13 +615,19 @@ mod tests {
 
     #[test]
     fn test_type_dedup() {
-        let arena = DroplessArena::new();
-        let mut strings = StringPool::new(&arena);
-        let mut symbols = SymbolPool::new(&mut strings);
-        let mut types = setup(&arena, &mut symbols);
+        let mut types = TypePool::new();
 
         let t1 = types.create_struct(vec![], false);
         let t2 = types.create_struct(vec![], false);
         assert_eq!(t1, t2);
+    }
+
+    #[test]
+    fn test_is_4state() {
+        let types = TypePool::new();
+        assert!(types.is_4state(types.logic()));
+        assert!(types.is_4state(types.reg()));
+        assert!(!types.is_4state(types.bit()));
+        assert!(!types.is_4state(types.int()));
     }
 }

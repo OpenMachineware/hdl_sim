@@ -8,7 +8,7 @@
 //! log_error!("failed at stage {}", stage);
 //! ```
 
-use crate::color::{Color, Style, StyledString};
+use crate::base::color::{Color, Style, StyledString};
 use std::fmt::Write;
 
 // ============================================================================
@@ -142,8 +142,8 @@ impl LogLevel {
 #[macro_export]
 macro_rules! log_info {
     ($($arg:tt)*) => {
-        $crate::logger::log_raw(
-            $crate::logger::LogLevel::Info,
+        $crate::base::logger::log_raw(
+            $crate::base::logger::LogLevel::Info,
             file!(),
             line!(),
             "",
@@ -155,8 +155,8 @@ macro_rules! log_info {
 #[macro_export]
 macro_rules! log_debug {
     ($($arg:tt)*) => {
-        $crate::logger::log_raw(
-            $crate::logger::LogLevel::Debug,
+        $crate::base::logger::log_raw(
+            $crate::base::logger::LogLevel::Debug,
             file!(),
             line!(),
             "",
@@ -168,8 +168,8 @@ macro_rules! log_debug {
 #[macro_export]
 macro_rules! log_trace {
     ($($arg:tt)*) => {
-        $crate::logger::log_raw(
-            $crate::logger::LogLevel::Trace,
+        $crate::base::logger::log_raw(
+            $crate::base::logger::LogLevel::Trace,
             file!(),
             line!(),
             "",
@@ -181,8 +181,8 @@ macro_rules! log_trace {
 #[macro_export]
 macro_rules! log_warn {
     ($($arg:tt)*) => {
-        $crate::logger::log_raw(
-            $crate::logger::LogLevel::Warn,
+        $crate::base::logger::log_raw(
+            $crate::base::logger::LogLevel::Warn,
             file!(),
             line!(),
             "",
@@ -194,8 +194,8 @@ macro_rules! log_warn {
 #[macro_export]
 macro_rules! log_error {
     ($($arg:tt)*) => {
-        $crate::logger::log_raw(
-            $crate::logger::LogLevel::Error,
+        $crate::base::logger::log_raw(
+            $crate::base::logger::LogLevel::Error,
             file!(),
             line!(),
             "",
@@ -207,8 +207,8 @@ macro_rules! log_error {
 #[macro_export]
 macro_rules! log_success {
     ($($arg:tt)*) => {
-        $crate::logger::log_raw(
-            $crate::logger::LogLevel::Success,
+        $crate::base::logger::log_raw(
+            $crate::base::logger::LogLevel::Success,
             file!(),
             line!(),
             "",

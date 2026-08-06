@@ -303,10 +303,10 @@ impl fmt::Display for StyledString {
 #[macro_export]
 macro_rules! styled {
     ($text:expr) => {
-        $crate::color::StyledString::new($text)
+        $crate::base::color::StyledString::new($text)
     };
     ($text:expr, $style:expr) => {
-        $crate::color::StyledString::styled($text, $style)
+        $crate::base::color::StyledString::styled($text, $style)
     };
 }
 

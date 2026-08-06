@@ -1,0 +1,185 @@
+//! 模块基础：端口 / 信号 / 简单 assign / 过程块
+
+use hdlsim::driver::sema_check;
+
+// ==================== 基础模块结构 ====================
+
+#[test]
+fn test_empty_module() {
+    let out = sema_check("module m; endmodule");
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_two_modules() {
+    let src = "module a; endmodule module b; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_module_with_logic_var() {
+    let src = "module m; logic x; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_module_with_multi_vars() {
+    let src = "module m; logic a, b, c; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== 端口 ====================
+
+#[test]
+fn test_module_with_anonymous_ports() {
+    let src = "module m(input a, output b); endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_module_with_typed_ports() {
+    let src = "module m(input logic a, output logic b); endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_module_with_width_ports() {
+    let src = "module m(input logic [7:0] a, output logic [3:0] b); endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== 连续赋值 ====================
+
+#[test]
+fn test_continuous_assign() {
+    let src = "module m; logic a, b; assign a = b; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_continuous_assign_with_binary_op() {
+    let src = "module m; logic a, b, c; assign a = b & c; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_continuous_assign_with_literal() {
+    let src = "module m; logic a; assign a = 1'b1; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== 过程块 ====================
+
+#[test]
+fn test_initial_block() {
+    let src = r#"
+    module m;
+        logic a;
+        initial begin
+            a = 1'b0;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_always_comb() {
+    let src = r#"
+    module m;
+        logic a, b;
+        always_comb begin
+            a = b;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_always_ff() {
+    let src = r#"
+    module m;
+        logic clk, d, q;
+        always_ff @(posedge clk) begin
+            q <= d;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_always_latch() {
+    let src = r#"
+    module m;
+        logic en, q;
+        always_latch begin
+            if (en) q <= 1'b1;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_final_block() {
+    let src = r#"
+    module m;
+        logic a;
+        final a = 1'b0;
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== 负例：未声明标识符 ====================
+
+#[test]
+fn test_undeclared_in_assign() {
+    let src = "module m; assign a = b; endmodule";
+    let out = sema_check(src);
+    assert!(out.has_undeclared(), "expected undeclared ident");
+    assert!(!out.ok());
+}
+
+#[test]
+fn test_undeclared_in_initial() {
+    let src = "module m; initial a = 1'b0; endmodule";
+    let out = sema_check(src);
+    assert!(out.has_undeclared(), "expected undeclared ident");
+}
+
+#[test]
+fn test_undeclared_in_binary_op() {
+    let src = "module m; logic a; assign a = b + c; endmodule";
+    let out = sema_check(src);
+    assert!(out.has_undeclared(), "expected undeclared ident");
+}
+
+#[test]
+fn test_undeclared_in_always_comb() {
+    let src = r#"
+    module m;
+        always_comb begin
+            a = b;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.has_undeclared(), "expected undeclared ident");
+}

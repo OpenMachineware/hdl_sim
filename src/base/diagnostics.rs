@@ -2,9 +2,9 @@
 //!
 //! 参考 rustc 风格，克制彩色使用
 
-use crate::color::{Style, StyledString};
-use crate::file_mgr::FileMgr;
-use crate::span::Span;
+use crate::base::color::{Style, StyledString};
+use crate::base::source_db::SourceDb;
+use crate::base::span::Span;
 
 // ============================================================================
 // DiagnosticLevel
@@ -174,24 +174,24 @@ impl Diagnostic {
         self
     }
 
-    pub fn emit(&self, file_mgr: &FileMgr) {
-        self.emit_internal(file_mgr, "");
+    pub fn emit(&self, db: &SourceDb) {
+        self.emit_internal(db, "");
     }
 
-    fn emit_internal(&self, file_mgr: &FileMgr, indent: &str) {
+    fn emit_internal(&self, db: &SourceDb, indent: &str) {
         // 标题行
         let header = self.format_header();
         eprintln!("{}{}", indent, header);
 
         // 主要 Span
         if let Some(span) = &self.primary_span {
-            self.emit_span(file_mgr, span, indent);
+            self.emit_span(db, span, indent);
         }
 
         // 额外 Span labels
         for label in &self.span_labels {
             if !label.primary {
-                self.emit_span_label(file_mgr, label, indent);
+                self.emit_span_label(db, label, indent);
             }
         }
 
@@ -223,16 +223,12 @@ impl Diagnostic {
 
         // Suggestions
         for suggestion in &self.suggestions {
-            eprintln!(
-                "{}{}",
-                indent,
-                self.format_suggestion(suggestion, file_mgr)
-            );
+            eprintln!("{}{}", indent, self.format_suggestion(suggestion, db));
         }
 
         // Children
         for child in &self.children {
-            child.emit_internal(file_mgr, &format!("{}  ", indent));
+            child.emit_internal(db, &format!("{}  ", indent));
         }
     }
 
@@ -253,13 +249,13 @@ impl Diagnostic {
         }
     }
 
-    fn emit_span(&self, file_mgr: &FileMgr, span: &Span, indent: &str) {
-        if !span.is_valid() || !file_mgr.get_file(span.file).is_some() {
+    fn emit_span(&self, db: &SourceDb, span: &Span, indent: &str) {
+        if !span.is_valid() || !db.file(span.file).is_some() {
             return;
         }
 
-        let file_name = span.file_display_name(file_mgr).unwrap_or("<unknown>");
-        let (line, col) = span.line_col(file_mgr).unwrap_or((0, 0));
+        let file_name = span.file_display_name(db).unwrap_or("<unknown>");
+        let (line, col) = span.line_col(db).unwrap_or((0, 0));
 
         let loc = StyledString::styled(
             format!(" --> {}:{}:{}", file_name, line + 1, col + 1),
@@ -268,7 +264,7 @@ impl Diagnostic {
         eprintln!("{}{}", indent, loc);
         eprintln!("{}  |", indent);
 
-        if let Some(line_content) = span.line_content(file_mgr) {
+        if let Some(line_content) = span.line_content(db) {
             let line_num =
                 StyledString::styled(format!("{} |", line + 1), Style::new());
             eprintln!("{}  {}", indent, line_num);
@@ -279,7 +275,7 @@ impl Diagnostic {
         }
 
         // 下划线标记
-        let start_col = span.start_col(file_mgr).unwrap_or(0);
+        let start_col = span.start_col(db).unwrap_or(0);
         let len = span.len().min(80); // 限制长度防止溢出
         let indent_str = " ".repeat(start_col + 4);
         let underline = "^".repeat(len);
@@ -289,18 +285,13 @@ impl Diagnostic {
         eprintln!("{}  |", indent);
     }
 
-    fn emit_span_label(
-        &self,
-        file_mgr: &FileMgr,
-        label: &SpanLabel,
-        indent: &str,
-    ) {
+    fn emit_span_label(&self, db: &SourceDb, label: &SpanLabel, indent: &str) {
         if !label.span.is_valid() {
             return;
         }
 
-        let (_line, _col) = label.span.line_col(file_mgr).unwrap_or((0, 0));
-        let start_col = label.span.start_col(file_mgr).unwrap_or(0);
+        let (_line, _col) = label.span.line_col(db).unwrap_or((0, 0));
+        let start_col = label.span.start_col(db).unwrap_or(0);
         let indent_str = " ".repeat(start_col + 4);
         let dash = "-".repeat(label.span.len().min(40));
 
@@ -314,7 +305,7 @@ impl Diagnostic {
     fn format_suggestion(
         &self,
         suggestion: &Suggestion,
-        _file_mgr: &FileMgr,
+        _db: &SourceDb,
     ) -> String {
         let label = StyledString::styled("suggestion:", Style::suggestion());
         let repl = StyledString::styled(&suggestion.replacement, Style::code());
@@ -361,8 +352,8 @@ impl DiagnosticBuilder {
         self
     }
 
-    pub fn emit(self, file_mgr: &FileMgr) {
-        self.diag.emit(file_mgr);
+    pub fn emit(self, db: &SourceDb) {
+        self.diag.emit(db);
     }
 }
 
@@ -373,16 +364,16 @@ impl DiagnosticBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_mgr::FileMgr;
+    use crate::base::source_db::SourceDb;
 
-    fn setup() -> (FileMgr, Span) {
-        let mut mgr = FileMgr::new();
-        let id = mgr.add_memory_file(
+    fn setup() -> (SourceDb, Span) {
+        let mut db = SourceDb::new();
+        let id = db.add_memory_file(
             std::path::PathBuf::from("test.sv"),
             "module test;\n    logic x;\nendmodule".to_string(),
         );
         let span = Span::new(id, 7, 12); // "logic"
-        (mgr, span)
+        (db, span)
     }
 
     #[test]
@@ -396,13 +387,13 @@ mod tests {
 
     #[test]
     fn test_diagnostic_builder() {
-        let (mgr, span) = setup();
+        let (db, span) = setup();
 
         DiagnosticBuilder::new(DiagnosticLevel::Error, "type not found")
             .code("E0433")
             .span(span)
             .note("perhaps you meant `logic`")
             .help("import the correct type")
-            .emit(&mgr);
+            .emit(&db);
     }
 }

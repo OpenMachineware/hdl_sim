@@ -1,0 +1,236 @@
+//! 赋值与流程控制：blocking / nonblocking / continuous assign / if / case / loop
+
+use hdlsim::driver::sema_check;
+
+// ==================== 赋值 ====================
+
+#[test]
+fn test_blocking_assign() {
+    let src = "module m; logic a, b; initial a = b; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_nonblocking_assign() {
+    let src = "module m; logic a, b; initial a <= b; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_continuous_assign() {
+    let src = "module m; logic a, b; assign a = b; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_blocking_assign_with_literal() {
+    let src = "module m; logic a; initial a = 1'b0; endmodule";
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_blocking_assign_with_expr() {
+    let src = r#"
+    module m;
+        logic [7:0] a, b, c;
+        initial a = b + c;
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== 条件分支 ====================
+
+#[test]
+fn test_if_statement() {
+    let src = r#"
+    module m;
+        logic a, b, sel;
+        always_comb begin
+            if (sel) a = b;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_if_else_statement() {
+    let src = r#"
+    module m;
+        logic a, b, sel;
+        always_comb begin
+            if (sel) a = b;
+            else a = 1'b0;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_if_else_if_chain() {
+    let src = r#"
+    module m;
+        logic [1:0] sel;
+        logic a, b, c;
+        always_comb begin
+            if (sel == 2'b00) a = b;
+            else if (sel == 2'b01) a = c;
+            else a = 1'b0;
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_case_statement() {
+    let src = r#"
+    module m;
+        logic [1:0] sel;
+        logic a;
+        always_comb begin
+            case (sel)
+                2'b00: a = 1'b0;
+                2'b01: a = 1'b1;
+                default: a = 1'b0;
+            endcase
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_casez_statement() {
+    let src = r#"
+    module m;
+        logic [2:0] sel;
+        logic a, b, c;
+        initial casez (sel)
+            3'b001: a = b;
+            3'b??1: c = b;
+            default: a = c;
+        endcase
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== 循环 ====================
+
+#[test]
+fn test_for_loop() {
+    let src = r#"
+    module m;
+        integer i;
+        initial for (i = 0; i < 5; i = i + 1) begin
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_while_loop() {
+    let src = r#"
+    module m;
+        integer i;
+        initial while (i < 10) i = i + 1;
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_repeat_loop() {
+    let src = r#"
+    module m;
+        integer i;
+        initial repeat (5) i = i + 1;
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_forever_loop() {
+    let src = r#"
+    module m;
+        integer i;
+        initial forever i = i + 1;
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+#[test]
+fn test_do_while_loop() {
+    let src = r#"
+    module m;
+        integer i;
+        initial do i = i + 1; while (i < 10);
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== fork-join ====================
+
+#[test]
+fn test_fork_join() {
+    let src = r#"
+    module m;
+        logic a;
+        initial fork
+            #10 a = 1'b1;
+        join
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.ok(), "errors: {:?}", out.sema_errors());
+}
+
+// ==================== 负例 ====================
+
+#[test]
+fn test_undeclared_in_if_cond() {
+    let src = r#"
+    module m;
+        initial begin
+            if (x) begin
+            end
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.has_undeclared());
+}
+
+#[test]
+fn test_undeclared_in_for_loop() {
+    let src = r#"
+    module m;
+        initial for (i = 0; i < 5; i = i + 1) begin
+        end
+    endmodule
+    "#;
+    let out = sema_check(src);
+    assert!(out.has_undeclared());
+}

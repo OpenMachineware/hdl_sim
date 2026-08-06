@@ -1,15 +1,4 @@
-// src/main.rs
-use hdlsim::driver::{CompileConfig, run};
-use std::process;
-
+// src/main.rs - 最小驱动入口：全部逻辑在 driver::cli::hdlsim_main
 fn main() {
-    let config = CompileConfig::default(); // 先硬编码，后面加 cli 解析
-    let input_path = std::path::Path::new("test.sv"); // 先硬编码
-    match run(crate::driver::context::CompileCtx::new(input_path).unwrap()) {
-        Ok((vhir_pool, module_ids)) => {
-            println!("Success! Modules: {:?}", module_ids);
-            process::exit(0);
-        }
-        Err(_) => process::exit(1),
-    }
+    hdlsim::driver::hdlsim_main();
 }

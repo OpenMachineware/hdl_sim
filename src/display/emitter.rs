@@ -2,10 +2,7 @@
 //!
 //! 统一收集和输出 Lex、Parser、Sema 阶段的错误
 
-use crate::base::{FileMgr, StringPool};
-use crate::diagnostics::lex_diagnostic;
-use crate::diagnostics::parser_diagnostic;
-use crate::diagnostics::sema_diagnostic;
+use crate::base::{SourceDb, StringPool};
 use crate::lex::LexError;
 use crate::parser::ParserError;
 use crate::sema::SemaError;
@@ -14,17 +11,17 @@ use crate::sema::SemaError;
 ///
 /// 收集所有阶段的错误，统一输出
 pub struct DiagnosticEmitter<'a> {
-    file_mgr: &'a FileMgr,
-    string_pool: &'a StringPool<'a>,
+    db: &'a SourceDb,
+    string_pool: &'a StringPool,
     has_errors: bool,
     error_count: usize,
     warning_count: usize,
 }
 
 impl<'a> DiagnosticEmitter<'a> {
-    pub fn new(file_mgr: &'a FileMgr, string_pool: &'a StringPool<'a>) -> Self {
+    pub fn new(db: &'a SourceDb, string_pool: &'a StringPool) -> Self {
         DiagnosticEmitter {
-            file_mgr,
+            db,
             string_pool,
             has_errors: false,
             error_count: 0,
@@ -40,7 +37,7 @@ impl<'a> DiagnosticEmitter<'a> {
         self.has_errors = true;
         self.error_count += 1;
         let diag = error.to_diagnostic(self.string_pool);
-        diag.emit(self.file_mgr);
+        diag.emit(self.db);
     }
 
     pub fn emit_lex_errors(&mut self, errors: &[LexError]) {
@@ -62,7 +59,7 @@ impl<'a> DiagnosticEmitter<'a> {
         self.has_errors = true;
         self.error_count += 1;
         let diag = error.to_diagnostic(self.string_pool);
-        diag.emit(self.file_mgr);
+        diag.emit(self.db);
     }
 
     pub fn emit_parser_errors(&mut self, errors: &[ParserError]) {
@@ -84,7 +81,7 @@ impl<'a> DiagnosticEmitter<'a> {
         self.has_errors = true;
         self.error_count += 1;
         let diag = error.to_diagnostic();
-        diag.emit(self.file_mgr);
+        diag.emit(self.db);
     }
 
     pub fn emit_sema_errors(&mut self, errors: &[SemaError]) {

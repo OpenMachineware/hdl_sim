@@ -1,12 +1,18 @@
-//! VHIR 节点定义
+//! VHIR node definitions (Sea of Nodes style).
 //!
-//! Sea of Nodes 风格：每个节点分配在内存池中，通过 NodeId 引用
+//! Design:
+//! - Kinds hold NO NodeId; all edges go through VHIRPool's edge vectors.
+//! - Each node stores two EdgeRanges: control_in (control flow) and
+//!   data_in (data flow / operands / structural children).
+//! - TypeId / SymbolId are Copy, so they are inlined in the Kind.
+//! - No span on nodes (IR is internal; sema already reported errors).
+//! - NodeId is the index into VHIRPool::nodes (Vec-backed).
 
-use crate::base::{Span, StringId, SymbolId, TypeId};
+use crate::base::{StringId, SymbolId, TypeId};
 use std::fmt;
 
 // ============================================================================
-// NodeId — 全局唯一节点句柄
+// NodeId - global node handle (index into VHIRPool::nodes)
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -28,292 +34,138 @@ impl fmt::Display for NodeId {
 }
 
 // ============================================================================
-// VHIR 节点类型
+// EdgeRange - contiguous slice [offset, offset+len) in an edge vector
 // ============================================================================
 
-/// VHIR 节点
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EdgeRange {
+    pub offset: u32,
+    pub len: u16,
+}
+
+// ============================================================================
+// VHIRNode
+// ============================================================================
+
+/// A VHIR node. Its NodeId is its index in VHIRPool::nodes (not stored).
 #[derive(Debug, Clone)]
 pub struct VHIRNode {
-    /// 节点 ID
-    pub id: NodeId,
-    /// 节点类型
     pub kind: VHIRKind,
-    /// 源位置
-    pub span: Span,
-    /// 出边列表（指向其他节点的 ID）
-    pub edges: Vec<NodeId>,
-    /// 类型 ID（如果已知）
-    pub ty: Option<TypeId>,
-}
-
-impl VHIRNode {
-    pub fn new(id: NodeId, kind: VHIRKind, span: Span) -> Self {
-        VHIRNode { id, kind, span, edges: Vec::new(), ty: None }
-    }
-
-    pub fn with_edge(mut self, edge: NodeId) -> Self {
-        self.edges.push(edge);
-        self
-    }
-
-    pub fn with_edges(mut self, edges: Vec<NodeId>) -> Self {
-        self.edges = edges;
-        self
-    }
-
-    pub fn with_ty(mut self, ty: TypeId) -> Self {
-        self.ty = Some(ty);
-        self
-    }
+    pub control_in: EdgeRange,
+    pub data_in: EdgeRange,
 }
 
 // ============================================================================
-// VHIRKind — 节点类型枚举
+// VHIRKind - node variants (NodeId-free)
 // ============================================================================
+//
+// data_in / control_in conventions per kind:
+//
+//   Module        data_in: [ports..., signals..., logic...]
+//                 (split by port_cnt + signal_cnt stored in the kind)
+//   Port          (none)
+//   Signal        (none)
+//   Instance      data_in: [connection0, connection1, ...]
+//   Connection    data_in: [expr]
+//
+//   Process       control_in: [body...]
+//                 data_in:    [event_control?]   (optional sensitivity)
+//
+//   Delay         (amount inlined; no edges)
+//   EventControl  data_in: [signal]
+//   Wait          data_in: [cond]
+//   Fork          control_in: [branch0, branch1, ...]
+//   Join          control_in: [branch0, branch1, ...]
+//
+//   Assign        data_in: [lhs, rhs]
+//   If            data_in: [cond, then, else?]   (else absent => len 2)
+//   Case          data_in: [expr, item0, item1, ..., default?]
+//   Loop          data_in depends on LoopKind:
+//                   For:      [init, cond, step, body]
+//                   While:    [cond, body]
+//                   DoWhile:  [body, cond]
+//                   Repeat:   [count, body]
+//                   Forever:  [body]
+//                   Foreach:  [array, body]
+//   Block         control_in: [stmt0, stmt1, ...]
+//
+//   Const         (value inlined; no edges)
+//   Ref           (none)
+//   BinaryOp      data_in: [lhs, rhs]
+//   UnaryOp       data_in: [operand]
+//   Conditional   data_in: [cond, true_val, false_val]
+//   MemberAccess  data_in: [object]
+//   Index         data_in: [array, index]
+//   Slice         data_in: [array, msb, lsb]
+//   Concatenate   data_in: [elem0, elem1, ...]
+//   Replicate     data_in: [count, expr]
+//   Call          data_in: [arg0, arg1, ...]
+//   SystemCall    data_in: [arg0, arg1, ...]
+//   Cast          data_in: [expr]
+//   Inside        data_in: [expr, set_elem0, set_elem1, ...]
+//   Dist          data_in: [expr, item0, item1, ...]
+//   DistItem      data_in: [value, weight?]
+//   SeqDelay      data_in: [left, delay, right]
 
-/// VHIR 节点类型
 #[derive(Debug, Clone)]
 pub enum VHIRKind {
-    // ========================================================================
-    // 顶层结构
-    // ========================================================================
-    /// 模块根节点
-    Module {
-        name: SymbolId,
-        ports: Vec<NodeId>,   // 指向 Port 节点
-        signals: Vec<NodeId>, // 指向 Signal 节点
-        logic: Vec<NodeId>,   // 指向 Logic 节点
-    },
+    // ===== Top-level structure =====
+    Module { name: SymbolId, lang: LangTag, port_cnt: u16, signal_cnt: u16 },
+    Port { name: SymbolId, direction: PortDirection, ty: TypeId },
+    Signal { name: SymbolId, ty: TypeId, is_reg: bool },
+    Instance { module_name: SymbolId, instance_name: SymbolId },
+    Connection { port: SymbolId },
 
-    /// 端口
-    Port {
-        name: SymbolId,
-        direction: PortDirection,
-        ty: TypeId,
-    },
+    // ===== Process entry (control-flow root) =====
+    Process { kind: ProcessKind },
 
-    /// 信号（reg / wire）
-    Signal {
-        name: SymbolId,
-        ty: TypeId,
-        is_reg: bool,
-    },
+    // ===== Time / event control =====
+    Delay { amount: ConstValue },
+    EventControl { edge: Option<EdgeKind> },
+    Wait,
+    Fork,
+    Join { kind: JoinKind },
 
-    // ========================================================================
-    // 逻辑块
-    // ========================================================================
-    /// 连续赋值: assign lhs = rhs
-    ContinuousAssign {
-        lhs: NodeId,
-        rhs: NodeId,
-    },
+    // ===== Statements =====
+    Assign { kind: AssignKind },
+    If,
+    Case { style: CaseStyle, has_default: bool },
+    Loop { kind: LoopKind },
+    Block,
 
-    /// 过程块: always @(event) { ... }
-    ProceduralBlock {
-        event: Option<NodeId>, // Event 节点
-        stmts: Vec<NodeId>,    // 语句节点列表
-    },
-
-    /// 实例化: module_name inst_name ( .port(expr), ... )
-    Instance {
-        module_name: SymbolId,
-        instance_name: SymbolId,
-        connections: Vec<NodeId>, // Connection 节点
-    },
-
-    // ========================================================================
-    // 语句
-    // ========================================================================
-    /// 阻塞赋值: lhs = rhs
-    BlockingAssign {
-        lhs: NodeId,
-        rhs: NodeId,
-    },
-
-    /// 非阻塞赋值: lhs <= rhs
-    NonblockingAssign {
-        lhs: NodeId,
-        rhs: NodeId,
-    },
-
-    /// If 语句
-    If {
-        cond: NodeId,
-        then_branch: NodeId,
-        else_branch: Option<NodeId>,
-    },
-
-    /// Case 语句
-    Case {
-        expr: NodeId,
-        items: Vec<NodeId>, // CaseItem 节点
-        default: Option<NodeId>,
-    },
-
-    /// For 循环
-    For {
-        init: NodeId,
-        cond: NodeId,
-        step: NodeId,
-        body: NodeId,
-    },
-
-    /// While 循环
-    While {
-        cond: NodeId,
-        body: NodeId,
-    },
-
-    /// Begin/End 块
-    Block {
-        stmts: Vec<NodeId>,
-    },
-
-    /// 表达式语句
-    ExprStmt {
-        expr: NodeId,
-    },
-
-    /// 空语句
-    Empty,
-
-    // ========================================================================
-    // 表达式
-    // ========================================================================
-    /// 常量
-    Const {
-        value: ConstValue,
-    },
-
-    /// 变量引用
-    VarRef {
-        symbol: SymbolId,
-    },
-
-    /// 二元运算
-    BinaryOp {
-        op: BinaryOpKind,
-        lhs: NodeId,
-        rhs: NodeId,
-    },
-
-    /// 一元运算
-    UnaryOp {
-        op: UnaryOpKind,
-        operand: NodeId,
-    },
-
-    /// 成员检测: expr inside { set }
-    Inside {
-        expr: NodeId,
-        set: Vec<NodeId>,
-    },
-
-    /// dist 单项: value := weight 或 value :/ weight
-    DistItem {
-        value: NodeId,
-        weight: Option<NodeId>,
-    },
-    /// 分布约束: expr dist { items }
-    Dist {
-        expr: NodeId,
-        items: Vec<NodeId>, // 每个元素是 DistItem 的 NodeId
-    },
-
-    /// 序列延迟: a ##1 b
-    SeqDelay {
-        left: NodeId,
-        delay: NodeId,
-        right: NodeId,
-    },
-
-    /// 条件表达式 (cond ? true : false)
-    Conditional {
-        cond: NodeId,
-        true_val: NodeId,
-        false_val: NodeId,
-    },
-
-    /// 成员访问: object.field
-    MemberAccess {
-        object: NodeId,
-        field: SymbolId,
-    },
-
-    /// 索引: array[index]
-    Index {
-        array: NodeId,
-        index: NodeId,
-    },
-
-    /// 切片: array[msb:lsb]
-    Slice {
-        array: NodeId,
-        msb: NodeId,
-        lsb: NodeId,
-    },
-
-    /// 连接: { a, b, c }
-    Concatenate {
-        elems: Vec<NodeId>,
-    },
-
-    /// 复制: { count { expr } }
-    Replicate {
-        count: NodeId,
-        expr: NodeId,
-    },
-
-    /// 函数调用
-    Call {
-        func: NodeId,
-        args: Vec<NodeId>,
-    },
-
-    /// 系统调用 ($display, $time, etc.)
-    SystemCall {
-        name: SymbolId,
-        args: Vec<NodeId>,
-    },
-
-    /// 类型转换
-    Cast {
-        ty: TypeId,
-        expr: NodeId,
-    },
-
-    // ========================================================================
-    // 事件
-    // ========================================================================
-    /// 事件: @(posedge clk) 或 @(negedge clk) 或 @(clk)
-    Event {
-        edge: Option<EdgeKind>,
-        expr: NodeId,
-    },
-
-    // ========================================================================
-    // 连接
-    // ========================================================================
-    /// 端口连接: .port(expr)
-    Connection {
-        port: SymbolId,
-        expr: NodeId,
-    },
-
-    // ========================================================================
-    // Case 项
-    // ========================================================================
-    CaseItem {
-        patterns: Vec<NodeId>,
-        stmt: NodeId,
-    },
+    // ===== Expressions (ty inlined) =====
+    Const { value: ConstValue, ty: TypeId },
+    Ref { symbol: SymbolId, ty: TypeId },
+    BinaryOp { op: BinaryOpKind, ty: TypeId },
+    UnaryOp { op: UnaryOpKind, ty: TypeId },
+    Conditional { ty: TypeId },
+    MemberAccess { field: SymbolId, ty: TypeId },
+    Index { ty: TypeId },
+    Slice { ty: TypeId },
+    Concatenate { ty: TypeId },
+    Replicate { ty: TypeId },
+    Call { target: SymbolId, ty: TypeId },
+    SystemCall { name: SymbolId, ty: TypeId },
+    Cast { ty: TypeId },
+    Inside,
+    Dist,
+    DistItem,
+    SeqDelay,
 }
 
 // ============================================================================
-// 辅助类型
+// Helper enums
 // ============================================================================
 
-/// 端口方向
+/// Module-level language tag (nodes themselves are language-agnostic).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LangTag {
+    SystemVerilog,
+    Verilog,
+    Vhdl,
+    Chisel,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortDirection {
     Input,
@@ -323,7 +175,6 @@ pub enum PortDirection {
     Clocking,
 }
 
-/// 事件边沿类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeKind {
     Posedge,
@@ -331,22 +182,62 @@ pub enum EdgeKind {
     Edge,
 }
 
-/// 二元操作符
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessKind {
+    Always,
+    AlwaysFF,
+    AlwaysComb,
+    AlwaysLatch,
+    Initial,
+    Final,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinKind {
+    All,
+    Any,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignKind {
+    Blocking,
+    NonBlocking,
+    Continuous,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseStyle {
+    Case,
+    CaseX,
+    CaseZ,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopKind {
+    For,
+    While,
+    DoWhile,
+    Repeat,
+    Forever,
+    Foreach,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOpKind {
-    // 算术
+    // Arithmetic
     Add,
     Sub,
     Mul,
     Div,
     Mod,
     Power,
-    // 移位
+    // Shift
     LShift,
     RShift,
     ArithLShift,
     ArithRShift,
-    // 关系
+    // Relational
     Eq,
     Neq,
     WildcardEq,
@@ -357,15 +248,15 @@ pub enum BinaryOpKind {
     Ge,
     CaseEq,
     CaseNeq,
-    // 逻辑
+    // Logical
     LogicalAnd,
     LogicalOr,
-    // 位运算
+    // Bitwise
     BitAnd,
     BitOr,
     BitXor,
     BitXnor,
-    // 其他
+    // Other
     Inside,
     Dist,
     Matches,
@@ -373,7 +264,6 @@ pub enum BinaryOpKind {
     Equivalence,
 }
 
-/// 一元操作符
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnaryOpKind {
     Plus,
@@ -388,7 +278,7 @@ pub enum UnaryOpKind {
     BitXnor,
 }
 
-/// 常量值
+/// Constant value (4-state aware: X/Z are first-class).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConstValue {
     Int(u64),
@@ -396,35 +286,6 @@ pub enum ConstValue {
     String(StringId),
     Time(f64),
     Undefined,
-    X, // 4态 x
-    Z, // 4态 z
+    X,
+    Z,
 }
-
-/// 顶层 VHIR 模块（用于构建器返回）
-#[derive(Debug, Clone)]
-pub struct VHIRModule {
-    pub name: SymbolId,
-    pub ports: Vec<NodeId>,
-    pub signals: Vec<NodeId>,
-    pub logic: Vec<NodeId>,
-    pub span: Span,
-}
-
-// ============================================================================
-// 便捷类型别名
-// ============================================================================
-
-/// VHIR 逻辑块类型（简化引用）
-pub type VHIRLogic = VHIRKind;
-/// VHIR 表达式类型
-pub type VHIRExpr = VHIRKind;
-/// VHIR 语句类型
-pub type VHIRStmt = VHIRKind;
-/// VHIR 事件类型
-pub type VHIREvent = VHIRKind;
-/// VHIR 连接类型
-pub type VHIRConnection = VHIRKind;
-/// VHIR 端口类型
-pub type VHIRPort = VHIRKind;
-/// VHIR 信号类型
-pub type VHIRSignal = VHIRKind;

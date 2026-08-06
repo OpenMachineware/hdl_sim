@@ -2,7 +2,7 @@
 //! 职责：驱动预处理器扫描、处理预处理结果、驱动Lexer切分Token
 //! 对应SV-2017 22章预处理+22.3节词法规则
 
-use crate::base::{FileId, FileRepo, Span, SymbolPool};
+use crate::base::{FileId, SourceDb, Span, SymbolPool};
 use crate::lex::char_stream::CharStream;
 use crate::lex::error::{LexError, LexErrorKind};
 use crate::lex::lexer::Lexer;
@@ -29,7 +29,15 @@ struct FileStackEntry {
 // ========================================================================
 // LexToken：唯一调度入口
 // ========================================================================
-pub struct LexToken<'a> {
+//
+// 双生命周期：
+// - `'a`：db / CharStream / Preprocessor 借用，同时也是 AST arena 的生命周期
+//         （Parser 会把 `'a` 传给 AstNode<'a>）。
+// - `'s`：对 SymbolPool 的可变借用，独立于 `'a`。
+//
+// 拆分的目的：解析结束后 `Vec<AstNode<'a>>` 只携带 `'a`（arena），
+// 不再锁住 SymbolPool，使 driver 能在 sema 阶段重新 `&mut symbols`。
+pub struct LexToken<'a, 's> {
     /// 字符流：统一管理文件内容和位置，对应SV-2017 22.2节源字符处理规则
     stream: CharStream<'a>,
     /// 预处理器：纯扫描预处理单元，无调度逻辑
@@ -37,7 +45,7 @@ pub struct LexToken<'a> {
     /// 词法分析器：切分Token，对应SV-2017 22.3节词法规则
     lexer: Lexer,
     /// 符号池：统一管理所有标识符/字符串
-    symbols: &'a mut SymbolPool<'a>,
+    symbols: &'s mut SymbolPool<'a>,
     /// 待回流扫描缓冲区：存放宏展开结果/include文件内容，支持嵌套扫描
     /// 对应SV-2017 22.5.1节宏展开回流规则
     scan_buffer: VecDeque<String>,
@@ -56,13 +64,13 @@ pub struct LexToken<'a> {
     errors: Vec<LexError>,
 }
 
-impl<'a> LexToken<'a> {
+impl<'a, 's> LexToken<'a, 's> {
     pub fn new(
-        repo: &'a FileRepo,
+        db: &'a SourceDb,
         file_id: FileId,
-        symbols: &'a mut SymbolPool<'a>,
+        symbols: &'s mut SymbolPool<'a>,
     ) -> Self {
-        let stream = CharStream::new(repo, file_id);
+        let stream = CharStream::new(db, file_id);
         LexToken {
             stream,
             preprocessor: Preprocessor::new(),
@@ -175,13 +183,11 @@ impl<'a> LexToken<'a> {
                 None => {
                     // load_next_text返回None，检查是否是待处理的include
                     if let Some((path, _span)) = self.pending_include.take() {
-                        // 用你现有的repo() getter查FileId
-                        let repo = self.stream.repo();
-                        let new_file_id =
-                            repo.get_file_id_by_path(&path).expect(&format!(
-                                "include file not found: {:?}",
-                                path
-                            ));
+                        // 用 SourceDb 的路径索引查 FileId
+                        let db = self.stream.db();
+                        let new_file_id = db.find_by_path(&path).expect(
+                            &format!("include file not found: {:?}", path),
+                        );
                         self.push_include_file(new_file_id);
                         // 切换文件后，继续循环加载新文件的内容
                         continue;
@@ -347,8 +353,8 @@ impl<'a> LexToken<'a> {
         }
     }
 
-    pub fn file_repo(&self) -> &'a FileRepo {
-        self.stream.repo()
+    pub fn db(&self) -> &'a SourceDb {
+        self.stream.db()
     }
 }
 

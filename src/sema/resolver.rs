@@ -6,19 +6,26 @@ use crate::ast::{
     AstEnumValue, AstExpr, AstStructField, AstType, AstTypeKind, AstUnionField,
 };
 use crate::base::type_pool::{TypeId, TypePool, VectorSpec};
-use crate::base::{Span, SymbolId};
+use crate::base::{Span, SymbolId, SyntaxId};
 use crate::sema::error::{SemaError, SemaErrorCollector, SemaErrorKind};
 
 /// 类型解析器（纯函数式工具）
-pub struct TypeResolver<'a> {
-    type_pool: &'a mut TypePool<'a>,
-    errors: &'a mut SemaErrorCollector,
+///
+/// 从 AstType 中读取 syntax_id 用于错误报告，
+/// 不维护任何状态，可安全复用。
+///
+/// 单生命周期：
+/// - `'b`：调用方借用 type_pool / errors 的生命周期，只需覆盖一次
+///   `resolve_type` 调用，因此从 `&mut self` 处借用也能通过
+pub struct TypeResolver<'b> {
+    type_pool: &'b mut TypePool,
+    errors: &'b mut SemaErrorCollector,
 }
 
-impl<'a> TypeResolver<'a> {
+impl<'b> TypeResolver<'b> {
     pub fn new(
-        type_pool: &'a mut TypePool<'a>,
-        errors: &'a mut SemaErrorCollector,
+        type_pool: &'b mut TypePool,
+        errors: &'b mut SemaErrorCollector,
     ) -> Self {
         TypeResolver { type_pool, errors }
     }
@@ -29,69 +36,88 @@ impl<'a> TypeResolver<'a> {
 
     pub fn resolve_type(&mut self, ast_type: &AstType) -> TypeId {
         let span = ast_type.span;
+        let syntax_id = ast_type.syntax_id;
         match &ast_type.kind {
             AstTypeKind::Bit { signed, width } => {
-                self.resolve_bit(*signed, width.as_deref(), span)
+                self.resolve_bit(syntax_id, *signed, width.as_deref(), span)
             }
-            AstTypeKind::Byte { signed } => self.resolve_byte(*signed, span),
+            AstTypeKind::Byte { signed } => {
+                self.resolve_byte(syntax_id, *signed, span)
+            }
             AstTypeKind::ShortInt { signed } => {
-                self.resolve_shortint(*signed, span)
+                self.resolve_shortint(syntax_id, *signed, span)
             }
-            AstTypeKind::Int { signed } => self.resolve_int(*signed, span),
+            AstTypeKind::Int { signed } => {
+                self.resolve_int(syntax_id, *signed, span)
+            }
             AstTypeKind::LongInt { signed } => {
-                self.resolve_longint(*signed, span)
+                self.resolve_longint(syntax_id, *signed, span)
             }
             AstTypeKind::Logic { signed, width } => {
-                self.resolve_logic(*signed, width.as_deref(), span)
+                self.resolve_logic(syntax_id, *signed, width.as_deref(), span)
             }
             AstTypeKind::Reg { signed, width } => {
-                self.resolve_reg(*signed, width.as_deref(), span)
+                self.resolve_reg(syntax_id, *signed, width.as_deref(), span)
             }
             AstTypeKind::Wire { signed, width } => {
-                self.resolve_wire(*signed, width.as_deref(), span)
+                self.resolve_wire(syntax_id, *signed, width.as_deref(), span)
             }
             AstTypeKind::Integer { signed } => {
-                self.resolve_integer(*signed, span)
+                self.resolve_integer(syntax_id, *signed, span)
             }
-            AstTypeKind::Time => self.resolve_time(span),
-            AstTypeKind::Real => self.resolve_real(span),
-            AstTypeKind::ShortReal => self.resolve_shortreal(span),
-            AstTypeKind::String => self.resolve_string(span),
-            AstTypeKind::Void => self.resolve_void(span),
-            AstTypeKind::Chandle => self.resolve_chandle(span),
-            AstTypeKind::Event => self.resolve_event(span),
-            AstTypeKind::Mailbox => self.resolve_mailbox(span),
-            AstTypeKind::Semaphore => self.resolve_semaphore(span),
-            AstTypeKind::Genvar => self.resolve_genvar(span),
+            AstTypeKind::Time => self.resolve_time(syntax_id, span),
+            AstTypeKind::Real => self.resolve_real(syntax_id, span),
+            AstTypeKind::ShortReal => self.resolve_shortreal(syntax_id, span),
+            AstTypeKind::String => self.resolve_string(syntax_id, span),
+            AstTypeKind::Void => self.resolve_void(syntax_id, span),
+            AstTypeKind::Chandle => self.resolve_chandle(syntax_id, span),
+            AstTypeKind::Event => self.resolve_event(syntax_id, span),
+            AstTypeKind::Mailbox => self.resolve_mailbox(syntax_id, span),
+            AstTypeKind::Semaphore => self.resolve_semaphore(syntax_id, span),
+            AstTypeKind::Genvar => self.resolve_genvar(syntax_id, span),
             AstTypeKind::PackedArray { elem_ty, msb, lsb } => {
-                self.resolve_packed_array(elem_ty, msb, lsb, span)
+                self.resolve_packed_array(syntax_id, elem_ty, msb, lsb, span)
             }
             AstTypeKind::UnpackedArray { elem_ty, ranges } => {
-                self.resolve_unpacked_array(elem_ty, ranges, span)
+                self.resolve_unpacked_array(syntax_id, elem_ty, ranges, span)
             }
             AstTypeKind::DynamicArray { elem_ty } => {
-                self.resolve_dynamic_array(elem_ty, span)
+                self.resolve_dynamic_array(syntax_id, elem_ty, span)
             }
             AstTypeKind::AssociativeArray { elem_ty, index_ty } => self
-                .resolve_associative_array(elem_ty, index_ty.as_deref(), span),
-            AstTypeKind::Queue { elem_ty } => self.resolve_queue(elem_ty, span),
+                .resolve_associative_array(
+                    syntax_id,
+                    elem_ty,
+                    index_ty.as_deref(),
+                    span,
+                ),
+            AstTypeKind::Queue { elem_ty } => {
+                self.resolve_queue(syntax_id, elem_ty, span)
+            }
             AstTypeKind::Struct { fields, packed } => {
-                self.resolve_struct(fields, *packed, span)
+                self.resolve_struct(syntax_id, fields, *packed, span)
             }
             AstTypeKind::Union { fields, packed, tagged } => {
-                self.resolve_union(fields, *packed, *tagged, span)
+                self.resolve_union(syntax_id, fields, *packed, *tagged, span)
             }
-            AstTypeKind::Enum { base_ty, values, packed } => {
-                self.resolve_enum(base_ty.as_deref(), values, *packed, span)
-            }
+            AstTypeKind::Enum { base_ty, values, packed } => self.resolve_enum(
+                syntax_id,
+                base_ty.as_deref(),
+                values,
+                *packed,
+                span,
+            ),
             AstTypeKind::VirtualInterface { name } => {
-                self.resolve_virtual_interface(*name, span)
+                self.resolve_virtual_interface(syntax_id, *name, span)
             }
-            AstTypeKind::Named { name } => self.resolve_named(*name, span),
-            AstTypeKind::TypeParam { name, default } => {
-                self.resolve_type_param(*name, default.as_deref(), span)
+            AstTypeKind::Named { name } => {
+                self.resolve_named(syntax_id, *name, span)
             }
-            AstTypeKind::Placeholder => self.resolve_placeholder(span),
+            AstTypeKind::TypeParam { name, default } => self
+                .resolve_type_param(syntax_id, *name, default.as_deref(), span),
+            AstTypeKind::Placeholder => {
+                self.resolve_placeholder(syntax_id, span)
+            }
         }
     }
 
@@ -101,6 +127,7 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_bit(
         &mut self,
+        syntax_id: SyntaxId,
         signed: bool,
         width: Option<&AstExpr>,
         span: Span,
@@ -112,6 +139,7 @@ impl<'a> TypeResolver<'a> {
                     .intern_type(crate::base::type_pool::SvType::Bit(spec))
             } else {
                 let err = SemaError::new(
+                    syntax_id,
                     SemaErrorKind::ConstEvalError {
                         message: "Bit width must be a compile-time constant"
                             .to_string(),
@@ -126,23 +154,47 @@ impl<'a> TypeResolver<'a> {
         }
     }
 
-    fn resolve_byte(&mut self, signed: bool, _span: Span) -> TypeId {
+    fn resolve_byte(
+        &mut self,
+        syntax_id: SyntaxId,
+        signed: bool,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         let spec = VectorSpec::new(signed, 8);
         self.type_pool.intern_type(crate::base::type_pool::SvType::Byte(spec))
     }
 
-    fn resolve_shortint(&mut self, signed: bool, _span: Span) -> TypeId {
+    fn resolve_shortint(
+        &mut self,
+        syntax_id: SyntaxId,
+        signed: bool,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         let spec = VectorSpec::new(signed, 16);
         self.type_pool
             .intern_type(crate::base::type_pool::SvType::ShortInt(spec))
     }
 
-    fn resolve_int(&mut self, signed: bool, _span: Span) -> TypeId {
+    fn resolve_int(
+        &mut self,
+        syntax_id: SyntaxId,
+        signed: bool,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         let spec = VectorSpec::new(signed, 32);
         self.type_pool.intern_type(crate::base::type_pool::SvType::Int(spec))
     }
 
-    fn resolve_longint(&mut self, signed: bool, _span: Span) -> TypeId {
+    fn resolve_longint(
+        &mut self,
+        syntax_id: SyntaxId,
+        signed: bool,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         let spec = VectorSpec::new(signed, 64);
         self.type_pool
             .intern_type(crate::base::type_pool::SvType::LongInt(spec))
@@ -150,6 +202,7 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_logic(
         &mut self,
+        syntax_id: SyntaxId,
         signed: bool,
         width: Option<&AstExpr>,
         span: Span,
@@ -161,6 +214,7 @@ impl<'a> TypeResolver<'a> {
                     .intern_type(crate::base::type_pool::SvType::Logic(spec))
             } else {
                 let err = SemaError::new(
+                    syntax_id,
                     SemaErrorKind::ConstEvalError {
                         message: "Logic width must be a compile-time constant"
                             .to_string(),
@@ -177,6 +231,7 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_reg(
         &mut self,
+        syntax_id: SyntaxId,
         signed: bool,
         width: Option<&AstExpr>,
         span: Span,
@@ -188,6 +243,7 @@ impl<'a> TypeResolver<'a> {
                     .intern_type(crate::base::type_pool::SvType::Reg(spec))
             } else {
                 let err = SemaError::new(
+                    syntax_id,
                     SemaErrorKind::ConstEvalError {
                         message: "Reg width must be a compile-time constant"
                             .to_string(),
@@ -204,6 +260,7 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_wire(
         &mut self,
+        syntax_id: SyntaxId,
         signed: bool,
         width: Option<&AstExpr>,
         span: Span,
@@ -215,6 +272,7 @@ impl<'a> TypeResolver<'a> {
                     .intern_type(crate::base::type_pool::SvType::Wire(spec))
             } else {
                 let err = SemaError::new(
+                    syntax_id,
                     SemaErrorKind::ConstEvalError {
                         message: "Wire width must be a compile-time constant"
                             .to_string(),
@@ -229,59 +287,85 @@ impl<'a> TypeResolver<'a> {
         }
     }
 
-    fn resolve_integer(&mut self, signed: bool, _span: Span) -> TypeId {
+    fn resolve_integer(
+        &mut self,
+        syntax_id: SyntaxId,
+        signed: bool,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         let spec = VectorSpec::new(signed, 32);
         self.type_pool
             .intern_type(crate::base::type_pool::SvType::Integer(spec))
     }
 
-    fn resolve_time(&mut self, _span: Span) -> TypeId {
+    fn resolve_time(&mut self, syntax_id: SyntaxId, _span: Span) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.time()
     }
 
-    fn resolve_real(&mut self, _span: Span) -> TypeId {
+    fn resolve_real(&mut self, syntax_id: SyntaxId, _span: Span) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.real()
     }
 
-    fn resolve_shortreal(&mut self, _span: Span) -> TypeId {
+    fn resolve_shortreal(
+        &mut self,
+        syntax_id: SyntaxId,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.shortreal()
     }
 
-    fn resolve_string(&mut self, _span: Span) -> TypeId {
+    fn resolve_string(&mut self, syntax_id: SyntaxId, _span: Span) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.string()
     }
 
-    fn resolve_void(&mut self, _span: Span) -> TypeId {
+    fn resolve_void(&mut self, syntax_id: SyntaxId, _span: Span) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.void()
     }
 
-    fn resolve_chandle(&mut self, _span: Span) -> TypeId {
+    fn resolve_chandle(&mut self, syntax_id: SyntaxId, _span: Span) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.chandle()
     }
 
-    fn resolve_event(&mut self, _span: Span) -> TypeId {
+    fn resolve_event(&mut self, syntax_id: SyntaxId, _span: Span) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.event()
     }
 
-    fn resolve_mailbox(&mut self, _span: Span) -> TypeId {
+    fn resolve_mailbox(&mut self, syntax_id: SyntaxId, _span: Span) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.mailbox()
     }
 
-    fn resolve_semaphore(&mut self, _span: Span) -> TypeId {
+    fn resolve_semaphore(
+        &mut self,
+        syntax_id: SyntaxId,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.semaphore()
     }
 
-    fn resolve_genvar(&mut self, _span: Span) -> TypeId {
+    fn resolve_genvar(&mut self, syntax_id: SyntaxId, _span: Span) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.int()
     }
 
     fn resolve_packed_array(
         &mut self,
+        syntax_id: SyntaxId,
         elem_ty: &AstType,
         msb: &AstExpr,
         lsb: &AstExpr,
         span: Span,
     ) -> TypeId {
+        let _ = syntax_id;
         let elem_type_id = self.resolve_type(elem_ty);
         let msb_val = self.eval_width_expression(msb);
         let lsb_val = self.eval_width_expression(lsb);
@@ -290,6 +374,7 @@ impl<'a> TypeResolver<'a> {
             self.type_pool.create_packed_array(elem_type_id, m as i64, l as i64)
         } else {
             let err = SemaError::new(
+                syntax_id,
                 SemaErrorKind::ConstEvalError {
                     message: "Array bounds must be compile-time constants"
                         .to_string(),
@@ -303,10 +388,12 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_unpacked_array(
         &mut self,
+        syntax_id: SyntaxId,
         elem_ty: &AstType,
         ranges: &[crate::ast::r#type::AstArrayRange],
-        _span: Span,
+        span: Span,
     ) -> TypeId {
+        let _ = syntax_id;
         let elem_type_id = self.resolve_type(elem_ty);
         let mut ranges_vec = Vec::new();
         for r in ranges {
@@ -320,40 +407,64 @@ impl<'a> TypeResolver<'a> {
                 });
             }
         }
+        // 如果 ranges 为空但有 syntax_id，仍然记录错误
+        if ranges_vec.is_empty() && !ranges.is_empty() {
+            let err = SemaError::new(
+                syntax_id,
+                SemaErrorKind::ConstEvalError {
+                    message: "Array bounds must be compile-time constants"
+                        .to_string(),
+                },
+                span,
+            );
+            self.errors.push(err);
+        }
         self.type_pool.create_unpacked_array(elem_type_id, ranges_vec)
     }
 
     fn resolve_dynamic_array(
         &mut self,
+        syntax_id: SyntaxId,
         elem_ty: &AstType,
         _span: Span,
     ) -> TypeId {
+        let _ = syntax_id;
         let elem_type_id = self.resolve_type(elem_ty);
         self.type_pool.create_dynamic_array(elem_type_id)
     }
 
     fn resolve_associative_array(
         &mut self,
+        syntax_id: SyntaxId,
         elem_ty: &AstType,
         index_ty: Option<&AstType>,
         _span: Span,
     ) -> TypeId {
+        let _ = syntax_id;
         let elem_type_id = self.resolve_type(elem_ty);
         let index_type_id = index_ty.map(|ty| self.resolve_type(ty));
         self.type_pool.create_associative_array(elem_type_id, index_type_id)
     }
 
-    fn resolve_queue(&mut self, elem_ty: &AstType, _span: Span) -> TypeId {
+    fn resolve_queue(
+        &mut self,
+        syntax_id: SyntaxId,
+        elem_ty: &AstType,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         let elem_type_id = self.resolve_type(elem_ty);
         self.type_pool.create_queue(elem_type_id)
     }
 
     fn resolve_struct(
         &mut self,
+        syntax_id: SyntaxId,
         fields: &[AstStructField],
         packed: bool,
         _span: Span,
     ) -> TypeId {
+        let _ = syntax_id;
         let mut resolved_fields = Vec::new();
         for f in fields {
             let ty = self.resolve_type(f.ty);
@@ -365,11 +476,13 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_union(
         &mut self,
+        syntax_id: SyntaxId,
         fields: &[AstUnionField],
         packed: bool,
-        _tagged: bool,
+        #[allow(unused_variables)] tagged: bool,
         _span: Span,
     ) -> TypeId {
+        let _ = syntax_id;
         let mut resolved_fields = Vec::new();
         for f in fields {
             let ty = self.resolve_type(f.ty);
@@ -381,17 +494,18 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_enum(
         &mut self,
+        syntax_id: SyntaxId,
         base_ty: Option<&AstType>,
         values: &[AstEnumValue],
         packed: bool,
         _span: Span,
     ) -> TypeId {
+        let _ = syntax_id;
         let base_type_id = if let Some(ty) = base_ty {
             self.resolve_type(ty)
         } else {
             self.type_pool.int()
         };
-
         let mut resolved_values = Vec::new();
         for v in values {
             let value = if let Some(expr) = &v.value {
@@ -409,10 +523,12 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_virtual_interface(
         &mut self,
+        syntax_id: SyntaxId,
         _name: SymbolId,
         span: Span,
     ) -> TypeId {
         let err = SemaError::new(
+            syntax_id,
             SemaErrorKind::NotImplemented {
                 feature: "Virtual interface resolution".to_string(),
             },
@@ -422,8 +538,14 @@ impl<'a> TypeResolver<'a> {
         self.type_pool.int()
     }
 
-    fn resolve_named(&mut self, _name: SymbolId, span: Span) -> TypeId {
+    fn resolve_named(
+        &mut self,
+        syntax_id: SyntaxId,
+        _name: SymbolId,
+        span: Span,
+    ) -> TypeId {
         let err = SemaError::new(
+            syntax_id,
             SemaErrorKind::NotImplemented {
                 feature: "Named type resolution".to_string(),
             },
@@ -435,10 +557,12 @@ impl<'a> TypeResolver<'a> {
 
     fn resolve_type_param(
         &mut self,
+        syntax_id: SyntaxId,
         _name: SymbolId,
         default: Option<&AstType>,
         _span: Span,
     ) -> TypeId {
+        let _ = syntax_id;
         if let Some(ty) = default {
             self.resolve_type(ty)
         } else {
@@ -446,7 +570,12 @@ impl<'a> TypeResolver<'a> {
         }
     }
 
-    fn resolve_placeholder(&mut self, _span: Span) -> TypeId {
+    fn resolve_placeholder(
+        &mut self,
+        syntax_id: SyntaxId,
+        _span: Span,
+    ) -> TypeId {
+        let _ = syntax_id;
         self.type_pool.int()
     }
 
