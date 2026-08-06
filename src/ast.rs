@@ -20,7 +20,7 @@ pub use expr::{
     EdgeKind, EventKind, StreamDirection, UnaryOp,
 };
 pub use literal::{IntegerBase, IntegerValue, TimeUnit, TimeValue};
-pub use node::AstNode;
+pub use node::{AstNode, AstNodeKind};
 pub use stmt::{
     AssignOp, AstCaseItem, AstGenCaseItem, AstStmt, DisableTarget, JoinType,
 };

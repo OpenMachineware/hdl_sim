@@ -5,6 +5,7 @@ pub mod color;
 pub mod diagnostics;
 pub mod file_mgr;
 pub mod file_repo;
+pub mod id;
 pub mod logger;
 pub mod span;
 pub mod string_pool;
@@ -20,6 +21,7 @@ pub use diagnostics::{
 };
 pub use file_mgr::{FileId, FileMgr};
 pub use file_repo::{FileContent, FileRepo};
+pub use id::NodeId;
 pub use span::{DUMMY_SPAN, Span, Spanned};
 pub use string_pool::{StringId, StringPool};
 pub use symbol_pool::{SymbolData, SymbolId, SymbolKind, SymbolPool};

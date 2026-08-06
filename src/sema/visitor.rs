@@ -16,11 +16,11 @@ pub struct SemaVisitor<'a> {
 impl<'a> SemaVisitor<'a> {
     pub fn new(
         type_pool: &'a mut TypePool<'a>,
-        errors: &'a mut SemaErrorCollector
+        errors: &'a mut SemaErrorCollector,
     ) -> Self {
         let mut scopes = Vec::new();
-        scopes.push(HashMap::new()); // 全局作用域
-        SemaVisitor { type_pool, errors }
+        scopes.push(HashMap::new());
+        SemaVisitor { type_pool, errors, scopes }
     }
 
     // ========================================================================
@@ -311,7 +311,9 @@ impl<'a> SemaVisitor<'a> {
                 self.visit_expr(delay);
                 self.visit_stmt(body);
             }
-            AstStmt::ImmediateAssert { cond, then_branch, else_branch, .. } => {
+            AstStmt::ImmediateAssert {
+                cond, then_branch, else_branch, ..
+            } => {
                 self.visit_expr(cond);
                 if let Some(stmt) = then_branch {
                     self.visit_stmt(stmt);
@@ -546,7 +548,7 @@ impl<'a> SemaVisitor<'a> {
         match item {
             AstModuleItem::Decl(decl, _) => self.visit_decl(decl),
             AstModuleItem::Stmt(stmt, _) => self.visit_stmt(stmt),
-            AstModuleItem::Generate(gen, _) => self.visit_decl(gen),
+            AstModuleItem::Generate(r#gen, _) => self.visit_decl(r#gen),
             AstModuleItem::Clocking { items, .. } => {
                 for item in items.iter_mut() {
                     self.visit_clocking_item(item);
@@ -651,7 +653,7 @@ impl<'a> SemaVisitor<'a> {
         match item {
             AstGenItem::Decl(decl, _) => self.visit_decl(decl),
             AstGenItem::Stmt(stmt, _) => self.visit_stmt(stmt),
-            AstGenItem::Generate(gen, _) => self.visit_decl(gen),
+            AstGenItem::Generate(r#gen, _) => self.visit_decl(r#gen),
             AstGenItem::If { cond, then_items, else_items, .. } => {
                 self.visit_expr(cond);
                 for item in then_items.iter_mut() {

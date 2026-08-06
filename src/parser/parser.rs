@@ -4,7 +4,7 @@
 //! 基于 Pratt Parser 处理表达式，递归下降处理语句和声明
 
 use crate::ast::*;
-use crate::base::{DroplessArena, FileRepo, Span, SymbolId};
+use crate::base::{DroplessArena, FileRepo, NodeId, Span, SymbolId};
 use crate::lex::LexToken;
 use crate::lex::token::{Token, TokenKind};
 use crate::parser::error::{
@@ -24,6 +24,7 @@ pub struct Parser<'a> {
     next: Option<Token>,
     eof: bool,
     errors: ParserErrorCollector,
+    next_node_id: u32, // 全局AST节点ID计数器
 }
 
 impl<'a> Parser<'a> {
@@ -38,10 +39,16 @@ impl<'a> Parser<'a> {
             next: None, // 初始化为 None
             eof: false,
             errors: ParserErrorCollector::new(),
+            next_node_id: 0,
         };
         parser.fill_next(); // 先预读第一个 next
         parser.advance(); // next → current，再预读下一个 next
         parser
+    }
+
+    /// 分配下一个AST节点ID，仅在Parser创建AST节点时调用
+    fn next_node_id(&mut self) -> NodeId {
+        NodeId::next(&mut self.next_node_id)
     }
 
     pub fn parse(&mut self) -> Vec<AstNode<'a>> {
@@ -175,42 +182,78 @@ impl<'a> Parser<'a> {
         match self.current_kind() {
             TokenKind::KwModule => {
                 let module = self.parse_module(span)?;
-                Ok(AstNode::Decl(module, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(module),
+                    span,
+                ))
             }
             TokenKind::KwInterface => {
                 let interface = self.parse_interface(span)?;
-                Ok(AstNode::Decl(interface, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(interface),
+                    span,
+                ))
             }
             TokenKind::KwProgram => {
                 let program = self.parse_program(span)?;
-                Ok(AstNode::Decl(program, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(program),
+                    span,
+                ))
             }
             TokenKind::KwPackage => {
                 let package = self.parse_package(span)?;
-                Ok(AstNode::Decl(package, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(package),
+                    span,
+                ))
             }
             TokenKind::KwVirtual => {
                 let span = self.current_span();
                 self.advance(); // 只吃 virtual，留下 class 给 parse_class 吃
                 let class = self.parse_class(true, span)?;
-                Ok(AstNode::Decl(class, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(class),
+                    span,
+                ))
             }
             TokenKind::KwClass => {
                 let span = self.current_span();
                 let class = self.parse_class(false, span)?;
-                Ok(AstNode::Decl(class, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(class),
+                    span,
+                ))
             }
             TokenKind::KwPrimitive => {
                 let primitive = self.parse_primitive(span)?;
-                Ok(AstNode::Decl(primitive, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(primitive),
+                    span,
+                ))
             }
             TokenKind::KwConfig => {
                 let config = self.parse_config(span)?;
-                Ok(AstNode::Decl(config, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(config),
+                    span,
+                ))
             }
             TokenKind::KwBind => {
                 let bind = self.parse_bind(span)?;
-                Ok(AstNode::Decl(bind, span))
+                Ok(AstNode::new(
+                    self.next_node_id(),
+                    AstNodeKind::Decl(bind),
+                    span,
+                ))
             }
             _ => {
                 let found = self.current_kind();
@@ -287,6 +330,7 @@ impl<'a> Parser<'a> {
                 TokenKind::KwGenerate => {
                     let r#gen = self.parse_generate()?;
                     items.push(AstModuleItem::Generate(
+                        self.next_node_id(),
                         r#gen,
                         self.current_span(),
                     ));
@@ -307,8 +351,11 @@ impl<'a> Parser<'a> {
                     };
                     self.advance();
                     self.expect(TokenKind::Semicolon)?;
-                    items
-                        .push(AstModuleItem::TimeUnit { value, span: tu_span });
+                    items.push(AstModuleItem::TimeUnit {
+                        node_id: self.next_node_id(),
+                        value,
+                        span: tu_span,
+                    });
                 }
                 TokenKind::KwTimePrecision => {
                     let tp_span = self.current_span();
@@ -327,6 +374,7 @@ impl<'a> Parser<'a> {
                     self.advance();
                     self.expect(TokenKind::Semicolon)?;
                     items.push(AstModuleItem::TimePrecision {
+                        node_id: self.next_node_id(),
                         value,
                         span: tp_span,
                     });
@@ -334,13 +382,26 @@ impl<'a> Parser<'a> {
                 TokenKind::KwFinal => {
                     let span = self.current_span();
                     self.advance();
-                    let body =
+                    // 1. 先拿到栈上的body AST节点（还没分配进arena）
+                    let body_ast =
                         self.parse_statement_opt()?.ok_or_else(|| {
                             self.error(ParserErrorKind::InvalidModuleDecl)
                         })?;
-                    let body = self.alloc_stmt(body);
+                    // 2. 【关键】提前取两个node_id（连续可变借用self，完全合规）
+                    let item_node_id = self.next_node_id(); // 给外层AstModuleItem::Stmt用
+                    let final_node_id = self.next_node_id(); // 给内层AstStmt::Final用
+                    // 3. 把body分配到arena（不可变借用self，此时前面的可变借用已结束，无冲突）
+                    let body = self.alloc_stmt(body_ast);
+                    // 4. 构造Final语句节点（body现在是&'a AstStmt，类型匹配）
+                    let final_stmt = self.alloc_stmt(AstStmt::Final {
+                        node_id: final_node_id,
+                        body,
+                        span,
+                    });
+                    // 5. 推入模块item列表
                     items.push(AstModuleItem::Stmt(
-                        self.alloc_stmt(AstStmt::Final { body, span }),
+                        item_node_id,
+                        final_stmt,
                         span,
                     ));
                 }
@@ -348,6 +409,7 @@ impl<'a> Parser<'a> {
                     let (name, event, clocking_items, span) =
                         self.parse_clocking_body()?;
                     items.push(AstModuleItem::Clocking {
+                        node_id: self.next_node_id(),
                         name,
                         event,
                         items: clocking_items,
@@ -367,8 +429,11 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::KwModule => {
                     let nested = self.parse_module(self.current_span())?;
-                    items
-                        .push(AstModuleItem::Decl(nested, self.current_span()));
+                    items.push(AstModuleItem::Decl(
+                        self.next_node_id(),
+                        nested,
+                        self.current_span(),
+                    ));
                     continue;
                 }
                 // ========== 显式拦截模块实例化 ==========
@@ -386,11 +451,13 @@ impl<'a> Parser<'a> {
                     // 不是实例化 → 走通用逻辑
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstModuleItem::Decl(
+                            self.next_node_id(),
                             decl,
                             self.current_span(),
                         ));
                     } else if let Some(stmt) = self.parse_statement_opt()? {
                         items.push(AstModuleItem::Stmt(
+                            self.next_node_id(),
                             self.alloc_stmt(stmt),
                             self.current_span(),
                         ));
@@ -405,11 +472,13 @@ impl<'a> Parser<'a> {
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstModuleItem::Decl(
+                            self.next_node_id(),
                             decl,
                             self.current_span(),
                         ));
                     } else if let Some(stmt) = self.parse_statement_opt()? {
                         items.push(AstModuleItem::Stmt(
+                            self.next_node_id(),
                             self.alloc_stmt(stmt),
                             self.current_span(),
                         ));
@@ -427,8 +496,15 @@ impl<'a> Parser<'a> {
         }
 
         let items_slice = self.arena.alloc_slice(&items);
-        let decl =
-            AstDecl::Module { name, params, ports, items: items_slice, span };
+        let module_node_id = self.next_node_id();
+        let decl = AstDecl::Module {
+            node_id: module_node_id,
+            name,
+            params,
+            ports,
+            items: items_slice,
+            span,
+        };
         Ok(self.alloc_decl(decl))
     }
 
@@ -468,6 +544,7 @@ impl<'a> Parser<'a> {
                 let expr = self.parse_expression()?;
                 self.expect(TokenKind::RParen)?;
                 conns.push(AstPortConnection {
+                    node_id: self.next_node_id(),
                     port,
                     expr,
                     span: self.current_span(),
@@ -479,14 +556,20 @@ impl<'a> Parser<'a> {
         }
         self.expect(TokenKind::RParen)?;
         self.expect(TokenKind::Semicolon)?;
+        let instance_node_id = self.next_node_id();
         let decl = AstDecl::Instance {
+            node_id: instance_node_id,
             module,
             name,
             params,
             conns: self.arena.alloc_slice(&conns),
             span: self.current_span(),
         };
-        Ok(AstModuleItem::Decl(self.alloc_decl(decl), self.current_span()))
+        Ok(AstModuleItem::Decl(
+            self.next_node_id(),
+            self.alloc_decl(decl),
+            self.current_span(),
+        ))
     }
 
     fn parse_clocking_body(
@@ -511,6 +594,7 @@ impl<'a> Parser<'a> {
         let expr = self.parse_expression()?;
         self.expect(TokenKind::RParen)?;
         let event = self.arena.alloc(AstEvent {
+            node_id: self.next_node_id(),
             edge,
             expr,
             span: self.current_span(),
@@ -524,7 +608,9 @@ impl<'a> Parser<'a> {
                     if let TokenKind::TimeLiteral(tv) = self.current_kind() {
                         let time_val = tv;
                         self.advance();
+                        let lit_node_id = self.next_node_id();
                         Some(self.alloc_expr(AstExpr::LiteralTime {
+                            node_id: lit_node_id,
                             value: time_val.value,
                             unit: self.token_time_unit_to_ast(time_val.unit),
                             span: self.current_span(),
@@ -541,7 +627,9 @@ impl<'a> Parser<'a> {
                     if let TokenKind::TimeLiteral(tv) = self.current_kind() {
                         let time_val = tv;
                         self.advance();
+                        let lit_node_id = self.next_node_id();
                         Some(self.alloc_expr(AstExpr::LiteralTime {
+                            node_id: lit_node_id,
                             value: time_val.value,
                             unit: self.token_time_unit_to_ast(time_val.unit),
                             span: self.current_span(),
@@ -554,6 +642,7 @@ impl<'a> Parser<'a> {
                 };
                 self.expect(TokenKind::Semicolon)?;
                 items.push(AstClockingItem::Default {
+                    node_id: self.next_node_id(),
                     input_skew,
                     output_skew,
                     span: self.current_span(),
@@ -563,7 +652,9 @@ impl<'a> Parser<'a> {
                     if let TokenKind::TimeLiteral(tv) = self.current_kind() {
                         let time_val = tv;
                         self.advance();
+                        let lit_node_id = self.next_node_id();
                         Some(self.alloc_expr(AstExpr::LiteralTime {
+                            node_id: lit_node_id,
                             value: time_val.value,
                             unit: self.token_time_unit_to_ast(time_val.unit),
                             span: self.current_span(),
@@ -582,6 +673,7 @@ impl<'a> Parser<'a> {
                 };
                 self.expect(TokenKind::Semicolon)?;
                 items.push(AstClockingItem::Input {
+                    node_id: self.next_node_id(),
                     name,
                     skew,
                     default_value,
@@ -592,7 +684,9 @@ impl<'a> Parser<'a> {
                     if let TokenKind::TimeLiteral(tv) = self.current_kind() {
                         let time_val = tv;
                         self.advance();
+                        let lit_node_id = self.next_node_id();
                         Some(self.alloc_expr(AstExpr::LiteralTime {
+                            node_id: lit_node_id,
                             value: time_val.value,
                             unit: self.token_time_unit_to_ast(time_val.unit),
                             span: self.current_span(),
@@ -611,6 +705,7 @@ impl<'a> Parser<'a> {
                 };
                 self.expect(TokenKind::Semicolon)?;
                 items.push(AstClockingItem::Output {
+                    node_id: self.next_node_id(),
                     name,
                     skew,
                     default_value,
@@ -620,6 +715,7 @@ impl<'a> Parser<'a> {
                 let name = self.parse_identifier()?;
                 self.expect(TokenKind::Semicolon)?;
                 items.push(AstClockingItem::Inout {
+                    node_id: self.next_node_id(),
                     name,
                     span: self.current_span(),
                 });
@@ -721,6 +817,7 @@ impl<'a> Parser<'a> {
                     let (name, event, clocking_items, span) =
                         self.parse_clocking_body()?;
                     items.push(AstInterfaceItem::Clocking {
+                        node_id: self.next_node_id(),
                         name,
                         event,
                         items: clocking_items,
@@ -730,11 +827,13 @@ impl<'a> Parser<'a> {
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstInterfaceItem::Decl(
+                            self.next_node_id(),
                             decl,
                             self.current_span(),
                         ));
                     } else if let Some(stmt) = self.parse_statement_opt()? {
                         items.push(AstInterfaceItem::Stmt(
+                            self.next_node_id(),
                             self.alloc_stmt(stmt),
                             self.current_span(),
                         ));
@@ -752,7 +851,9 @@ impl<'a> Parser<'a> {
         }
 
         let items_slice = self.arena.alloc_slice(&items);
+        let interface_node_id = self.next_node_id();
         let decl = AstDecl::Interface {
+            node_id: interface_node_id,
             name,
             params,
             ports,
@@ -810,6 +911,7 @@ impl<'a> Parser<'a> {
                     self.advance();
                     self.expect(TokenKind::Semicolon)?;
                     items.push(AstProgramItem::TimeUnit {
+                        node_id: self.next_node_id(),
                         value,
                         span: unit_span,
                     });
@@ -831,6 +933,7 @@ impl<'a> Parser<'a> {
                     self.advance();
                     self.expect(TokenKind::Semicolon)?;
                     items.push(AstProgramItem::TimePrecision {
+                        node_id: self.next_node_id(),
                         value,
                         span: prec_span,
                     });
@@ -838,11 +941,13 @@ impl<'a> Parser<'a> {
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
                         items.push(AstProgramItem::Decl(
+                            self.next_node_id(),
                             decl,
                             self.current_span(),
                         ));
                     } else if let Some(stmt) = self.parse_statement_opt()? {
                         items.push(AstProgramItem::Stmt(
+                            self.next_node_id(),
                             self.alloc_stmt(stmt),
                             self.current_span(),
                         ));
@@ -860,7 +965,14 @@ impl<'a> Parser<'a> {
         }
 
         let items_slice = self.arena.alloc_slice(&items);
-        let decl = AstDecl::Program { name, ports, items: items_slice, span };
+        let program_node_id = self.next_node_id();
+        let decl = AstDecl::Program {
+            node_id: program_node_id,
+            name,
+            ports,
+            items: items_slice,
+            span,
+        };
         Ok(self.alloc_decl(decl))
     }
 
@@ -916,7 +1028,12 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::RParen)?;
         self.expect(TokenKind::Semicolon)?;
         let ports_slice = self.arena.alloc_slice(&ports);
-        Ok(AstInterfaceItem::Modport { name, ports: ports_slice, span })
+        Ok(AstInterfaceItem::Modport {
+            node_id: self.next_node_id(),
+            name,
+            ports: ports_slice,
+            span,
+        })
     }
 
     // ========================================================================
@@ -941,7 +1058,10 @@ impl<'a> Parser<'a> {
                 TokenKind::KwImport => {
                     self.advance();
                     let import_name = self.parse_identifier()?;
+                    self.expect(TokenKind::Semicolon)?;
+                    let import_node_id = self.next_node_id();
                     items.push(AstPackageItem::Import(
+                        import_node_id,
                         import_name,
                         self.current_span(),
                     ));
@@ -950,7 +1070,10 @@ impl<'a> Parser<'a> {
                 TokenKind::KwExport => {
                     self.advance();
                     let export_name = self.parse_identifier()?;
+                    self.expect(TokenKind::Semicolon)?;
+                    let export_node_id = self.next_node_id();
                     items.push(AstPackageItem::Export(
+                        export_node_id,
                         export_name,
                         self.current_span(),
                     ));
@@ -958,7 +1081,9 @@ impl<'a> Parser<'a> {
                 }
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
+                        let pkg_item_node_id = self.next_node_id();
                         items.push(AstPackageItem::Decl(
+                            pkg_item_node_id,
                             decl,
                             self.current_span(),
                         ));
@@ -973,7 +1098,13 @@ impl<'a> Parser<'a> {
         }
 
         let items_slice = self.arena.alloc_slice(&items);
-        let decl = AstDecl::Package { name, items: items_slice, span };
+        let pkg_node_id = self.next_node_id();
+        let decl = AstDecl::Package {
+            node_id: pkg_node_id,
+            name,
+            items: items_slice,
+            span,
+        };
         Ok(self.alloc_decl(decl))
     }
 
@@ -1028,7 +1159,9 @@ impl<'a> Parser<'a> {
                 }
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
+                        let class_item_node_id = self.next_node_id();
                         items.push(AstClassItem::Decl(
+                            class_item_node_id,
                             decl,
                             self.current_span(),
                         ));
@@ -1045,8 +1178,10 @@ impl<'a> Parser<'a> {
         let implements_slice = self.arena.alloc_slice(&implements);
         let params_slice = self.arena.alloc_slice(&params);
         let items_slice = self.arena.alloc_slice(&items);
+        let class_node_id = self.next_node_id();
 
         let decl = AstDecl::Class {
+            node_id: class_node_id,
             name,
             virtual_,
             extends,
@@ -1075,8 +1210,12 @@ impl<'a> Parser<'a> {
             let port_name = self.parse_identifier()?;
             let port_span = self.current_span();
             // Primitive 端口类型在 SV 里通常是隐含的（1-bit）
-            let ty = self
-                .alloc_type(AstType::new(AstTypeKind::Placeholder, port_span));
+            let placeholder_node_id = self.next_node_id();
+            let ty = self.alloc_type(AstType::new(
+                placeholder_node_id,
+                AstTypeKind::Placeholder,
+                port_span,
+            ));
             ports.push(AstPort {
                 direction: PortDirection::Input,
                 name: port_name,
@@ -1100,7 +1239,9 @@ impl<'a> Parser<'a> {
 
         let ports_slice = self.arena.alloc_slice(&ports);
         let table_slice = self.arena.alloc_slice(&table);
+        let primitive_node_id = self.next_node_id();
         let decl = AstDecl::Primitive {
+            node_id: primitive_node_id,
             name,
             ports: ports_slice,
             table: table_slice,
@@ -1123,7 +1264,8 @@ impl<'a> Parser<'a> {
             self.advance();
         }
         self.expect(TokenKind::KwEndconfig)?;
-        let decl = AstDecl::Config { name, span };
+        let config_node_id = self.next_node_id();
+        let decl = AstDecl::Config { node_id: config_node_id, name, span };
         Ok(self.alloc_decl(decl))
     }
 
@@ -1186,7 +1328,9 @@ impl<'a> Parser<'a> {
         } else {
             // 隐式类型：logic
             let name = self.parse_identifier()?;
+            let logic_node_id = self.next_node_id();
             let ty = self.alloc_type(AstType::new(
+                logic_node_id,
                 AstTypeKind::Logic { signed: false, width: None },
                 span,
             ));
@@ -1210,11 +1354,14 @@ impl<'a> Parser<'a> {
                 // ========== generate begin ... end ==========
                 TokenKind::KwBegin => {
                     let body = self.parse_generate_body()?;
+                    let generate_node_id = self.next_node_id();
                     let decl = AstDecl::Generate {
+                        node_id: generate_node_id,
                         items: body,
                         span: self.current_span(),
                     };
                     items.push(AstGenItem::Generate(
+                        self.next_node_id(),
                         self.alloc_decl(decl),
                         self.current_span(),
                     ));
@@ -1234,6 +1381,7 @@ impl<'a> Parser<'a> {
                     };
 
                     items.push(AstGenItem::If {
+                        node_id: self.next_node_id(),
                         cond,
                         then_items,
                         else_items,
@@ -1267,7 +1415,9 @@ impl<'a> Parser<'a> {
                         let name = self.parse_identifier()?;
                         self.expect(TokenKind::OpAssign)?;
                         let init_val = self.parse_expression()?;
+                        let logic_node_id = self.next_node_id();
                         let var_type = self.alloc_type(AstType::new(
+                            logic_node_id,
                             AstTypeKind::Logic { signed: false, width: None },
                             self.current_span(),
                         ));
@@ -1287,22 +1437,30 @@ impl<'a> Parser<'a> {
                     let step_lhs = self.parse_expression()?;
                     let step = if self.eat(TokenKind::OpAssign) {
                         let rhs = self.parse_expression()?;
+                        let blocking_assign_node_id = self.next_node_id();
                         self.alloc_stmt(AstStmt::BlockingAssign {
+                            node_id: blocking_assign_node_id,
                             lhs: step_lhs,
                             rhs,
                             span: self.current_span(),
                         })
                     } else if self.eat(TokenKind::OpIncrement) {
+                        let post_increment_node_id = self.next_node_id();
                         let inc = self.alloc_expr(AstExpr::PostIncrement {
+                            node_id: post_increment_node_id,
                             operand: step_lhs,
                             span: self.current_span(),
                         });
+                        let expr_stmt_node_id = self.next_node_id();
                         self.alloc_stmt(AstStmt::ExprStmt {
+                            node_id: expr_stmt_node_id,
                             expr: inc,
                             span: self.current_span(),
                         })
                     } else {
+                        let expr_stmt_node_id = self.next_node_id();
                         self.alloc_stmt(AstStmt::ExprStmt {
+                            node_id: expr_stmt_node_id,
                             expr: step_lhs,
                             span: self.current_span(),
                         })
@@ -1311,7 +1469,9 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RParen)?;
                     let body = self.parse_generate_body()?;
 
+                    let for_node_id = self.next_node_id();
                     items.push(AstGenItem::For {
+                        node_id: for_node_id,
                         init,
                         cond,
                         step,
@@ -1333,7 +1493,9 @@ impl<'a> Parser<'a> {
                         if self.eat(TokenKind::KwDefault) {
                             self.expect(TokenKind::Colon)?;
                             let body = self.parse_generate_body()?;
+                            let branch_node_id = self.next_node_id();
                             let branch = AstGenCaseItem {
+                                node_id: branch_node_id,
                                 patterns: &[],
                                 items: self.arena.alloc_slice(&body),
                                 span: self.current_span(),
@@ -1347,7 +1509,9 @@ impl<'a> Parser<'a> {
                             }
                             self.expect(TokenKind::Colon)?;
                             let body = self.parse_generate_body()?;
+                            let branch_node_id = self.next_node_id();
                             let branch = AstGenCaseItem {
+                                node_id: branch_node_id,
                                 patterns: self.arena.alloc_slice(&patterns),
                                 items: self.arena.alloc_slice(&body),
                                 span: self.current_span(),
@@ -1357,12 +1521,16 @@ impl<'a> Parser<'a> {
                     }
                     self.expect(TokenKind::KwEndcase)?;
 
+                    let generate_case_node_id = self.next_node_id();
                     let case_decl = AstDecl::GenerateCase {
+                        node_id: generate_case_node_id,
                         expr,
                         items: self.arena.alloc_slice(&case_items),
                         span: case_span,
                     };
+                    let gen_item_node_id = self.next_node_id();
                     items.push(AstGenItem::Generate(
+                        gen_item_node_id,
                         self.alloc_decl(case_decl),
                         case_span,
                     ));
@@ -1371,7 +1539,11 @@ impl<'a> Parser<'a> {
                 // ========== 兜底 ==========
                 _ => {
                     if let Some(decl) = self.parse_declaration_opt()? {
-                        items.push(AstGenItem::Decl(decl, self.current_span()));
+                        items.push(AstGenItem::Decl(
+                            self.next_node_id(),
+                            decl,
+                            self.current_span(),
+                        ));
                     } else {
                         self.errors.push(
                             self.error(ParserErrorKind::InvalidModuleDecl),
@@ -1385,7 +1557,12 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::KwEndgenerate)?;
 
         let items_slice = self.arena.alloc_slice(&items);
-        let decl = AstDecl::Generate { items: items_slice, span };
+        let generated_id = self.next_node_id();
+        let decl = AstDecl::Generate {
+            node_id: generated_id,
+            items: items_slice,
+            span,
+        };
         Ok(self.alloc_decl(decl))
     }
 
@@ -1396,10 +1573,14 @@ impl<'a> Parser<'a> {
             let mut body_items = Vec::new();
             while !self.is(TokenKind::KwEnd) && !self.eof {
                 if let Some(decl) = self.parse_declaration_opt()? {
-                    body_items
-                        .push(AstGenItem::Decl(decl, self.current_span()));
+                    body_items.push(AstGenItem::Decl(
+                        self.next_node_id(),
+                        decl,
+                        self.current_span(),
+                    ));
                 } else if let Some(stmt) = self.parse_statement_opt()? {
                     body_items.push(AstGenItem::Stmt(
+                        self.next_node_id(),
                         self.alloc_stmt(stmt),
                         self.current_span(),
                     ));
@@ -1412,9 +1593,13 @@ impl<'a> Parser<'a> {
         } else {
             // 单行 generate item
             let item = if let Some(decl) = self.parse_declaration_opt()? {
-                AstGenItem::Decl(decl, self.current_span())
+                AstGenItem::Decl(self.next_node_id(), decl, self.current_span())
             } else if let Some(stmt) = self.parse_statement_opt()? {
-                AstGenItem::Stmt(self.alloc_stmt(stmt), self.current_span())
+                AstGenItem::Stmt(
+                    self.next_node_id(),
+                    self.alloc_stmt(stmt),
+                    self.current_span(),
+                )
             } else {
                 return Err(self.error(ParserErrorKind::InvalidModuleDecl));
             };
@@ -1541,6 +1726,7 @@ impl<'a> Parser<'a> {
                 let expr = self.parse_expression()?;
                 self.expect(TokenKind::RParen)?;
                 conns.push(AstPortConnection {
+                    node_id: self.next_node_id(),
                     port,
                     expr,
                     span: self.current_span(),
@@ -1553,7 +1739,9 @@ impl<'a> Parser<'a> {
         }
         self.expect(TokenKind::Semicolon)?;
 
+        let bind_node_id = self.next_node_id();
         Ok(self.alloc_decl(AstDecl::Bind {
+            node_id: bind_node_id,
             target,
             module,
             instance,
@@ -1601,7 +1789,9 @@ impl<'a> Parser<'a> {
         }
         self.expect(TokenKind::Semicolon)?;
         let params_slice = self.arena.alloc_slice(&params);
+        let dpi_import_node_id = self.next_node_id();
         Ok(self.alloc_decl(AstDecl::DpiImport {
+            node_id: dpi_import_node_id,
             spec,
             context_: false,
             pure,
@@ -1635,7 +1825,14 @@ impl<'a> Parser<'a> {
             None
         };
         self.expect(TokenKind::Semicolon)?;
-        Ok(self.alloc_decl(AstDecl::DpiExport { spec, name, alias, span }))
+        let dpi_export_node_id = self.next_node_id();
+        Ok(self.alloc_decl(AstDecl::DpiExport {
+            node_id: dpi_export_node_id,
+            spec,
+            name,
+            alias,
+            span,
+        }))
     }
 
     fn parse_assertion(
@@ -1667,21 +1864,27 @@ impl<'a> Parser<'a> {
             // 一元前缀
             let mut expr = if self.eat(TokenKind::OpLogicalNot) {
                 let sub = self.parse_primary_expr()?;
+                let logic_not_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: logic_not_node_id,
                     op: UnaryOp::LogicalNot,
                     operand: sub,
                     span: self.current_span(),
                 })
             } else if self.eat(TokenKind::OpBitNot) {
                 let sub = self.parse_primary_expr()?;
+                let bit_not_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: bit_not_node_id,
                     op: UnaryOp::BitNot,
                     operand: sub,
                     span: self.current_span(),
                 })
             } else if self.eat(TokenKind::OpBitAnd) {
                 let sub = self.parse_primary_expr()?;
+                let reduction_and_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: reduction_and_node_id,
                     op: UnaryOp::ReductionAnd,
                     operand: sub,
                     span: self.current_span(),
@@ -1695,7 +1898,9 @@ impl<'a> Parser<'a> {
                 self.advance(); // 吃掉 ##
                 let delay = self.parse_primary_expr()?; // 吃掉 1
                 let right = self.parse_primary_expr()?; // 吃掉 b
+                let seq_delay_node_id = self.next_node_id();
                 expr = self.alloc_expr(AstExpr::SeqDelay {
+                    node_id: seq_delay_node_id,
                     left: expr,
                     delay,
                     right,
@@ -1716,7 +1921,9 @@ impl<'a> Parser<'a> {
                     unreachable!()
                 };
                 let right = self.parse_primary_expr()?;
+                let binary_op_node_id = self.next_node_id();
                 expr = self.alloc_expr(AstExpr::BinaryOp {
+                    node_id: binary_op_node_id,
                     op,
                     left: expr,
                     right,
@@ -1751,7 +1958,9 @@ impl<'a> Parser<'a> {
                 };
 
                 let right = self.parse_primary_expr()?;
+                let binary_op_node_id = self.next_node_id();
                 expr = self.alloc_expr(AstExpr::BinaryOp {
+                    node_id: binary_op_node_id,
                     op,
                     left: expr,
                     right,
@@ -1766,13 +1975,31 @@ impl<'a> Parser<'a> {
             self.expect(TokenKind::Semicolon)?;
             let decl = match kind {
                 TokenKind::KwAssert => {
-                    AstDecl::AssertProperty { expr, label, span }
+                    let assert_node_id = self.next_node_id();
+                    AstDecl::AssertProperty {
+                        node_id: assert_node_id,
+                        expr,
+                        label,
+                        span,
+                    }
                 }
                 TokenKind::KwAssume => {
-                    AstDecl::AssumeProperty { expr, label, span }
+                    let assume_property_node_id = self.next_node_id();
+                    AstDecl::AssumeProperty {
+                        node_id: assume_property_node_id,
+                        expr,
+                        label,
+                        span,
+                    }
                 }
                 TokenKind::KwCover => {
-                    AstDecl::CoverProperty { expr, label, span }
+                    let cover_node_id = self.next_node_id();
+                    AstDecl::CoverProperty {
+                        node_id: cover_node_id,
+                        expr,
+                        label,
+                        span,
+                    }
                 }
                 _ => unreachable!(),
             };
@@ -1788,10 +2015,27 @@ impl<'a> Parser<'a> {
         let expr = self.parse_expression()?;
         self.expect(TokenKind::Semicolon)?;
         let decl = match kind {
-            TokenKind::KwAssert => AstDecl::Assert { expr, label, span },
-            TokenKind::KwAssume => AstDecl::Assume { expr, label, span },
-            TokenKind::KwCover => AstDecl::Cover { expr, label, span },
-            TokenKind::KwRestrict => AstDecl::Restrict { expr, label, span },
+            TokenKind::KwAssert => {
+                let assert_node_id = self.next_node_id();
+                AstDecl::Assert { node_id: assert_node_id, expr, label, span }
+            }
+            TokenKind::KwAssume => {
+                let assume_node_id = self.next_node_id();
+                AstDecl::Assume { node_id: assume_node_id, expr, label, span }
+            }
+            TokenKind::KwCover => {
+                let cover_node_id = self.next_node_id();
+                AstDecl::Cover { node_id: cover_node_id, expr, label, span }
+            }
+            TokenKind::KwRestrict => {
+                let restrict_node_id = self.next_node_id();
+                AstDecl::Restrict {
+                    node_id: restrict_node_id,
+                    expr,
+                    label,
+                    span,
+                }
+            }
             _ => unreachable!(),
         };
         Ok(self.alloc_decl(decl))
@@ -1816,21 +2060,27 @@ impl<'a> Parser<'a> {
         let expr = if !self.is(TokenKind::KwEndproperty) {
             let mut e = if self.eat(TokenKind::OpLogicalNot) {
                 let sub = self.parse_primary_expr()?;
+                let logic_not_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: logic_not_node_id,
                     op: UnaryOp::LogicalNot,
                     operand: sub,
                     span: self.current_span(),
                 })
             } else if self.eat(TokenKind::OpBitNot) {
                 let sub = self.parse_primary_expr()?;
+                let bit_not_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: bit_not_node_id,
                     op: UnaryOp::BitNot,
                     operand: sub,
                     span: self.current_span(),
                 })
             } else if self.eat(TokenKind::OpBitAnd) {
                 let sub = self.parse_primary_expr()?;
+                let reduction_and_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: reduction_and_node_id,
                     op: UnaryOp::ReductionAnd,
                     operand: sub,
                     span: self.current_span(),
@@ -1843,7 +2093,9 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let delay = self.parse_primary_expr()?;
                 let right = self.parse_primary_expr()?;
+                let seq_delay_node_id = self.next_node_id();
                 e = self.alloc_expr(AstExpr::SeqDelay {
+                    node_id: seq_delay_node_id,
                     left: e,
                     delay,
                     right,
@@ -1864,7 +2116,9 @@ impl<'a> Parser<'a> {
                 };
 
                 let right = self.parse_primary_expr()?;
+                let binary_op_node_id = self.next_node_id();
                 e = self.alloc_expr(AstExpr::BinaryOp {
+                    node_id: binary_op_node_id,
                     op,
                     left: e,
                     right,
@@ -1897,7 +2151,9 @@ impl<'a> Parser<'a> {
                 };
 
                 let right = self.parse_primary_expr()?;
+                let binary_op_node_id = self.next_node_id();
                 e = self.alloc_expr(AstExpr::BinaryOp {
+                    node_id: binary_op_node_id,
                     op,
                     left: e,
                     right,
@@ -1912,7 +2168,13 @@ impl<'a> Parser<'a> {
         };
 
         self.expect(TokenKind::KwEndproperty)?;
-        Ok(self.alloc_decl(AstDecl::Property { name, expr, span }))
+        let property_node_id = self.next_node_id();
+        Ok(self.alloc_decl(AstDecl::Property {
+            node_id: property_node_id,
+            name,
+            expr,
+            span,
+        }))
     }
 
     fn parse_sequence(
@@ -1934,21 +2196,27 @@ impl<'a> Parser<'a> {
         let expr = if !self.is(TokenKind::KwEndsequence) {
             let mut e = if self.eat(TokenKind::OpLogicalNot) {
                 let sub = self.parse_primary_expr()?;
+                let logic_not_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: logic_not_node_id,
                     op: UnaryOp::LogicalNot,
                     operand: sub,
                     span: self.current_span(),
                 })
             } else if self.eat(TokenKind::OpBitNot) {
                 let sub = self.parse_primary_expr()?;
+                let bit_not_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: bit_not_node_id,
                     op: UnaryOp::BitNot,
                     operand: sub,
                     span: self.current_span(),
                 })
             } else if self.eat(TokenKind::OpBitAnd) {
                 let sub = self.parse_primary_expr()?;
+                let reduction_and_node_id = self.next_node_id();
                 self.alloc_expr(AstExpr::UnaryOp {
+                    node_id: reduction_and_node_id,
                     op: UnaryOp::ReductionAnd,
                     operand: sub,
                     span: self.current_span(),
@@ -1961,7 +2229,9 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let delay = self.parse_primary_expr()?;
                 let right = self.parse_primary_expr()?;
+                let seq_delay_node_id = self.next_node_id();
                 e = self.alloc_expr(AstExpr::SeqDelay {
+                    node_id: seq_delay_node_id,
                     left: e,
                     delay,
                     right,
@@ -1982,7 +2252,9 @@ impl<'a> Parser<'a> {
                 };
 
                 let right = self.parse_primary_expr()?;
+                let binary_op_node_id = self.next_node_id();
                 e = self.alloc_expr(AstExpr::BinaryOp {
+                    node_id: binary_op_node_id,
                     op,
                     left: e,
                     right,
@@ -2016,7 +2288,9 @@ impl<'a> Parser<'a> {
                 };
 
                 let right = self.parse_primary_expr()?;
+                let binary_op_node_id = self.next_node_id();
                 e = self.alloc_expr(AstExpr::BinaryOp {
+                    node_id: binary_op_node_id,
                     op,
                     left: e,
                     right,
@@ -2031,7 +2305,13 @@ impl<'a> Parser<'a> {
         };
 
         self.expect(TokenKind::KwEndsequence)?;
-        Ok(self.alloc_decl(AstDecl::Sequence { name, expr, span }))
+        let sequence_node_id = self.next_node_id();
+        Ok(self.alloc_decl(AstDecl::Sequence {
+            node_id: sequence_node_id,
+            name,
+            expr,
+            span,
+        }))
     }
 
     fn parse_let(
@@ -2043,7 +2323,8 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::OpAssign)?;
         let expr = self.parse_expression()?;
         self.expect(TokenKind::Semicolon)?;
-        let decl = AstDecl::Let { name, expr, span };
+        let let_node_id = self.next_node_id();
+        let decl = AstDecl::Let { node_id: let_node_id, name, expr, span };
         Ok(self.alloc_decl(decl))
     }
 
@@ -2063,7 +2344,9 @@ impl<'a> Parser<'a> {
         }
 
         self.expect(TokenKind::RBrace)?;
+        let constraint_node_id = self.next_node_id();
         Ok(self.alloc_decl(AstDecl::Constraint {
+            node_id: constraint_node_id,
             name,
             body: self.arena.alloc_slice(&body),
             span,
@@ -2082,7 +2365,9 @@ impl<'a> Parser<'a> {
         // 一元 !
         if self.eat(TokenKind::OpLogicalNot) {
             let sub = self.parse_constraint_expr()?;
+            let logic_not_node_id = self.next_node_id();
             return Ok(self.alloc_expr(AstExpr::UnaryOp {
+                node_id: logic_not_node_id,
                 op: UnaryOp::LogicalNot,
                 operand: sub,
                 span: self.current_span(),
@@ -2130,7 +2415,9 @@ impl<'a> Parser<'a> {
             } else {
                 self.parse_primary_expr()?
             };
+            let binary_op_node_id = self.next_node_id();
             left = self.alloc_expr(AstExpr::BinaryOp {
+                node_id: binary_op_node_id,
                 op,
                 left,
                 right,
@@ -2141,7 +2428,9 @@ impl<'a> Parser<'a> {
         // 蕴含 ->
         if self.eat(TokenKind::OpImpl) || self.eat(TokenKind::OpArrow) {
             let right = self.parse_constraint_expr()?;
+            let implication_node_id = self.next_node_id();
             return Ok(self.alloc_expr(AstExpr::BinaryOp {
+                node_id: implication_node_id,
                 op: BinaryOp::Implication,
                 left,
                 right,
@@ -2160,12 +2449,16 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::Colon)?;
                     let hi = self.parse_expression()?;
                     self.expect(TokenKind::RBrack)?;
+                    let range_node_id = self.next_node_id();
                     let range = self.arena.alloc(AstRange {
+                        node_id: range_node_id,
                         msb: lo,
                         lsb: hi,
                         span: self.current_span(),
                     });
+                    let range_node_id = self.next_node_id();
                     items.push(self.alloc_expr(AstExpr::Range {
+                        node_id: range_node_id,
                         range,
                         span: self.current_span(),
                     }));
@@ -2178,10 +2471,14 @@ impl<'a> Parser<'a> {
                 }
             }
             self.expect(TokenKind::RBrace)?;
+            let binary_op_node_id = self.next_node_id();
+            let concatenate_node_id = self.next_node_id();
             return Ok(self.alloc_expr(AstExpr::BinaryOp {
+                node_id: binary_op_node_id,
                 op: BinaryOp::Inside,
                 left,
                 right: self.alloc_expr(AstExpr::Concatenate {
+                    node_id: concatenate_node_id,
                     elems: self.arena.alloc_slice(&items),
                     span: self.current_span(),
                 }),
@@ -2200,12 +2497,16 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::Colon)?;
                     let hi = self.parse_expression()?;
                     self.expect(TokenKind::RBrack)?;
+                    let range_node_id = self.next_node_id();
                     let range = self.arena.alloc(AstRange {
+                        node_id: range_node_id,
                         msb: lo,
                         lsb: hi,
                         span: self.current_span(),
                     });
+                    let range_node_id = self.next_node_id();
                     let range_expr = self.alloc_expr(AstExpr::Range {
+                        node_id: range_node_id,
                         range,
                         span: self.current_span(),
                     });
@@ -2225,7 +2526,9 @@ impl<'a> Parser<'a> {
                     } else {
                         None
                     };
+                    let dist_item_node_id = self.next_node_id();
                     items.push(self.alloc_expr(AstExpr::DistItem {
+                        node_id: dist_item_node_id,
                         value: range_expr,
                         weight,
                         span: self.current_span(),
@@ -2248,7 +2551,9 @@ impl<'a> Parser<'a> {
                     } else {
                         None
                     };
+                    let dist_item_node_id = self.next_node_id();
                     items.push(self.alloc_expr(AstExpr::DistItem {
+                        node_id: dist_item_node_id,
                         value,
                         weight,
                         span: self.current_span(),
@@ -2259,10 +2564,14 @@ impl<'a> Parser<'a> {
                 }
             }
             self.expect(TokenKind::RBrace)?;
+            let binary_op_node_id = self.next_node_id();
+            let concatenate_node_id = self.next_node_id();
             return Ok(self.alloc_expr(AstExpr::BinaryOp {
+                node_id: binary_op_node_id,
                 op: BinaryOp::Dist,
                 left,
                 right: self.alloc_expr(AstExpr::Concatenate {
+                    node_id: concatenate_node_id,
                     elems: self.arena.alloc_slice(&items),
                     span: self.current_span(),
                 }),
@@ -2281,7 +2590,9 @@ impl<'a> Parser<'a> {
                 BinaryOp::LogicalOr
             };
             let right = self.parse_constraint_expr()?;
+            let binary_op_node_id = self.next_node_id();
             left = self.alloc_expr(AstExpr::BinaryOp {
+                node_id: binary_op_node_id,
                 op,
                 left,
                 right,
@@ -2308,7 +2619,9 @@ impl<'a> Parser<'a> {
         };
 
         self.expect(TokenKind::Semicolon)?;
-        let decl = AstDecl::Import { pkg, target, span };
+        let import_node_id = self.next_node_id();
+        let decl =
+            AstDecl::Import { node_id: import_node_id, pkg, target, span };
         Ok(self.alloc_decl(decl))
     }
 
@@ -2320,7 +2633,9 @@ impl<'a> Parser<'a> {
         let ty = self.parse_type()?;
         let name = self.parse_identifier()?;
         self.expect(TokenKind::Semicolon)?;
-        let decl = AstDecl::Typedef { name, ty, span };
+        let typedef_node_id = self.next_node_id();
+        let decl =
+            AstDecl::Typedef { node_id: typedef_node_id, name, ty, span };
         Ok(self.alloc_decl(decl))
     }
 
@@ -2350,8 +2665,14 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Semicolon)?;
 
         let fields_slice = self.arena.alloc_slice(&fields);
-        let decl =
-            AstDecl::StructDef { name, fields: fields_slice, packed, span };
+        let struct_def_node_id = self.next_node_id();
+        let decl = AstDecl::StructDef {
+            node_id: struct_def_node_id,
+            name,
+            fields: fields_slice,
+            packed,
+            span,
+        };
         Ok(self.alloc_decl(decl))
     }
 
@@ -2377,7 +2698,9 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Semicolon)?;
 
         let fields_slice = self.arena.alloc_slice(&fields);
+        let union_def_node_id = self.next_node_id();
         let decl = AstDecl::UnionDef {
+            node_id: union_def_node_id,
             name,
             fields: fields_slice,
             packed,
@@ -2425,7 +2748,9 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Semicolon)?;
 
         let values_slice = self.arena.alloc_slice(&values);
+        let enum_def_node_id = self.next_node_id();
         let decl = AstDecl::EnumDef {
+            node_id: enum_def_node_id,
             name,
             base_ty,
             values: values_slice,
@@ -2448,7 +2773,9 @@ impl<'a> Parser<'a> {
         let automatic = self.eat(TokenKind::KwAutomatic);
 
         let return_ty = if self.eat(TokenKind::KwVoid) {
+            let viod_node_id = self.next_node_id();
             self.alloc_type(AstType::new(
+                viod_node_id,
                 AstTypeKind::Void,
                 self.current_span(),
             ))
@@ -2476,7 +2803,9 @@ impl<'a> Parser<'a> {
 
         if pure || extern_ {
             // 无函数体，直接返回
+            let function_node_id = self.next_node_id();
             let decl = AstDecl::Function {
+                node_id: function_node_id,
                 name,
                 return_ty,
                 params: params_slice,
@@ -2505,7 +2834,9 @@ impl<'a> Parser<'a> {
 
         let stmts_slice = self.arena.alloc_slice(&stmts);
 
+        let function_node_id = self.next_node_id();
         let decl = AstDecl::Function {
+            node_id: function_node_id,
             name,
             return_ty,
             params: params_slice,
@@ -2556,7 +2887,9 @@ impl<'a> Parser<'a> {
         let params_slice = self.arena.alloc_slice(&params);
         let stmts_slice = self.arena.alloc_slice(&stmts);
 
+        let task_node_id = self.next_node_id();
         let decl = AstDecl::Task {
+            node_id: task_node_id,
             name,
             params: params_slice,
             stmts: stmts_slice,
@@ -2606,7 +2939,9 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::Semicolon)?;
                 }
 
+                let cp_node_id = self.next_node_id();
                 items.push(AstCoverItem::Coverpoint {
+                    node_id: cp_node_id,
                     name,
                     expr,
                     bins: &[],
@@ -2619,7 +2954,9 @@ impl<'a> Parser<'a> {
                     points.push(self.parse_identifier()?);
                 }
                 let points_slice = self.arena.alloc_slice(&points);
+                let cross_node_id = self.next_node_id();
                 items.push(AstCoverItem::Cross {
+                    node_id: cross_node_id,
                     name: SymbolId::INVALID,
                     points: points_slice,
                     bins: &[],
@@ -2632,7 +2969,13 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::KwEndgroup)?;
 
         let items_slice = self.arena.alloc_slice(&items);
-        let decl = AstDecl::Covergroup { name, items: items_slice, span };
+        let covergroup_node_id = self.next_node_id();
+        let decl = AstDecl::Covergroup {
+            node_id: covergroup_node_id,
+            name,
+            items: items_slice,
+            span,
+        };
         Ok(self.alloc_decl(decl))
     }
 
@@ -2666,7 +3009,14 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Semicolon)?;
 
         let names_slice = self.arena.alloc_slice(&names);
-        let decl = AstDecl::Var { names: names_slice, ty, rand_modifier, span };
+        let var_node_id = self.next_node_id();
+        let decl = AstDecl::Var {
+            node_id: var_node_id,
+            names: names_slice,
+            ty,
+            rand_modifier,
+            span,
+        };
 
         Ok(self.alloc_decl(decl))
     }
@@ -2692,7 +3042,9 @@ impl<'a> Parser<'a> {
 
         self.expect(TokenKind::Semicolon)?;
 
-        let decl = AstDecl::Param { name, ty, default, span };
+        let param_node_id = self.next_node_id();
+        let decl =
+            AstDecl::Param { node_id: param_node_id, name, ty, default, span };
         Ok(self.alloc_decl(decl))
     }
 
@@ -2712,7 +3064,14 @@ impl<'a> Parser<'a> {
         let value = self.parse_expression()?;
         self.expect(TokenKind::Semicolon)?;
 
-        let decl = AstDecl::LocalParam { name, ty, value, span };
+        let local_param_node_id = self.next_node_id();
+        let decl = AstDecl::LocalParam {
+            node_id: local_param_node_id,
+            name,
+            ty,
+            value,
+            span,
+        };
         Ok(self.alloc_decl(decl))
     }
 
@@ -2785,25 +3144,32 @@ impl<'a> Parser<'a> {
             TokenKind::KwBreak => {
                 self.advance();
                 self.expect(TokenKind::Semicolon)?;
-                Ok(Some(AstStmt::Break { span }))
+                let break_node_id = self.next_node_id();
+                Ok(Some(AstStmt::Break { node_id: break_node_id, span }))
             }
             TokenKind::KwContinue => {
                 self.advance();
                 self.expect(TokenKind::Semicolon)?;
-                Ok(Some(AstStmt::Continue { span }))
+                let continue_node_id = self.next_node_id();
+                Ok(Some(AstStmt::Continue { node_id: continue_node_id, span }))
             }
             TokenKind::KwReturn => self.parse_return(span).map(Some),
             TokenKind::KwDisable => self.parse_disable(span).map(Some),
             TokenKind::KwDisableFork => {
                 self.advance();
                 self.expect(TokenKind::Semicolon)?;
-                Ok(Some(AstStmt::DisableFork { span }))
+                let disable_fork_node_id = self.next_node_id();
+                Ok(Some(AstStmt::DisableFork {
+                    node_id: disable_fork_node_id,
+                    span,
+                }))
             }
             TokenKind::KwWait => self.parse_wait(span).map(Some),
             TokenKind::KwWaitFork => {
                 self.advance();
                 self.expect(TokenKind::Semicolon)?;
-                Ok(Some(AstStmt::WaitFork { span }))
+                let wait_fork_node_id = self.next_node_id();
+                Ok(Some(AstStmt::WaitFork { node_id: wait_fork_node_id, span }))
             }
             TokenKind::KwWaitOrder => self.parse_wait_order(span).map(Some),
             TokenKind::KwForce => self.parse_force(span).map(Some),
@@ -2811,7 +3177,8 @@ impl<'a> Parser<'a> {
             TokenKind::KwDeassign => self.parse_deassign(span).map(Some),
             TokenKind::Semicolon => {
                 self.advance();
-                Ok(Some(AstStmt::Empty { span }))
+                let empty_node_id = self.next_node_id();
+                Ok(Some(AstStmt::Empty { node_id: empty_node_id, span }))
             }
             TokenKind::KwAssign => self.parse_assign_stmt(span).map(Some),
             TokenKind::KwAlways => {
@@ -2822,7 +3189,13 @@ impl<'a> Parser<'a> {
                     self.error(ParserErrorKind::InvalidStatement)
                 })?;
                 let body = self.alloc_stmt(body);
-                Ok(Some(AstStmt::Always { event, body, span }))
+                let always_node_id = self.next_node_id();
+                Ok(Some(AstStmt::Always {
+                    node_id: always_node_id,
+                    event,
+                    body,
+                    span,
+                }))
             }
             TokenKind::KwInitial => {
                 let span = self.current_span();
@@ -2831,7 +3204,12 @@ impl<'a> Parser<'a> {
                     self.error(ParserErrorKind::InvalidStatement)
                 })?;
                 let body = self.alloc_stmt(body);
-                Ok(Some(AstStmt::Initial { body, span }))
+                let initial_node_id = self.next_node_id();
+                Ok(Some(AstStmt::Initial {
+                    node_id: initial_node_id,
+                    body,
+                    span,
+                }))
             }
             TokenKind::KwFinal => {
                 let span = self.current_span();
@@ -2840,7 +3218,8 @@ impl<'a> Parser<'a> {
                     self.error(ParserErrorKind::InvalidStatement)
                 })?;
                 let body = self.alloc_stmt(body);
-                Ok(Some(AstStmt::Final { body, span }))
+                let final_node_id = self.next_node_id();
+                Ok(Some(AstStmt::Final { node_id: final_node_id, body, span }))
             }
             TokenKind::KwAssert => self.parse_immediate_assert(span).map(Some),
             TokenKind::KwAlwaysComb => self.parse_always_comb(span).map(Some),
@@ -2857,14 +3236,22 @@ impl<'a> Parser<'a> {
                         while self.eat(TokenKind::LBrack) {
                             let idx = self.parse_expression()?;
                             self.expect(TokenKind::RBrack)?;
+                            let index_node_id = self.next_node_id();
                             rhs = self.alloc_expr(AstExpr::Index {
+                                node_id: index_node_id,
                                 array: rhs,
                                 index: idx,
                                 span: self.current_span(),
                             });
                         }
                         self.expect(TokenKind::Semicolon)?;
-                        Ok(Some(AstStmt::BlockingAssign { lhs, rhs, span }))
+                        let blocking_assign_node_id = self.next_node_id();
+                        Ok(Some(AstStmt::BlockingAssign {
+                            node_id: blocking_assign_node_id,
+                            lhs,
+                            rhs,
+                            span,
+                        }))
                     } else if self.is(TokenKind::OpLe) {
                         // 非阻塞赋值: a <= b;
                         self.advance(); // 吃掉 <=
@@ -2872,18 +3259,31 @@ impl<'a> Parser<'a> {
                         while self.eat(TokenKind::LBrack) {
                             let idx = self.parse_expression()?;
                             self.expect(TokenKind::RBrack)?;
+                            let index_node_id = self.next_node_id();
                             rhs = self.alloc_expr(AstExpr::Index {
+                                node_id: index_node_id,
                                 array: rhs,
                                 index: idx,
                                 span: self.current_span(),
                             });
                         }
                         self.expect(TokenKind::Semicolon)?;
-                        Ok(Some(AstStmt::NonblockingAssign { lhs, rhs, span }))
+                        let nonblocking_assign_node_id = self.next_node_id();
+                        Ok(Some(AstStmt::NonblockingAssign {
+                            node_id: nonblocking_assign_node_id,
+                            lhs,
+                            rhs,
+                            span,
+                        }))
                     } else {
                         // 普通表达式语句: func_call();
                         self.expect(TokenKind::Semicolon)?;
-                        Ok(Some(AstStmt::ExprStmt { expr: lhs, span }))
+                        let expr_stmt_node_id = self.next_node_id();
+                        Ok(Some(AstStmt::ExprStmt {
+                            node_id: expr_stmt_node_id,
+                            expr: lhs,
+                            span,
+                        }))
                     }
                 } else {
                     Ok(None) // 解析失败返回 None
@@ -2912,7 +3312,13 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
 
-        Ok(AstStmt::DelayControl { delay, body, span })
+        let delay_control_node_id = self.next_node_id();
+        Ok(AstStmt::DelayControl {
+            node_id: delay_control_node_id,
+            delay,
+            body,
+            span,
+        })
     }
 
     fn parse_always_ff(
@@ -2925,7 +3331,8 @@ impl<'a> Parser<'a> {
             .parse_statement_opt()?
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
-        Ok(AstStmt::AlwaysFf { event, body, span })
+        let always_ff_node_id = self.next_node_id();
+        Ok(AstStmt::AlwaysFf { node_id: always_ff_node_id, event, body, span })
     }
 
     fn parse_always_latch(
@@ -2938,7 +3345,8 @@ impl<'a> Parser<'a> {
             .parse_statement_opt()?
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
-        Ok(AstStmt::AlwaysLatch { body, span })
+        let always_latch_node_id = self.next_node_id();
+        Ok(AstStmt::AlwaysLatch { node_id: always_latch_node_id, body, span })
     }
 
     fn parse_always_comb(
@@ -2951,7 +3359,8 @@ impl<'a> Parser<'a> {
             .parse_statement_opt()?
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
-        Ok(AstStmt::AlwaysComb { body, span })
+        let always_comb_node_id = self.next_node_id();
+        Ok(AstStmt::AlwaysComb { node_id: always_comb_node_id, body, span })
     }
 
     fn parse_immediate_assert(
@@ -2981,7 +3390,14 @@ impl<'a> Parser<'a> {
             None
         };
 
-        Ok(AstStmt::ImmediateAssert { cond, then_branch, else_branch, span })
+        let immediate_assertion_node_id = self.next_node_id();
+        Ok(AstStmt::ImmediateAssert {
+            node_id: immediate_assertion_node_id,
+            cond,
+            then_branch,
+            else_branch,
+            span,
+        })
     }
 
     fn parse_event_control(
@@ -3008,7 +3424,13 @@ impl<'a> Parser<'a> {
 
         let expr = self.parse_expression()?;
         self.expect(TokenKind::RParen)?;
-        Ok(self.arena.alloc(AstEvent { edge, expr, span: self.current_span() }))
+        let event_node_id = self.next_node_id();
+        Ok(self.arena.alloc(AstEvent {
+            node_id: event_node_id,
+            edge,
+            expr,
+            span: self.current_span(),
+        }))
     }
 
     fn parse_begin(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3025,7 +3447,8 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::KwEnd)?;
 
         let items_slice = self.arena.alloc_slice(&items);
-        Ok(AstStmt::Begin { items: items_slice, span })
+        let begin_node_id = self.next_node_id();
+        Ok(AstStmt::Begin { node_id: begin_node_id, items: items_slice, span })
     }
 
     fn parse_fork(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3069,7 +3492,13 @@ impl<'a> Parser<'a> {
         };
 
         let items_slice = self.arena.alloc_slice(&items);
-        Ok(AstStmt::Fork { items: items_slice, join_type, span })
+        let fork_node_id = self.next_node_id();
+        Ok(AstStmt::Fork {
+            node_id: fork_node_id,
+            items: items_slice,
+            join_type,
+            span,
+        })
     }
 
     fn parse_if(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3092,7 +3521,14 @@ impl<'a> Parser<'a> {
             None
         };
 
-        Ok(AstStmt::If { cond, then_block, else_block, span })
+        let if_node_id = self.next_node_id();
+        Ok(AstStmt::If {
+            node_id: if_node_id,
+            cond,
+            then_block,
+            else_block,
+            span,
+        })
     }
 
     fn parse_case(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3110,7 +3546,9 @@ impl<'a> Parser<'a> {
                     self.error(ParserErrorKind::InvalidStatement)
                 })?;
                 let stmt = self.alloc_stmt(stmt);
+                let case_item_node_id = self.next_node_id();
                 items.push(AstCaseItem {
+                    node_id: case_item_node_id,
                     patterns: &[],
                     stmt,
                     span: default_span,
@@ -3131,7 +3569,9 @@ impl<'a> Parser<'a> {
                     self.error(ParserErrorKind::InvalidStatement)
                 })?;
                 let stmt = self.alloc_stmt(stmt);
+                let case_item_node_id = self.next_node_id();
                 items.push(AstCaseItem {
+                    node_id: case_item_node_id,
                     patterns: pattern_slice,
                     stmt,
                     span: pattern_span,
@@ -3141,7 +3581,13 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::KwEndcase)?;
 
         let items_slice = self.arena.alloc_slice(&items);
-        Ok(AstStmt::Case { expr, items: items_slice, span })
+        let case_node_id = self.next_node_id();
+        Ok(AstStmt::Case {
+            node_id: case_node_id,
+            expr,
+            items: items_slice,
+            span,
+        })
     }
 
     fn parse_for(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3156,13 +3602,17 @@ impl<'a> Parser<'a> {
             let lhs = self.parse_expression()?;
             let stmt = if self.eat(TokenKind::OpAssign) {
                 let rhs = self.parse_expression()?;
+                let blocking_assign_node_id = self.next_node_id();
                 self.alloc_stmt(AstStmt::BlockingAssign {
+                    node_id: blocking_assign_node_id,
                     lhs,
                     rhs,
                     span: self.current_span(),
                 })
             } else {
+                let expr_stmt_node_id = self.next_node_id();
                 self.alloc_stmt(AstStmt::ExprStmt {
+                    node_id: expr_stmt_node_id,
                     expr: lhs,
                     span: self.current_span(),
                 })
@@ -3186,22 +3636,30 @@ impl<'a> Parser<'a> {
             let lhs = self.parse_expression()?;
             let stmt = if self.eat(TokenKind::OpAssign) {
                 let rhs = self.parse_expression()?;
+                let blocking_assign_node_id = self.next_node_id();
                 self.alloc_stmt(AstStmt::BlockingAssign {
+                    node_id: blocking_assign_node_id,
                     lhs,
                     rhs,
                     span: self.current_span(),
                 })
             } else if self.eat(TokenKind::OpIncrement) {
+                let post_increment_node_id = self.next_node_id();
                 let inc = self.alloc_expr(AstExpr::PostIncrement {
+                    node_id: post_increment_node_id,
                     operand: lhs,
                     span: self.current_span(),
                 });
+                let expr_stmt_node_id = self.next_node_id();
                 self.alloc_stmt(AstStmt::ExprStmt {
+                    node_id: expr_stmt_node_id,
                     expr: inc,
                     span: self.current_span(),
                 })
             } else {
+                let expr_stmt_node_id = self.next_node_id();
                 self.alloc_stmt(AstStmt::ExprStmt {
+                    node_id: expr_stmt_node_id,
                     expr: lhs,
                     span: self.current_span(),
                 })
@@ -3216,7 +3674,8 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
 
-        Ok(AstStmt::For { init, cond, step, body, span })
+        let for_node_id = self.next_node_id();
+        Ok(AstStmt::For { node_id: for_node_id, init, cond, step, body, span })
     }
 
     fn parse_while(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3230,7 +3689,8 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
 
-        Ok(AstStmt::While { cond, body, span })
+        let while_node_id = self.next_node_id();
+        Ok(AstStmt::While { node_id: while_node_id, cond, body, span })
     }
 
     fn parse_do_while(
@@ -3249,7 +3709,8 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::RParen)?;
         self.expect(TokenKind::Semicolon)?;
 
-        Ok(AstStmt::DoWhile { body, cond, span })
+        let do_while_node_id = self.next_node_id();
+        Ok(AstStmt::DoWhile { node_id: do_while_node_id, body, cond, span })
     }
 
     fn parse_repeat(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3263,7 +3724,8 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
 
-        Ok(AstStmt::Repeat { count, body, span })
+        let repeat_node_id = self.next_node_id();
+        Ok(AstStmt::Repeat { node_id: repeat_node_id, count, body, span })
     }
 
     fn parse_forever(
@@ -3276,7 +3738,8 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
 
-        Ok(AstStmt::Forever { body, span })
+        let forever_node_id = self.next_node_id();
+        Ok(AstStmt::Forever { node_id: forever_node_id, body, span })
     }
 
     fn parse_foreach(
@@ -3289,7 +3752,9 @@ impl<'a> Parser<'a> {
 
         let array_span = self.current_span();
         let array_name = self.parse_identifier()?; // 只吃标识符，不吃 [i]
+        let identifier_node_id = self.next_node_id();
         let array = self.alloc_expr(AstExpr::Identifier {
+            node_id: identifier_node_id,
             name: array_name,
             span: array_span,
         });
@@ -3312,7 +3777,14 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| self.error(ParserErrorKind::InvalidStatement))?;
         let body = self.alloc_stmt(body);
         let vars_slice = self.arena.alloc_slice(&vars);
-        Ok(AstStmt::Foreach { array, vars: vars_slice, body, span })
+        let foreach_node_id = self.next_node_id();
+        Ok(AstStmt::Foreach {
+            node_id: foreach_node_id,
+            array,
+            vars: vars_slice,
+            body,
+            span,
+        })
     }
 
     fn parse_return(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3324,7 +3796,8 @@ impl<'a> Parser<'a> {
         };
         self.expect(TokenKind::Semicolon)?;
 
-        Ok(AstStmt::Return { expr, span })
+        let return_node_id = self.next_node_id();
+        Ok(AstStmt::Return { node_id: return_node_id, expr, span })
     }
 
     fn parse_disable(
@@ -3343,7 +3816,8 @@ impl<'a> Parser<'a> {
         };
 
         self.expect(TokenKind::Semicolon)?;
-        Ok(AstStmt::Disable { target, span })
+        let disable_node_id = self.next_node_id();
+        Ok(AstStmt::Disable { node_id: disable_node_id, target, span })
     }
 
     fn parse_wait(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3361,7 +3835,8 @@ impl<'a> Parser<'a> {
             Some(self.alloc_stmt(stmt))
         };
 
-        Ok(AstStmt::Wait { cond, stmt, span })
+        let wait_node_id = self.next_node_id();
+        Ok(AstStmt::Wait { node_id: wait_node_id, cond, stmt, span })
     }
 
     fn parse_wait_order(
@@ -3380,7 +3855,12 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::RParen)?;
 
         let events_slice = self.arena.alloc_slice(&events);
-        Ok(AstStmt::WaitOrder { events: events_slice, span })
+        let wait_order_node_id = self.next_node_id();
+        Ok(AstStmt::WaitOrder {
+            node_id: wait_order_node_id,
+            events: events_slice,
+            span,
+        })
     }
 
     fn parse_force(&mut self, span: Span) -> Result<AstStmt<'a>, ParserError> {
@@ -3390,7 +3870,8 @@ impl<'a> Parser<'a> {
         let rhs = self.parse_expression()?;
         self.expect(TokenKind::Semicolon)?;
 
-        Ok(AstStmt::Force { lhs, rhs, span })
+        let force_node_id = self.next_node_id();
+        Ok(AstStmt::Force { node_id: force_node_id, lhs, rhs, span })
     }
 
     fn parse_release(
@@ -3401,7 +3882,8 @@ impl<'a> Parser<'a> {
         let lhs = self.parse_expression()?;
         self.expect(TokenKind::Semicolon)?;
 
-        Ok(AstStmt::Release { lhs, span })
+        let release_node_id = self.next_node_id();
+        Ok(AstStmt::Release { node_id: release_node_id, lhs, span })
     }
 
     fn parse_deassign(
@@ -3412,7 +3894,8 @@ impl<'a> Parser<'a> {
         let lhs = self.parse_expression()?;
         self.expect(TokenKind::Semicolon)?;
 
-        Ok(AstStmt::Deassign { lhs, span })
+        let deassign_node_id = self.next_node_id();
+        Ok(AstStmt::Deassign { node_id: deassign_node_id, lhs, span })
     }
 
     fn parse_assign_stmt(
@@ -3424,7 +3907,8 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::OpAssign)?;
         let rhs = self.parse_expression()?;
         self.expect(TokenKind::Semicolon)?;
-        Ok(AstStmt::Assign { lhs, rhs, span })
+        let assign_node_id = self.next_node_id();
+        Ok(AstStmt::Assign { node_id: assign_node_id, lhs, rhs, span })
     }
 
     // ========================================================================
@@ -3439,7 +3923,9 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::Bit { signed, width: None };
-                let mut ty = self.alloc_type(AstType::new(kind, span));
+                let bit_node_id = self.next_node_id();
+                let mut ty =
+                    self.alloc_type(AstType::new(bit_node_id, kind, span));
                 while self.is(TokenKind::LBrack) {
                     self.expect(TokenKind::LBrack)?;
                     let msb = self.parse_expression()?;
@@ -3448,7 +3934,12 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBrack)?;
                     let kind =
                         AstTypeKind::PackedArray { elem_ty: ty, msb, lsb };
-                    ty = self.alloc_type(AstType::new(kind, span));
+                    let packed_array_node_id = self.next_node_id();
+                    ty = self.alloc_type(AstType::new(
+                        packed_array_node_id,
+                        kind,
+                        span,
+                    ));
                 }
                 Ok(ty)
             }
@@ -3456,7 +3947,9 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::Logic { signed, width: None };
-                let mut ty = self.alloc_type(AstType::new(kind, span));
+                let logic_node_id = self.next_node_id();
+                let mut ty =
+                    self.alloc_type(AstType::new(logic_node_id, kind, span));
                 while self.is(TokenKind::LBrack) {
                     self.expect(TokenKind::LBrack)?;
                     let msb = self.parse_expression()?;
@@ -3465,7 +3958,12 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBrack)?;
                     let kind =
                         AstTypeKind::PackedArray { elem_ty: ty, msb, lsb };
-                    ty = self.alloc_type(AstType::new(kind, span));
+                    let packed_array_node_id = self.next_node_id();
+                    ty = self.alloc_type(AstType::new(
+                        packed_array_node_id,
+                        kind,
+                        span,
+                    ));
                 }
                 Ok(ty)
             }
@@ -3473,7 +3971,9 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::Reg { signed, width: None };
-                let mut ty = self.alloc_type(AstType::new(kind, span));
+                let reg_node_id = self.next_node_id();
+                let mut ty =
+                    self.alloc_type(AstType::new(reg_node_id, kind, span));
                 while self.is(TokenKind::LBrack) {
                     self.expect(TokenKind::LBrack)?;
                     let msb = self.parse_expression()?;
@@ -3482,7 +3982,12 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBrack)?;
                     let kind =
                         AstTypeKind::PackedArray { elem_ty: ty, msb, lsb };
-                    ty = self.alloc_type(AstType::new(kind, span));
+                    let packed_array_node_id = self.next_node_id();
+                    ty = self.alloc_type(AstType::new(
+                        packed_array_node_id,
+                        kind,
+                        span,
+                    ));
                 }
                 Ok(ty)
             }
@@ -3490,7 +3995,9 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::Wire { signed, width: None };
-                let mut ty = self.alloc_type(AstType::new(kind, span));
+                let wire_node_id = self.next_node_id();
+                let mut ty =
+                    self.alloc_type(AstType::new(wire_node_id, kind, span));
                 while self.is(TokenKind::LBrack) {
                     self.expect(TokenKind::LBrack)?;
                     let msb = self.parse_expression()?;
@@ -3499,7 +4006,12 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RBrack)?;
                     let kind =
                         AstTypeKind::PackedArray { elem_ty: ty, msb, lsb };
-                    ty = self.alloc_type(AstType::new(kind, span));
+                    let packed_array_node_id = self.next_node_id();
+                    ty = self.alloc_type(AstType::new(
+                        packed_array_node_id,
+                        kind,
+                        span,
+                    ));
                 }
                 Ok(ty)
             }
@@ -3507,72 +4019,127 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::Int { signed };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let int_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(int_node_id, kind, span)))
             }
             TokenKind::KwByte => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::Byte { signed };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let byte_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(byte_node_id, kind, span)))
             }
             TokenKind::KwShortint => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::ShortInt { signed };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let short_int_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(short_int_node_id, kind, span)))
             }
             TokenKind::KwLongint => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::LongInt { signed };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let long_int_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(long_int_node_id, kind, span)))
             }
             TokenKind::KwInteger => {
                 self.advance();
                 let signed = self.eat(TokenKind::KwSigned);
                 let kind = AstTypeKind::Integer { signed };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let integer_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(integer_node_id, kind, span)))
             }
             TokenKind::KwTime => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::Time, span)))
+                let time_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    time_node_id,
+                    AstTypeKind::Time,
+                    span,
+                )))
             }
             TokenKind::KwReal => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::Real, span)))
+                let real_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    real_node_id,
+                    AstTypeKind::Real,
+                    span,
+                )))
             }
             TokenKind::KwShortreal => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::ShortReal, span)))
+                let short_real_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    short_real_node_id,
+                    AstTypeKind::ShortReal,
+                    span,
+                )))
             }
             TokenKind::KwString => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::String, span)))
+                let string_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    string_node_id,
+                    AstTypeKind::String,
+                    span,
+                )))
             }
             TokenKind::KwVoid => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::Void, span)))
+                let void_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    void_node_id,
+                    AstTypeKind::Void,
+                    span,
+                )))
             }
             TokenKind::KwChandle => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::Chandle, span)))
+                let chandle_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    chandle_node_id,
+                    AstTypeKind::Chandle,
+                    span,
+                )))
             }
             TokenKind::KwEvent => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::Event, span)))
+                let event_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    event_node_id,
+                    AstTypeKind::Event,
+                    span,
+                )))
             }
             TokenKind::KwMailbox => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::Mailbox, span)))
+                let mailbox_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    mailbox_node_id,
+                    AstTypeKind::Mailbox,
+                    span,
+                )))
             }
             TokenKind::KwSemaphore => {
                 self.advance();
-                Ok(self.alloc_type(AstType::new(AstTypeKind::Semaphore, span)))
+                let semaphore_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    semaphore_node_id,
+                    AstTypeKind::Semaphore,
+                    span,
+                )))
             }
             TokenKind::KwGenvar => {
                 let span = self.current_span();
                 self.advance(); // 吃掉 genvar
-                Ok(self.alloc_type(AstType::new(AstTypeKind::Genvar, span)))
+                let genvar_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(
+                    genvar_node_id,
+                    AstTypeKind::Genvar,
+                    span,
+                )))
             }
             TokenKind::KwStruct => {
                 self.advance();
@@ -3595,7 +4162,8 @@ impl<'a> Parser<'a> {
 
                 let fields_slice = self.arena.alloc_slice(&fields);
                 let kind = AstTypeKind::Struct { fields: fields_slice, packed };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let struct_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(struct_node_id, kind, span)))
             }
             TokenKind::KwUnion => {
                 self.advance();
@@ -3619,7 +4187,8 @@ impl<'a> Parser<'a> {
                 let fields_slice = self.arena.alloc_slice(&fields);
                 let kind =
                     AstTypeKind::Union { fields: fields_slice, packed, tagged };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let union_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(union_node_id, kind, span)))
             }
             TokenKind::KwEnum => {
                 self.advance();
@@ -3656,18 +4225,21 @@ impl<'a> Parser<'a> {
                 let values_slice = self.arena.alloc_slice(&values);
                 let kind =
                     AstTypeKind::Enum { base_ty, values: values_slice, packed };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let enum_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(enum_node_id, kind, span)))
             }
             TokenKind::KwVirtual => {
                 self.advance();
                 let name = self.parse_identifier()?;
                 let kind = AstTypeKind::VirtualInterface { name };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let virtual_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(virtual_node_id, kind, span)))
             }
             _ => {
                 let name = self.parse_identifier()?;
                 let kind = AstTypeKind::Named { name };
-                Ok(self.alloc_type(AstType::new(kind, span)))
+                let name_node_id = self.next_node_id();
+                Ok(self.alloc_type(AstType::new(name_node_id, kind, span)))
             }
         }
     }
@@ -3717,7 +4289,9 @@ impl<'a> Parser<'a> {
 
             let right = self.parse_expr_with_precedence(prec.next())?;
 
+            let binary_op_node_id = self.next_node_id();
             left = self.alloc_expr(AstExpr::BinaryOp {
+                node_id: binary_op_node_id,
                 op,
                 left,
                 right,
@@ -3731,7 +4305,9 @@ impl<'a> Parser<'a> {
                 // 范围选取: a[3:0] → PartSelect
                 let lsb = self.parse_expression()?;
                 self.expect(TokenKind::RBrack)?;
+                let pasrt_select_node_id = self.next_node_id();
                 left = self.alloc_expr(AstExpr::PartSelect {
+                    node_id: pasrt_select_node_id,
                     array: left,
                     msb,
                     lsb,
@@ -3740,7 +4316,9 @@ impl<'a> Parser<'a> {
             } else {
                 // 单比特选取: a[3] → Index
                 self.expect(TokenKind::RBrack)?;
+                let index_node_id = self.next_node_id();
                 left = self.alloc_expr(AstExpr::Index {
+                    node_id: index_node_id,
                     array: left,
                     index: msb,
                     span: self.current_span(),
@@ -3756,7 +4334,9 @@ impl<'a> Parser<'a> {
 
         match self.current_kind() {
             TokenKind::IntegerLiteral(iv) => {
+                let literal_int_node_id = self.next_node_id();
                 let expr = AstExpr::LiteralInt {
+                    node_id: literal_int_node_id,
                     value: iv.digits,
                     width: iv.width,
                     signed: iv.signed,
@@ -3784,12 +4364,22 @@ impl<'a> Parser<'a> {
             }
             TokenKind::RealLiteral(v) => {
                 self.advance();
-                let expr = AstExpr::LiteralReal { value: v, span };
+                let literal_real_node_id = self.next_node_id();
+                let expr = AstExpr::LiteralReal {
+                    node_id: literal_real_node_id,
+                    value: v,
+                    span,
+                };
                 Ok(self.alloc_expr(expr))
             }
             TokenKind::StringLiteral(v) => {
                 self.advance();
-                let expr = AstExpr::LiteralString { value: v, span };
+                let literal_string_node_id = self.next_node_id();
+                let expr = AstExpr::LiteralString {
+                    node_id: literal_string_node_id,
+                    value: v,
+                    span,
+                };
                 Ok(self.alloc_expr(expr))
             }
             TokenKind::Identifier(sym) => {
@@ -3804,13 +4394,28 @@ impl<'a> Parser<'a> {
                         }
                     }
                     self.expect(TokenKind::RParen)?;
-                    let func = self
-                        .alloc_expr(AstExpr::Identifier { name: sym, span });
+                    let identifier_node_id = self.next_node_id();
+                    let func = self.alloc_expr(AstExpr::Identifier {
+                        node_id: identifier_node_id,
+                        name: sym,
+                        span,
+                    });
                     let args_slice = self.arena.alloc_slice(&args);
-                    let expr = AstExpr::Call { func, args: args_slice, span };
+                    let call_node_id = self.next_node_id();
+                    let expr = AstExpr::Call {
+                        node_id: call_node_id,
+                        func,
+                        args: args_slice,
+                        span,
+                    };
                     Ok(self.alloc_expr(expr))
                 } else {
-                    let expr = AstExpr::Identifier { name: sym, span };
+                    let identifier_node_id = self.next_node_id();
+                    let expr = AstExpr::Identifier {
+                        node_id: identifier_node_id,
+                        name: sym,
+                        span,
+                    };
                     Ok(self.alloc_expr(expr))
                 }
             }
@@ -3828,8 +4433,13 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::RParen)?;
                 }
                 let args_slice = self.arena.alloc_slice(&args);
-                let expr =
-                    AstExpr::SystemCall { name: sym, args: args_slice, span };
+                let systemcall_node_id = self.next_node_id();
+                let expr = AstExpr::SystemCall {
+                    node_id: systemcall_node_id,
+                    name: sym,
+                    args: args_slice,
+                    span,
+                };
                 Ok(self.alloc_expr(expr))
             }
             TokenKind::LParen => {
@@ -3846,8 +4456,13 @@ impl<'a> Parser<'a> {
                     let expr = self.parse_expression()?;
                     self.expect(TokenKind::RBrace)?; // 内层 }
                     self.expect(TokenKind::RBrace)?; // 外层 }
-                    let replicate =
-                        AstExpr::Replicate { count: first, expr, span };
+                    let replicate_node_id = self.next_node_id();
+                    let replicate = AstExpr::Replicate {
+                        node_id: replicate_node_id,
+                        count: first,
+                        expr,
+                        span,
+                    };
                     Ok(self.alloc_expr(replicate))
                 } else {
                     // 普通拼接: {a, b, c}
@@ -3860,8 +4475,12 @@ impl<'a> Parser<'a> {
                     }
                     self.expect(TokenKind::RBrace)?;
                     let elems_slice = self.arena.alloc_slice(&elems);
-                    let expr =
-                        AstExpr::Concatenate { elems: elems_slice, span };
+                    let concatenate_node_id = self.next_node_id();
+                    let expr = AstExpr::Concatenate {
+                        node_id: concatenate_node_id,
+                        elems: elems_slice,
+                        span,
+                    };
                     Ok(self.alloc_expr(expr))
                 }
             }
@@ -3869,7 +4488,9 @@ impl<'a> Parser<'a> {
                 self.advance();
                 let ty = self.parse_type()?;
                 let expr = self.parse_expression()?;
-                let expr = AstExpr::Cast { ty, expr, span };
+                let cast_node_id = self.next_node_id();
+                let expr =
+                    AstExpr::Cast { node_id: cast_node_id, ty, expr, span };
                 Ok(self.alloc_expr(expr))
             }
             _ => {

@@ -11,7 +11,9 @@
 pub mod context;
 pub mod error;
 pub mod resolver;
+pub mod visitor;
 
 pub use context::SemaContext;
 pub use error::{SemaError, SemaErrorCollector, SemaErrorKind};
 pub use resolver::TypeResolver;
+pub use visitor::SemaVisitor;

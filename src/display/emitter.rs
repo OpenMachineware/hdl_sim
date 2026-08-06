@@ -49,7 +49,10 @@ impl<'a> DiagnosticEmitter<'a> {
         }
     }
 
-    pub fn emit_lex_errors_collector(&mut self, collector: &crate::lex::LexErrorCollector) {
+    pub fn emit_lex_errors_collector(
+        &mut self,
+        collector: &crate::lex::LexErrorCollector,
+    ) {
         for error in collector.iter() {
             self.emit_lex_error(error);
         }
@@ -68,7 +71,10 @@ impl<'a> DiagnosticEmitter<'a> {
         }
     }
 
-    pub fn emit_parser_errors_collector(&mut self, collector: &crate::parser::ParserErrorCollector) {
+    pub fn emit_parser_errors_collector(
+        &mut self,
+        collector: &crate::parser::error::ParserErrorCollector,
+    ) {
         for error in collector.iter() {
             self.emit_parser_error(error);
         }
@@ -87,7 +93,10 @@ impl<'a> DiagnosticEmitter<'a> {
         }
     }
 
-    pub fn emit_sema_errors_collector(&mut self, collector: &crate::sema::SemaErrorCollector) {
+    pub fn emit_sema_errors_collector(
+        &mut self,
+        collector: &crate::sema::SemaErrorCollector,
+    ) {
         for error in collector.iter() {
             self.emit_sema_error(error);
         }
@@ -125,7 +134,10 @@ impl<'a> DiagnosticEmitter<'a> {
             eprintln!(
                 "{}",
                 crate::base::StyledString::styled(
-                    format!("Compilation failed: {} errors, {} warnings", self.error_count, self.warning_count),
+                    format!(
+                        "Compilation failed: {} errors, {} warnings",
+                        self.error_count, self.warning_count
+                    ),
                     crate::base::Style::error()
                 )
             );
@@ -133,7 +145,10 @@ impl<'a> DiagnosticEmitter<'a> {
             eprintln!(
                 "{}",
                 crate::base::StyledString::styled(
-                    format!("Compilation successful with {} warnings", self.warning_count),
+                    format!(
+                        "Compilation successful with {} warnings",
+                        self.warning_count
+                    ),
                     crate::base::Style::warning()
                 )
             );

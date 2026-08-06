@@ -1,10 +1,9 @@
 //! SystemVerilog 类型系统 AST
 //!
 //! 所有类型节点在 Arena 中分配，生命周期绑定到 'a
-//! Sema 阶段填充 type_id
 
 use crate::ast::expr::AstExpr;
-use crate::base::{Span, SymbolId, TypeId};
+use crate::base::{NodeId, Span, SymbolId, TypeId};
 
 // ============================================================================
 // AstType — 类型节点（带 type_id 槽位）
@@ -13,29 +12,20 @@ use crate::base::{Span, SymbolId, TypeId};
 /// 类型节点（在 Arena 中分配）
 #[derive(Debug, Clone)]
 pub struct AstType<'a> {
+    /// AST节点唯一全局ID，Parser创建时分配，永不修改
+    pub node_id: NodeId,
     pub kind: AstTypeKind<'a>,
     pub span: Span,
-    /// Sema 阶段填充：解析后的 TypeId
-    pub type_id: Option<TypeId>,
 }
 
 impl<'a> AstType<'a> {
-    pub fn new(kind: AstTypeKind<'a>, span: Span) -> Self {
-        AstType { kind, span, type_id: None }
+    /// NodeId必须由Parser在创建AST节点时分配，AST自身不生成ID
+    pub fn new(node_id: NodeId, kind: AstTypeKind<'a>, span: Span) -> Self {
+        AstType { node_id, kind, span }
     }
 
     pub fn span(&self) -> Span {
         self.span
-    }
-
-    /// 获取 type_id，如果尚未解析则 panic
-    pub fn type_id(&self) -> TypeId {
-        self.type_id.expect("Type not resolved")
-    }
-
-    /// 设置 type_id（Sema 阶段使用）
-    pub fn set_type_id(&mut self, id: TypeId) {
-        self.type_id = Some(id);
     }
 }
 

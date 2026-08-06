@@ -5,6 +5,7 @@
 use crate::ast::decl::AstDecl;
 use crate::ast::expr::AstExpr;
 use crate::ast::node::AstNode;
+use crate::ast::node::AstNodeKind;
 use crate::ast::stmt::AstStmt;
 use crate::ast::r#type::AstType;
 
@@ -13,10 +14,12 @@ pub trait Visitor<'ast> {
     type Output;
 
     fn visit_node(&mut self, node: &'ast AstNode) -> Self::Output {
-        match node {
-            AstNode::Decl(decl, _) => self.visit_decl(decl),
-            AstNode::Stmt(stmt, _) => self.visit_stmt(stmt),
-            AstNode::Expr(expr, _) => self.visit_expr(expr),
+        // 匹配AstNode的内部kind，而非顶层枚举（适配新的AstNode结构）
+        // node.node_id()后续可用于SemanticDB查询，当前暂不处理
+        match node.kind() {
+            AstNodeKind::Decl(decl) => self.visit_decl(decl),
+            AstNodeKind::Stmt(stmt) => self.visit_stmt(stmt),
+            AstNodeKind::Expr(expr) => self.visit_expr(expr),
         }
     }
 

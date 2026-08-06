@@ -2,7 +2,7 @@
 
 use crate::ast::literal::{IntegerBase, TimeUnit};
 use crate::ast::r#type::AstType;
-use crate::base::{Span, StringId, SymbolId};
+use crate::base::{NodeId, Span, StringId, SymbolId};
 
 /// 表达式节点（带生命周期，在 Arena 中分配）
 #[derive(Debug, Clone)]
@@ -11,6 +11,7 @@ pub enum AstExpr<'a> {
     // 字面量
     // ========================================================================
     LiteralInt {
+        node_id: NodeId,
         value: String, // digits
         width: Option<u64>,
         signed: bool,
@@ -18,14 +19,17 @@ pub enum AstExpr<'a> {
         span: Span,
     },
     LiteralReal {
+        node_id: NodeId,
         value: f64,
         span: Span,
     },
     LiteralString {
+        node_id: NodeId,
         value: StringId,
         span: Span,
     },
     LiteralTime {
+        node_id: NodeId,
         value: f64,
         unit: TimeUnit,
         span: Span,
@@ -35,10 +39,12 @@ pub enum AstExpr<'a> {
     // 标识符 / 路径
     // ========================================================================
     Identifier {
+        node_id: NodeId,
         name: SymbolId,
         span: Span,
     },
     HierarchicalPath {
+        node_id: NodeId,
         segments: &'a [SymbolId],
         span: Span,
     },
@@ -47,13 +53,14 @@ pub enum AstExpr<'a> {
     // 一元运算
     // ========================================================================
     UnaryOp {
+        node_id: NodeId,
         op: UnaryOp,
         operand: &'a AstExpr<'a>,
         span: Span,
     },
-
     // ++ --
     PostIncrement {
+        node_id: NodeId,
         operand: &'a AstExpr<'a>,
         span: Span,
     },
@@ -62,6 +69,7 @@ pub enum AstExpr<'a> {
     // 二元运算
     // ========================================================================
     BinaryOp {
+        node_id: NodeId,
         op: BinaryOp,
         left: &'a AstExpr<'a>,
         right: &'a AstExpr<'a>,
@@ -72,6 +80,7 @@ pub enum AstExpr<'a> {
     // 序列延迟: a ##1 b
     // ========================================================================
     SeqDelay {
+        node_id: NodeId,
         left: &'a AstExpr<'a>,
         delay: &'a AstExpr<'a>,
         right: &'a AstExpr<'a>,
@@ -82,6 +91,7 @@ pub enum AstExpr<'a> {
     // 条件运算 ( ? : )
     // ========================================================================
     Conditional {
+        node_id: NodeId,
         cond: &'a AstExpr<'a>,
         then_expr: &'a AstExpr<'a>,
         else_expr: &'a AstExpr<'a>,
@@ -92,22 +102,26 @@ pub enum AstExpr<'a> {
     // 成员访问 / 索引 / 切片
     // ========================================================================
     MemberAccess {
+        node_id: NodeId,
         object: &'a AstExpr<'a>,
         field: SymbolId,
         span: Span,
     },
     Index {
+        node_id: NodeId,
         array: &'a AstExpr<'a>,
         index: &'a AstExpr<'a>,
         span: Span,
     },
     Slice {
+        node_id: NodeId,
         array: &'a AstExpr<'a>,
         left: &'a AstExpr<'a>,
         right: &'a AstExpr<'a>,
         span: Span,
     },
     PartSelect {
+        node_id: NodeId,
         array: &'a AstExpr<'a>,
         msb: &'a AstExpr<'a>,
         lsb: &'a AstExpr<'a>,
@@ -118,6 +132,7 @@ pub enum AstExpr<'a> {
     // 函数 / 任务调用
     // ========================================================================
     Call {
+        node_id: NodeId,
         func: &'a AstExpr<'a>,
         args: &'a [&'a AstExpr<'a>],
         span: Span,
@@ -127,6 +142,7 @@ pub enum AstExpr<'a> {
     // 系统调用 ($display, $time, etc.)
     // ========================================================================
     SystemCall {
+        node_id: NodeId,
         name: SymbolId,
         args: &'a [&'a AstExpr<'a>],
         span: Span,
@@ -136,6 +152,7 @@ pub enum AstExpr<'a> {
     // 类型转换 ( ' )
     // ========================================================================
     Cast {
+        node_id: NodeId,
         ty: &'a AstType<'a>,
         expr: &'a AstExpr<'a>,
         span: Span,
@@ -145,10 +162,12 @@ pub enum AstExpr<'a> {
     // 连接 / 复制
     // ========================================================================
     Concatenate {
+        node_id: NodeId,
         elems: &'a [&'a AstExpr<'a>],
         span: Span,
     },
     Replicate {
+        node_id: NodeId,
         count: &'a AstExpr<'a>,
         expr: &'a AstExpr<'a>,
         span: Span,
@@ -158,6 +177,7 @@ pub enum AstExpr<'a> {
     // 流操作符 (<<, >>)
     // ========================================================================
     Stream {
+        node_id: NodeId,
         direction: StreamDirection,
         slice: &'a AstExpr<'a>,
         span: Span,
@@ -167,16 +187,19 @@ pub enum AstExpr<'a> {
     // 通配符 (inside, dist, matches)
     // ========================================================================
     Inside {
+        node_id: NodeId,
         expr: &'a AstExpr<'a>,
         set: &'a [&'a AstExpr<'a>],
         span: Span,
     },
     Dist {
+        node_id: NodeId,
         expr: &'a AstExpr<'a>,
         dist_list: &'a [AstDistItem<'a>],
         span: Span,
     },
     Matches {
+        node_id: NodeId,
         expr: &'a AstExpr<'a>,
         pattern: &'a AstExpr<'a>,
         span: Span,
@@ -186,6 +209,7 @@ pub enum AstExpr<'a> {
     // 事件表达式
     // ========================================================================
     EventExpr {
+        node_id: NodeId,
         kind: EventKind,
         expr: &'a AstExpr<'a>,
         span: Span,
@@ -195,10 +219,12 @@ pub enum AstExpr<'a> {
     // 数组字面量
     // ========================================================================
     ArrayLiteral {
+        node_id: NodeId,
         elems: &'a [&'a AstExpr<'a>],
         span: Span,
     },
     StructLiteral {
+        node_id: NodeId,
         fields: &'a [AstStructLiteralField<'a>],
         span: Span,
     },
@@ -207,11 +233,13 @@ pub enum AstExpr<'a> {
     // constraint
     // ========================================================================
     Range {
+        node_id: NodeId,
         range: &'a AstRange<'a>,
         span: Span,
     },
     // dist 里的单项: value := weight 或 value :/ weight
     DistItem {
+        node_id: NodeId,
         value: &'a AstExpr<'a>,
         weight: Option<&'a AstExpr<'a>>, // := w 有，否则 None
         span: Span,
@@ -328,6 +356,7 @@ pub enum EventKind {
 
 #[derive(Debug, Clone)]
 pub struct AstDistItem<'a> {
+    pub node_id: NodeId,
     pub expr: &'a AstExpr<'a>,
     pub weight: &'a AstExpr<'a>,
     pub span: Span,
@@ -335,6 +364,7 @@ pub struct AstDistItem<'a> {
 
 #[derive(Debug, Clone)]
 pub struct AstStructLiteralField<'a> {
+    pub node_id: NodeId,
     pub name: SymbolId,
     pub value: &'a AstExpr<'a>,
     pub span: Span,
@@ -342,6 +372,7 @@ pub struct AstStructLiteralField<'a> {
 
 #[derive(Debug, Clone)]
 pub struct AstEvent<'a> {
+    pub node_id: NodeId,
     pub edge: Option<EdgeKind>,
     pub expr: &'a AstExpr<'a>,
     pub span: Span,
@@ -357,6 +388,7 @@ pub enum EdgeKind {
 /// `[msb:lsb]` 范围，用于类型位宽声明
 #[derive(Debug, Clone)]
 pub struct AstRange<'a> {
+    pub node_id: NodeId,
     pub msb: &'a AstExpr<'a>,
     pub lsb: &'a AstExpr<'a>,
     pub span: Span,
