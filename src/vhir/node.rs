@@ -286,6 +286,20 @@ pub enum IRKind {
         ty: TypeId,
     },
 
+    // ===== 控制流跳转 =====
+    /// 控制流跳转: break/continue/return/disable
+    /// data_in: 若为 Return，则包含返回值表达式（可选空）
+    Jump {
+        kind: JumpKind,
+    },
+
+    // ===== 覆盖率交叉 =====
+    /// 覆盖率交叉: cross a, b { ... }
+    /// data_in: [] (交叉覆盖点在 HIR 阶段展开)
+    CoverCross {
+        name: SymbolId,
+    },
+
     // ===== HIR 层占位（后续扩展） =====
     /// HIR 基本块（由 HIR Pass 生成）
     HIRBasicBlock {
@@ -354,6 +368,23 @@ pub enum AssignKind {
     Release,
     /// `deassign lhs;` — remove procedural continuous assignment.
     Deassign,
+}
+
+/// 控制流跳转类型。
+/// VHIR 阶段保留语义，HIR 建 CFG 时据此产生正确的终结指令。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JumpKind {
+    /// `break;` — 跳出当前循环或 case。
+    Break,
+    /// `continue;` — 跳至当前循环的下一迭代。
+    Continue,
+    /// `return;` 或 `return expr;` — 从函数/任务返回。
+    /// 若带表达式，则作为 `Jump` 节点的 data_in[0]。
+    Return,
+    /// `disable name;` — 停止命名块或任务。
+    Disable,
+    /// `disable fork;` — 停止所有当前 fork 子进程。
+    DisableFork,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -298,12 +298,18 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                         #[allow(unused_variables)]
                         AstCoverItem::Cross {
                             name,
-                            points,
-                            bins,
-                            span,
+                            points: _,
+                            bins: _,
+                            span: _,
                             syntax_id: _,
                         } => {
-                            // 暂时跳过 cross
+                            // VHIR 保留交叉覆盖点，HIR 阶段展开
+                            let cross_node = self.pool.alloc_node(
+                                IRKind::CoverCross { name: *name },
+                                &[],
+                                &[],
+                            );
+                            item_nodes.push(cross_node);
                         }
                     }
                 }
@@ -596,15 +602,37 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
             }
 
             // ---- 跳转 / 过程控制 ----
-            // Break/Continue/Return/Disable/DisableFork: HIR 建 CFG 时再处理，
-            // VHIR 阶段用 Block 占位（保留 controlflow 入口）
-            AstStmt::Break { .. }
-            | AstStmt::Continue { .. }
-            | AstStmt::Return { .. }
-            | AstStmt::Disable { .. }
-            | AstStmt::DisableFork { .. } => {
-                self.pool.alloc_node(IRKind::Block, &[], &[])
+            // VHIR 阶段保留跳转语义；HIR 建 CFG 时据此产生终结指令。
+            AstStmt::Return { expr, .. } => {
+                let data: Vec<NodeId> = expr
+                    .map(|e| vec![self.build_expression(e)])
+                    .unwrap_or_default();
+                self.pool.alloc_node(
+                    IRKind::Jump { kind: JumpKind::Return },
+                    &[],
+                    &data,
+                )
             }
+            AstStmt::Break { .. } => self.pool.alloc_node(
+                IRKind::Jump { kind: JumpKind::Break },
+                &[],
+                &[],
+            ),
+            AstStmt::Continue { .. } => self.pool.alloc_node(
+                IRKind::Jump { kind: JumpKind::Continue },
+                &[],
+                &[],
+            ),
+            AstStmt::Disable { .. } => self.pool.alloc_node(
+                IRKind::Jump { kind: JumpKind::Disable },
+                &[],
+                &[],
+            ),
+            AstStmt::DisableFork { .. } => self.pool.alloc_node(
+                IRKind::Jump { kind: JumpKind::DisableFork },
+                &[],
+                &[],
+            ),
             AstStmt::WaitFork { .. } => {
                 // wait fork; — 阻塞直到所有 fork 子进程结束，无 data_in
                 self.pool.alloc_node(IRKind::WaitFork, &[], &[])
@@ -664,9 +692,24 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::Block, &[], &[])
             }
 
-            // ---- 断言（v1 占位）----
-            AstStmt::ImmediateAssert { .. } => {
-                self.pool.alloc_node(IRKind::Block, &[], &[])
+            // ---- 即时断言 ----
+            AstStmt::ImmediateAssert {
+                cond, then_branch, else_branch, ..
+            } => {
+                let cond_n = self.build_expression(cond);
+                let mut control = Vec::new();
+                if let Some(t) = then_branch {
+                    control.push(self.build_statement(t));
+                }
+                if let Some(e) = else_branch {
+                    control.push(self.build_statement(e));
+                }
+                // data_in: [cond]; control_in: [then_branch, else_branch]
+                self.pool.alloc_node(
+                    IRKind::ImmediateAssert { label: None },
+                    &control,
+                    &[cond_n],
+                )
             }
         }
     }
