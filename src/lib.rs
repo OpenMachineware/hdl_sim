@@ -24,12 +24,9 @@ pub use diagnostics::{
 pub use display::DiagnosticEmitter;
 pub use driver::{CompileConfig, CompileCtx, OptLevel, PipelineResult, run};
 pub use hir::{
-    AlgebraicSimplifier, BasicBlock, BasicBlockId, CFGBuilder,
-    ConditionalConstantPropagation, ConstantPropagation, CopyPropagation,
-    DeadAssignmentElimination, DeadCodeElimination, GlobalValueNumbering,
-    HIRScanner, LoopInvariantCodeMotion, OptimizationStats, Pass, PassResult,
-    PhiInfo, SSABuilder, SSAInfo, SSAValue, SSAValueId, SwitchCase, Terminator,
-    UnSSABuilder, UnSSAResult,
+    BasicBlock, BasicBlockId, CFGBuilder, Combiner, DCEPass, HIRScanner, Pass,
+    PassContext, PassResult, PhiInfo, SSABuilder, SSAInfo, SSAValue,
+    SSAValueId, SwitchCase, Terminator, UnSSABuilder, UnSSAResult,
 };
 pub use lex::{
     CharStream, LexError, LexErrorKind, LexToken, Lexer, Preprocessor, Token,

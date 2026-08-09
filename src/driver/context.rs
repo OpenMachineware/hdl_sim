@@ -7,7 +7,7 @@ use crate::base::SourceDb;
 use std::path::PathBuf;
 
 /// 优化等级（v1 占位，pipeline 暂不消费）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OptLevel {
     /// 不优化
     None,

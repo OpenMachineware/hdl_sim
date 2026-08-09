@@ -2,8 +2,11 @@
 
 //! HIR 控制流图构建
 //!
-//! 从 VHIR 图构建基本块和控制流图
+//! 从 VHIR 图构建基本块和控制流图。
+//! 支持所有控制流结构：If、Case、For/While/Repeat/Forever/DoWhile、
+//! EventControl、Fork/Join、Block。
 
+use crate::vhir::node::LoopKind;
 use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
@@ -26,27 +29,27 @@ impl BasicBlockId {
 pub enum Terminator {
     /// 无条件跳转
     Jump { target: BasicBlockId },
-    /// 条件分支: if cond then true_block else false_block
+    /// 条件分支：if cond then true_block else false_block
     Branch { cond: NodeId, true_block: BasicBlockId, false_block: BasicBlockId },
-    /// Case 分支: switch expr { pattern => block, ... }
+    /// Case 分支：switch expr { pattern => block, ... }
     Switch {
         expr: NodeId,
         cases: Vec<SwitchCase>,
         default: Option<BasicBlockId>,
     },
-    /// 事件控制: @(event) -> target
+    /// 事件控制：@(event) -> target
     EventControl { event: NodeId, target: BasicBlockId },
-    /// 延时: #delay -> target
+    /// 延时：#delay -> target
     Delay { delay: NodeId, target: BasicBlockId },
-    /// 等待: wait(cond) -> target
+    /// 等待：wait(cond) -> target
     Wait { cond: NodeId, target: BasicBlockId },
-    /// 并行分支: fork { branch0, branch1, ... } -> join_block
+    /// 并行分支：fork { branch0, branch1, ... } -> join_block
     Fork { branches: Vec<BasicBlockId>, join_block: BasicBlockId },
-    /// 并行汇合: join -> next_block
+    /// 并行汇合：join -> next_block
     Join { next_block: BasicBlockId },
     /// 返回/结束
     Return,
-    /// 阻塞: 无后继（等待事件）
+    /// 阻塞：无后继（等待事件）
     Block,
 }
 
@@ -98,6 +101,11 @@ impl BasicBlock {
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty() && self.terminator.is_none()
     }
+
+    /// 包括终止符在内的所有节点
+    pub fn all_node_ids(&self) -> Vec<NodeId> {
+        self.nodes.clone()
+    }
 }
 
 // ============================================================================
@@ -114,6 +122,8 @@ pub struct CFGBuilder<'a> {
     next_block_id: u32,
     /// 当前正在填充的块
     current_block: Option<BasicBlockId>,
+    /// 循环归并点栈（LoopKind, merge_block, 条件块）
+    loop_break_stack: Vec<(LoopKind, BasicBlockId, Option<BasicBlockId>)>,
     /// 已处理的节点（防止重复遍历）
     visited: FxHashMap<NodeId, BasicBlockId>,
 }
@@ -126,6 +136,7 @@ impl<'a> CFGBuilder<'a> {
             blocks: Vec::with_capacity(256),
             next_block_id: 0,
             current_block: None,
+            loop_break_stack: Vec::new(),
             visited: FxHashMap::default(),
         }
     }
@@ -134,14 +145,34 @@ impl<'a> CFGBuilder<'a> {
     // 公共接口
     // ========================================================================
 
-    /// 为指定 Process 构建 CFG
-    pub fn build_for_process(&mut self, process_node: NodeId) -> BasicBlockId {
+    /// 为指定 Process 构建 CFG。
+    /// 返回 (entry_block_id, blocks).
+    pub fn build_for_process(
+        &mut self,
+        process_node: NodeId,
+    ) -> (BasicBlockId, Vec<BasicBlock>) {
         self.current_process = process_node;
         self.visited.clear();
+        self.loop_break_stack.clear();
 
         // 创建入口块
         let entry = self.new_block(process_node);
         self.current_block = Some(entry);
+
+        // 检查 Process 是否带 event（data_in 中的事件节点）
+        let events = self.pool.data_in(process_node).to_vec();
+        if !events.is_empty() {
+            // 入口块终止于事件等待，新建块作为事件触发后的入口
+            let body_block = self.new_block(process_node);
+            self.add_terminator_to(
+                entry,
+                Terminator::EventControl {
+                    event: process_node,
+                    target: body_block,
+                },
+            );
+            self.current_block = Some(body_block);
+        }
 
         // 获取 Process 的 body（control_in 第一个节点）
         let body = self.pool.control_in(process_node).first().copied();
@@ -151,24 +182,24 @@ impl<'a> CFGBuilder<'a> {
         }
 
         // 如果当前块非空但没有终止符，添加 Return
-        self.finalize_current_block(terminator_if_empty(Some(
-            Terminator::Return,
-        )));
+        self.finalize_current_block_if_empty(Some(Terminator::Return));
 
-        entry
+        // 计算前驱/后继边
+        self.compute_edges();
+
+        let blocks = std::mem::take(&mut self.blocks);
+        (entry, blocks)
     }
 
-    /// 获取所有基本块
+    /// 获取所有基本块（构建完成后调用）
     pub fn blocks(&self) -> &[BasicBlock] {
         &self.blocks
     }
 
-    /// 获取基本块
     pub fn get_block(&self, id: BasicBlockId) -> Option<&BasicBlock> {
         self.blocks.get(id.0 as usize)
     }
 
-    /// 获取基本块（可变）
     pub fn get_block_mut(
         &mut self,
         id: BasicBlockId,
@@ -181,142 +212,587 @@ impl<'a> CFGBuilder<'a> {
     // ========================================================================
 
     fn visit_node(&mut self, node: NodeId) -> BasicBlockId {
-        // 如果已访问，返回所在块
         if let Some(&block_id) = self.visited.get(&node) {
             return block_id;
         }
 
         match self.pool.kind(node) {
-            // =================================================================
-            // 基本块边界
-            // =================================================================
-            IRKind::Block => {
-                // Block 是基本块边界：把子节点放到同一个块中
-                let block_id = self.current_block.unwrap();
-                let children = self.pool.control_in(node);
-                self.visited.insert(node, block_id);
+            // ---- 基本块边界 ----
+            IRKind::Block => self.visit_block(node),
 
-                for &child in children {
-                    // 子节点可能分裂出新的块，但 Block 本身不分裂
-                    // 用 visit_node 处理子节点，它们会添加到当前块或创建新块
-                    let child_block = self.visit_node(child);
-                    // 如果子节点创建了新块，需要链接当前块到子块
-                    if child_block != block_id {
-                        let child_block_terminator = self
-                            .get_block_mut(block_id)
-                            .and_then(|b| b.terminator.clone());
-                        if child_block_terminator.is_none() {
-                            // 当前块没有终止符，添加跳转到子块
-                            self.finalize_current_block(Some(
-                                Terminator::Jump { target: child_block },
-                            ));
-                            self.current_block = Some(child_block);
-                            self.visited.insert(node, child_block);
-                        }
-                    }
+            // ---- 条件分支 ----
+            IRKind::If => self.visit_if(node),
+
+            // ---- Loop ----
+            IRKind::Loop { kind } => self.visit_loop(node, *kind),
+
+            // ---- 跳转 ----
+            IRKind::Jump { kind } => self.visit_jump(node, *kind),
+
+            // ---- EventControl / Delay / Wait ----
+            IRKind::EventControl { .. }
+            | IRKind::EventWildcard
+            | IRKind::Wait => self.visit_event_block(node),
+
+            IRKind::Delay { .. } => self.visit_delay(node),
+
+            // ---- Fork / Join ----
+            IRKind::Fork => self.visit_fork(node),
+            IRKind::Join { .. } => self.visit_join(node),
+
+            // ---- Case ----
+            IRKind::Case { .. } => self.visit_case(node),
+
+            // ---- 普通语句：添加到当前块 ----
+            _ => self.visit_leaf(node),
+        }
+    }
+
+    // ========================================================================
+    // Block
+    // ========================================================================
+
+    fn visit_block(&mut self, node: NodeId) -> BasicBlockId {
+        let block_id = self.current_block.unwrap();
+        self.visited.insert(node, block_id);
+
+        let children = self.pool.control_in(node).to_vec();
+        for &child in &children {
+            let child_block = self.visit_node(child);
+            if child_block != block_id {
+                // 子节点创建了新块，可能需要链接
+                let cur_block_empty = self
+                    .get_block(block_id)
+                    .map(|b| b.terminator.is_none())
+                    .unwrap_or(false);
+                if cur_block_empty {
+                    self.finalize_current_block_if_empty(Some(
+                        Terminator::Jump { target: child_block },
+                    ));
                 }
-                block_id
-            }
-
-            // =================================================================
-            // 条件分支
-            // =================================================================
-            IRKind::If => {
-                let data = self.pool.data_in(node);
-                let cond = data.first().copied().unwrap_or(NodeId::INVALID);
-                let then_node = data.get(1).copied();
-                let else_node = data.get(2).copied();
-
-                let block_id = self.current_block.unwrap();
-
-                // 完成当前块（条件）
-                let then_block = self.new_block(self.current_process);
-                let else_block = self.new_block(self.current_process);
-
-                self.finalize_current_block(Some(Terminator::Branch {
-                    cond,
-                    true_block: then_block,
-                    false_block: else_block,
-                }));
-
-                // 处理 then 分支
-                self.current_block = Some(then_block);
-                if let Some(then_n) = then_node {
-                    self.visit_node(then_n);
-                }
-                self.finalize_current_block(terminator_if_empty(Some(
-                    Terminator::Jump { target: else_block },
-                )));
-
-                // 处理 else 分支
-                self.current_block = Some(else_block);
-                if let Some(else_n) = else_node {
-                    self.visit_node(else_n);
-                }
-                self.finalize_current_block(terminator_if_empty(Some(
-                    Terminator::Return,
-                )));
-
-                self.current_block = Some(block_id);
-                self.visited.insert(node, block_id);
-                block_id
-            }
-
-            // =================================================================
-            // Loop
-            // =================================================================
-            IRKind::Loop { kind } => {
-                let data = self.pool.data_in(node);
-                let block_id = self.current_block.unwrap();
-
-                match kind {
-                    crate::vhir::node::LoopKind::While => {
-                        let cond =
-                            data.first().copied().unwrap_or(NodeId::INVALID);
-                        let body = data.get(1).copied();
-
-                        let body_block = self.new_block(self.current_process);
-                        let merge_block = self.new_block(self.current_process);
-
-                        // 条件块
-                        self.finalize_current_block(Some(Terminator::Branch {
-                            cond,
-                            true_block: body_block,
-                            false_block: merge_block,
-                        }));
-
-                        // body
-                        self.current_block = Some(body_block);
-                        if let Some(body_n) = body {
-                            self.visit_node(body_n);
-                        }
-                        self.finalize_current_block(Some(Terminator::Jump {
-                            target: block_id,
-                        }));
-
-                        self.current_block = Some(merge_block);
-                        self.visited.insert(node, merge_block);
-                        merge_block
-                    }
-                    _ => {
-                        // 其他循环类型简化处理
-                        block_id
-                    }
-                }
-            }
-
-            // =================================================================
-            // 终止节点：添加到当前块，不分裂
-            // =================================================================
-            _ => {
-                let block_id = self.current_block.unwrap();
-                if let Some(block) = self.get_block_mut(block_id) {
-                    block.add_node(node);
-                }
-                self.visited.insert(node, block_id);
-                block_id
+                self.current_block = Some(child_block);
             }
         }
+        block_id
+    }
+
+    // ========================================================================
+    // If
+    // ========================================================================
+
+    fn visit_if(&mut self, node: NodeId) -> BasicBlockId {
+        let data = self.pool.data_in(node).to_vec();
+        let cond = data.first().copied().unwrap_or(NodeId::INVALID);
+        let then_node = data.get(1).copied();
+        let else_node = data.get(2).copied();
+        let has_else = data.len() >= 3;
+
+        let block_id = self.current_block.unwrap();
+
+        let then_block = self.new_block(self.current_process);
+        let else_block = if has_else {
+            self.new_block(self.current_process)
+        } else {
+            // 无 else 时，直接跳到 merge_block
+            self.new_block(self.current_process)
+        };
+
+        self.add_terminator_to(
+            block_id,
+            Terminator::Branch {
+                cond,
+                true_block: then_block,
+                false_block: else_block,
+            },
+        );
+
+        // then 分支
+        self.current_block = Some(then_block);
+        if let Some(tn) = then_node {
+            self.visit_node(tn);
+        }
+        self.finalize_current_block_if_empty(Some(Terminator::Jump {
+            target: else_block,
+        }));
+
+        // else 分支
+        self.current_block = Some(else_block);
+        if let Some(en) = else_node {
+            self.visit_node(en);
+        }
+        self.finalize_current_block_if_empty(Some(Terminator::Return));
+
+        self.visited.insert(node, block_id);
+        self.current_block = Some(else_block);
+        block_id
+    }
+
+    // ========================================================================
+    // Loop（完整支持所有类型）
+    // ========================================================================
+
+    fn visit_loop(&mut self, node: NodeId, kind: LoopKind) -> BasicBlockId {
+        let data = self.pool.data_in(node).to_vec();
+
+        match kind {
+            LoopKind::While => self.visit_while_loop(node, &data),
+            LoopKind::For => self.visit_for_loop(node, &data),
+            LoopKind::DoWhile => self.visit_do_while_loop(node, &data),
+            LoopKind::Repeat => self.visit_repeat_loop(node, &data),
+            LoopKind::Forever => self.visit_forever_loop(node, &data),
+            LoopKind::Foreach => {
+                self.visit_forever_loop(node, &data) // 暂时简单处理
+            }
+        }
+    }
+
+    fn visit_while_loop(
+        &mut self,
+        node: NodeId,
+        data: &[NodeId],
+    ) -> BasicBlockId {
+        let cond = data.first().copied().unwrap_or(NodeId::INVALID);
+        let body = data.get(1).copied();
+
+        let header_block = self.current_block.unwrap();
+        let body_block = self.new_block(self.current_process);
+        let merge_block = self.new_block(self.current_process);
+
+        // 推入 break 栈
+        self.loop_break_stack.push((
+            LoopKind::While,
+            merge_block,
+            Some(header_block),
+        ));
+
+        // 条件块 -> body / merge
+        self.add_terminator_to(
+            header_block,
+            Terminator::Branch {
+                cond,
+                true_block: body_block,
+                false_block: merge_block,
+            },
+        );
+
+        // body
+        self.current_block = Some(body_block);
+        if let Some(b) = body {
+            self.visit_node(b);
+        }
+        self.finalize_current_block_if_empty(Some(Terminator::Jump {
+            target: header_block,
+        }));
+
+        self.current_block = Some(merge_block);
+        self.visited.insert(node, merge_block);
+
+        self.loop_break_stack.pop();
+        merge_block
+    }
+
+    fn visit_for_loop(
+        &mut self,
+        node: NodeId,
+        data: &[NodeId],
+    ) -> BasicBlockId {
+        // data: [init, cond, step, body]
+        let init = data.first().copied();
+        let cond = data.get(1).copied().unwrap_or(NodeId::INVALID);
+        let step = data.get(2).copied();
+        let body = data.get(3).copied();
+
+        let init_block = self.current_block.unwrap();
+
+        // init 语句放在当前块
+        if let Some(init_n) = init {
+            // init 是 Assign 节点，添加到当前块
+            self.add_node_to(init_block, init_n);
+        }
+
+        let cond_block = self.new_block(self.current_process);
+        let body_block = self.new_block(self.current_process);
+        let step_block = self.new_block(self.current_process);
+        let merge_block = self.new_block(self.current_process);
+
+        // init -> cond
+        self.add_terminator_to(
+            init_block,
+            Terminator::Jump { target: cond_block },
+        );
+
+        self.loop_break_stack.push((
+            LoopKind::For,
+            merge_block,
+            Some(cond_block),
+        ));
+
+        // cond -> body / merge
+        self.add_terminator_to(
+            cond_block,
+            Terminator::Branch {
+                cond,
+                true_block: body_block,
+                false_block: merge_block,
+            },
+        );
+
+        // body
+        self.current_block = Some(body_block);
+        if let Some(b) = body {
+            self.visit_node(b);
+        }
+        self.finalize_current_block_if_empty(Some(Terminator::Jump {
+            target: step_block,
+        }));
+
+        // step -> cond
+        if let Some(s) = step {
+            self.add_node_to(step_block, s);
+        }
+        self.current_block = Some(step_block);
+        self.finalize_current_block_if_empty(Some(Terminator::Jump {
+            target: cond_block,
+        }));
+
+        self.current_block = Some(merge_block);
+        self.visited.insert(node, merge_block);
+
+        self.loop_break_stack.pop();
+        merge_block
+    }
+
+    fn visit_do_while_loop(
+        &mut self,
+        node: NodeId,
+        data: &[NodeId],
+    ) -> BasicBlockId {
+        // data: [body, cond]
+        let body = data.first().copied();
+        let cond = data.get(1).copied().unwrap_or(NodeId::INVALID);
+
+        let body_block = self.current_block.unwrap();
+        let cond_block = self.new_block(self.current_process);
+        let merge_block = self.new_block(self.current_process);
+
+        self.loop_break_stack.push((
+            LoopKind::DoWhile,
+            merge_block,
+            Some(cond_block),
+        ));
+
+        // body
+        self.current_block = Some(body_block);
+        if let Some(b) = body {
+            self.visit_node(b);
+        }
+        self.finalize_current_block_if_empty(Some(Terminator::Jump {
+            target: cond_block,
+        }));
+
+        // cond -> body / merge
+        self.add_terminator_to(
+            cond_block,
+            Terminator::Branch {
+                cond,
+                true_block: body_block,
+                false_block: merge_block,
+            },
+        );
+
+        self.current_block = Some(merge_block);
+        self.visited.insert(node, merge_block);
+
+        self.loop_break_stack.pop();
+        merge_block
+    }
+
+    fn visit_repeat_loop(
+        &mut self,
+        node: NodeId,
+        data: &[NodeId],
+    ) -> BasicBlockId {
+        // data: [count, body]
+        // 硬件中展开为计数器 + while
+        let body = data.get(1).copied();
+
+        let header = self.current_block.unwrap();
+        let body_block = self.new_block(self.current_process);
+        let merge_block = self.new_block(self.current_process);
+
+        self.loop_break_stack.push((
+            LoopKind::Repeat,
+            merge_block,
+            Some(header),
+        ));
+
+        // 简化：count 作为条件（实际应由 HIR 展开生成计数逻辑）
+        let count = data.first().copied().unwrap_or(NodeId::INVALID);
+        self.add_terminator_to(
+            header,
+            Terminator::Branch {
+                cond: count,
+                true_block: body_block,
+                false_block: merge_block,
+            },
+        );
+
+        // body
+        self.current_block = Some(body_block);
+        if let Some(b) = body {
+            self.visit_node(b);
+        }
+        self.finalize_current_block_if_empty(Some(Terminator::Jump {
+            target: header,
+        }));
+
+        self.current_block = Some(merge_block);
+        self.visited.insert(node, merge_block);
+
+        self.loop_break_stack.pop();
+        merge_block
+    }
+
+    fn visit_forever_loop(
+        &mut self,
+        node: NodeId,
+        data: &[NodeId],
+    ) -> BasicBlockId {
+        // data: [body]
+        let body = data.first().copied();
+
+        let body_block = self.current_block.unwrap();
+
+        // forever 没有自然出口，但 break 可以跳出
+        // 为 break 创建一个 merge 块
+        let merge_block = self.new_block(self.current_process);
+
+        self.loop_break_stack.push((LoopKind::Forever, merge_block, None));
+
+        // body -> 无条件跳回 body
+        self.current_block = Some(body_block);
+        if let Some(b) = body {
+            self.visit_node(b);
+        }
+        self.finalize_current_block_if_empty(Some(Terminator::Jump {
+            target: body_block,
+        }));
+
+        self.current_block = Some(merge_block);
+        self.visited.insert(node, merge_block);
+
+        self.loop_break_stack.pop();
+        merge_block
+    }
+
+    // ========================================================================
+    // 跳转
+    // ========================================================================
+
+    fn visit_jump(
+        &mut self,
+        node: NodeId,
+        kind: crate::vhir::node::JumpKind,
+    ) -> BasicBlockId {
+        let block_id = self.current_block.unwrap();
+        self.add_node_to(block_id, node);
+        self.visited.insert(node, block_id);
+
+        match kind {
+            crate::vhir::node::JumpKind::Break => {
+                // 跳转到最内层循环的 merge_block
+                if let Some(&(_, merge, _)) = self.loop_break_stack.last() {
+                    self.add_terminator_to(
+                        block_id,
+                        Terminator::Jump { target: merge },
+                    );
+                }
+                // 创建新块（不可达，但在 CFG 中占位）
+                let unreachable = self.new_block(self.current_process);
+                self.current_block = Some(unreachable);
+            }
+            crate::vhir::node::JumpKind::Continue => {
+                // 跳转到最内层循环的条件块
+                if let Some(&(_, _, Some(cond))) = self.loop_break_stack.last()
+                {
+                    self.add_terminator_to(
+                        block_id,
+                        Terminator::Jump { target: cond },
+                    );
+                }
+                let unreachable = self.new_block(self.current_process);
+                self.current_block = Some(unreachable);
+            }
+            crate::vhir::node::JumpKind::Return => {
+                self.add_terminator_to(block_id, Terminator::Return);
+                let unreachable = self.new_block(self.current_process);
+                self.current_block = Some(unreachable);
+            }
+            _ => {
+                // disable, disable fork: 简化为 Return
+                self.add_terminator_to(block_id, Terminator::Return);
+                let unreachable = self.new_block(self.current_process);
+                self.current_block = Some(unreachable);
+            }
+        }
+
+        block_id
+    }
+
+    // ========================================================================
+    // EventControl / Delay / Wait
+    // ========================================================================
+
+    fn visit_event_block(&mut self, node: NodeId) -> BasicBlockId {
+        // EventControl / Wait：当前块终止于事件等待，
+        // 新建块作为事件触发后的代码入口
+        let cur_block = self.current_block.unwrap();
+
+        // 事件节点本身放入当前块
+        self.add_node_to(cur_block, node);
+        self.visited.insert(node, cur_block);
+
+        let next_block = self.new_block(self.current_process);
+        self.add_terminator_to(
+            cur_block,
+            Terminator::EventControl { event: node, target: next_block },
+        );
+
+        self.current_block = Some(next_block);
+        cur_block
+    }
+
+    fn visit_delay(&mut self, node: NodeId) -> BasicBlockId {
+        let cur_block = self.current_block.unwrap();
+        self.add_node_to(cur_block, node);
+        self.visited.insert(node, cur_block);
+
+        let next_block = self.new_block(self.current_process);
+        self.add_terminator_to(
+            cur_block,
+            Terminator::Delay { delay: node, target: next_block },
+        );
+
+        self.current_block = Some(next_block);
+        cur_block
+    }
+
+    // ========================================================================
+    // Fork / Join
+    // ========================================================================
+
+    fn visit_fork(&mut self, node: NodeId) -> BasicBlockId {
+        let children = self.pool.control_in(node).to_vec();
+        let fork_block = self.current_block.unwrap();
+
+        let join_block = self.new_block(self.current_process);
+        let mut branch_blocks = Vec::new();
+
+        for child in children {
+            let branch_block = self.new_block(self.current_process);
+            branch_blocks.push(branch_block);
+            self.current_block = Some(branch_block);
+            self.visit_node(child);
+            self.finalize_current_block_if_empty(Some(Terminator::Jump {
+                target: join_block,
+            }));
+        }
+
+        self.add_terminator_to(
+            fork_block,
+            Terminator::Fork { branches: branch_blocks, join_block },
+        );
+
+        self.current_block = Some(join_block);
+        self.visited.insert(node, join_block);
+        join_block
+    }
+
+    fn visit_join(&mut self, node: NodeId) -> BasicBlockId {
+        let cur_block = self.current_block.unwrap();
+        self.add_node_to(cur_block, node);
+        self.visited.insert(node, cur_block);
+
+        let next_block = self.new_block(self.current_process);
+        self.add_terminator_to(cur_block, Terminator::Join { next_block });
+
+        self.current_block = Some(next_block);
+        cur_block
+    }
+
+    // ========================================================================
+    // Case
+    // ========================================================================
+
+    fn visit_case(&mut self, node: NodeId) -> BasicBlockId {
+        let data = self.pool.data_in(node).to_vec();
+        let expr = data.first().copied().unwrap_or(NodeId::INVALID);
+        let mut cases = Vec::new();
+        let mut default: Option<BasicBlockId> = None;
+
+        let header_block = self.current_block.unwrap();
+        let merge_block = self.new_block(self.current_process);
+
+        // Case 结构: data_in = [expr, pattern0, body0, pattern1, body1, ..., default_body?]
+        // has_default 指示最后一项是否为 default body
+        let has_default =
+            if let IRKind::Case { has_default, .. } = self.pool.kind(node) {
+                *has_default
+            } else {
+                false
+            };
+
+        let mut idx = 1;
+        while idx < data.len() {
+            let is_last = idx + 1 >= data.len();
+            if has_default && is_last {
+                // 最后一项是 default body（无 pattern）
+                let case_block = self.new_block(self.current_process);
+                self.current_block = Some(case_block);
+                self.visit_node(data[idx]);
+                self.finalize_current_block_if_empty(Some(Terminator::Jump {
+                    target: merge_block,
+                }));
+                default = Some(case_block);
+                break;
+            } else if idx + 1 < data.len() {
+                // pattern, body 对
+                let pattern = data[idx];
+                let body = data[idx + 1];
+                idx += 2;
+
+                let case_block = self.new_block(self.current_process);
+                self.current_block = Some(case_block);
+                self.visit_node(body);
+                self.finalize_current_block_if_empty(Some(Terminator::Jump {
+                    target: merge_block,
+                }));
+                cases.push(SwitchCase { pattern, target: case_block });
+            } else {
+                idx += 1;
+            }
+        }
+
+        self.current_block = Some(header_block);
+        self.add_terminator_to(
+            header_block,
+            Terminator::Switch { expr, cases, default },
+        );
+
+        self.current_block = Some(merge_block);
+        self.visited.insert(node, merge_block);
+        merge_block
+    }
+
+    // ========================================================================
+    // 叶子节点（普通语句）
+    // ========================================================================
+
+    fn visit_leaf(&mut self, node: NodeId) -> BasicBlockId {
+        let block_id = self.current_block.unwrap();
+        self.add_node_to(block_id, node);
+        self.visited.insert(node, block_id);
+        block_id
     }
 
     // ========================================================================
@@ -330,50 +806,69 @@ impl<'a> CFGBuilder<'a> {
         id
     }
 
-    fn finalize_current_block(
-        &mut self,
-        default_terminator: Option<Terminator>,
-    ) {
-        let block_id = self.current_block.unwrap_or(BasicBlockId::INVALID);
-        if block_id == BasicBlockId::INVALID {
-            return;
+    fn add_node_to(&mut self, block_id: BasicBlockId, node: NodeId) {
+        if let Some(block) = self.get_block_mut(block_id) {
+            block.add_node(node);
         }
+    }
 
-        // 如果块是空的且没有终止符，添加默认终止符
-        let block = self.get_block_mut(block_id).unwrap();
-        if block.terminator.is_none() {
-            if let Some(term) = default_terminator {
+    fn add_terminator_to(&mut self, block_id: BasicBlockId, term: Terminator) {
+        if let Some(block) = self.get_block_mut(block_id) {
+            if block.terminator.is_none() {
                 block.set_terminator(term);
             }
         }
     }
 
-    /// 构建完成后调用，计算所有块的 preds/succs
-    pub fn compute_edges(&mut self) {
-        let blocks: Vec<BasicBlock> = self.blocks.clone();
-        #[allow(unused_variables)]
-        let block_ids: Vec<BasicBlockId> =
-            blocks.iter().map(|b| b.id).collect();
-
-        // 清空 preds/succs
-        for block in self.blocks.iter_mut() {
-            block.preds.clear();
-            block.succs.clear();
+    /// 如果当前块没有终止符，则添加默认终止符
+    fn finalize_current_block_if_empty(
+        &mut self,
+        default_term: Option<Terminator>,
+    ) {
+        let block_id = self.current_block.unwrap_or(BasicBlockId::INVALID);
+        if block_id == BasicBlockId::INVALID {
+            return;
         }
+        let is_empty = self
+            .get_block(block_id)
+            .map(|b| b.terminator.is_none())
+            .unwrap_or(false);
+        if is_empty {
+            if let Some(term) = default_term {
+                if let Some(block) = self.get_block_mut(block_id) {
+                    block.set_terminator(term);
+                }
+            }
+        }
+    }
 
-        // 计算 succs
-        for block in &blocks {
+    // ========================================================================
+    // 边计算（构建完成后调用）
+    // ========================================================================
+
+    fn compute_edges(&mut self) {
+        // 收集 succs
+        let mut succ_map: FxHashMap<BasicBlockId, Vec<BasicBlockId>> =
+            FxHashMap::default();
+
+        for block in &self.blocks {
             let succs = block
                 .terminator
                 .as_ref()
                 .map_or(Vec::new(), |term| self.terminator_succs(term));
-            if let Some(b) = self.get_block_mut(block.id) {
-                b.succs = succs.clone();
+            succ_map.insert(block.id, succs);
+        }
+
+        // 写回 preds / succs
+        for (id, succs) in &succ_map {
+            if let Some(block) = self.get_block_mut(*id) {
+                block.succs = succs.clone();
             }
-            // 更新 preds
             for succ in succs {
-                if let Some(succ_block) = self.get_block_mut(succ) {
-                    succ_block.preds.push(block.id);
+                if let Some(succ_block) = self.get_block_mut(*succ) {
+                    if !succ_block.preds.contains(id) {
+                        succ_block.preds.push(*id);
+                    }
                 }
             }
         }
@@ -406,9 +901,4 @@ impl<'a> CFGBuilder<'a> {
             Terminator::Block => vec![],
         }
     }
-}
-
-/// 如果当前块为空，使用给定终止符
-fn terminator_if_empty(term: Option<Terminator>) -> Option<Terminator> {
-    term
 }

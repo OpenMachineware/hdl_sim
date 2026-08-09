@@ -1,8 +1,5 @@
-// src/hir/opt.rs
+//! 优化 Pass 组合模块
 
-//! HIR 优化 Pass 管理
-
-pub mod combine;
 pub mod cond_const_prop;
 pub mod const_prop;
 pub mod copy_prop;
@@ -12,60 +9,63 @@ pub mod licm;
 pub mod simplify;
 pub mod value_numbering;
 
+mod combine;
 pub use combine::Combiner;
-pub use cond_const_prop::ConditionalConstantPropagation;
-pub use const_prop::ConstantPropagation;
-pub use copy_prop::CopyPropagation;
-pub use dce::DeadCodeElimination;
-pub use dead_assign::DeadAssignmentElimination;
-pub use licm::LoopInvariantCodeMotion;
-pub use simplify::AlgebraicSimplifier;
-pub use value_numbering::GlobalValueNumbering;
 
+// 重新导出所有 Pass 类型
+pub use cond_const_prop::CondConstProp;
+pub use const_prop::ConstProp;
+pub use copy_prop::CopyProp;
+pub use dce::DCEPass;
+pub use dead_assign::DeadAssignElim;
+pub use licm::LicsPass;
+pub use simplify::SimplifyPass;
+pub use value_numbering::GVNPass;
+
+// 公共 Pass 接口
+use crate::hir::cfg::BasicBlockId;
 use crate::hir::ssa::SSAInfo;
-use crate::vhir::IRPool;
+use crate::vhir::{IRPool, NodeId};
+
+/// 优化 Pass 共享的上下文
+pub struct PassContext<'a> {
+    /// 每个基本块的节点列表
+    pub block_nodes: Vec<(BasicBlockId, Vec<NodeId>)>,
+    /// SSA 信息（某些 pass 不需要）
+    pub ssa_info: Option<&'a SSAInfo>,
+}
 
 pub trait Pass {
-    fn name(&self) -> &'static str;
-    fn run(&mut self, pool: &mut IRPool, ssa_info: &mut SSAInfo) -> PassResult;
+    fn name(&self) -> &str;
+    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult;
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct PassResult {
-    pub nodes_removed: usize,
-    pub nodes_added: usize,
-    pub edges_redirected: usize,
     pub changed: bool,
+    pub dead_nodes: usize,
+    pub simplified: usize,
+    pub propagated: usize,
+    pub detail: String,
 }
 
 impl PassResult {
     pub fn accumulate(&mut self, other: PassResult) {
-        self.nodes_removed += other.nodes_removed;
-        self.nodes_added += other.nodes_added;
-        self.edges_redirected += other.edges_redirected;
-        self.changed = self.changed || other.changed;
+        self.changed |= other.changed;
+        self.dead_nodes += other.dead_nodes;
+        self.simplified += other.simplified;
+        self.propagated += other.propagated;
+        if !other.detail.is_empty() {
+            if !self.detail.is_empty() {
+                self.detail.push_str("; ");
+            }
+            self.detail.push_str(&other.detail);
+        }
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct OptimizationStats {
-    pub total_nodes_removed: usize,
-    pub total_nodes_added: usize,
-    pub total_edges_redirected: usize,
-    pub passes_run: usize,
-}
-
-impl OptimizationStats {
-    pub fn accumulate(&mut self, result: PassResult) {
-        self.total_nodes_removed += result.nodes_removed;
-        self.total_nodes_added += result.nodes_added;
-        self.total_edges_redirected += result.edges_redirected;
-        self.passes_run += 1;
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.total_nodes_removed == 0
-            && self.total_nodes_added == 0
-            && self.total_edges_redirected == 0
+impl From<bool> for PassResult {
+    fn from(changed: bool) -> Self {
+        PassResult { changed, ..Default::default() }
     }
 }

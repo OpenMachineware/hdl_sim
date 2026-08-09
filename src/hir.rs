@@ -10,10 +10,8 @@ pub mod unssa;
 
 pub use cfg::{BasicBlock, BasicBlockId, CFGBuilder, SwitchCase, Terminator};
 pub use opt::{
-    AlgebraicSimplifier, Combiner, ConditionalConstantPropagation,
-    ConstantPropagation, CopyPropagation, DeadAssignmentElimination,
-    DeadCodeElimination, GlobalValueNumbering, LoopInvariantCodeMotion,
-    OptimizationStats, Pass, PassResult,
+    Combiner, CondConstProp, ConstProp, CopyProp, DCEPass, DeadAssignElim,
+    GVNPass, LicsPass, Pass, PassContext, PassResult, SimplifyPass,
 };
 pub use scanner::{CFGInfo, HIRScanner};
 pub use ssa::{PhiInfo, SSABuilder, SSAInfo, SSAValue, SSAValueId};

@@ -53,6 +53,9 @@ pub struct IRNode {
     pub kind: IRKind,
     pub control_in: EdgeRange,
     pub data_in: EdgeRange,
+    /// Dead node marker：optimization passes set this when a node is
+    /// no longer reachable/referenced.
+    pub is_dead: bool,
 }
 
 // ============================================================================

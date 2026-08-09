@@ -1,141 +1,100 @@
-//! 复制传播
+//! 拷贝传播
 //!
-//! 消除不必要的复制：
-//! - x = y → 所有 x 的引用替换为 y
-//! - 减少冗余的赋值
+//! x = y 之后，所有 x 的使用替换为 y
 
-use crate::hir::opt::Pass;
-use crate::hir::opt::PassResult;
-use crate::hir::ssa::{SSAInfo, SSAValueId};
+use crate::hir::opt::{Pass, PassContext, PassResult};
 use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
-pub struct CopyPropagation;
+pub struct CopyProp;
 
-impl Pass for CopyPropagation {
-    fn name(&self) -> &'static str {
+impl Pass for CopyProp {
+    fn name(&self) -> &str {
         "copy-propagation"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ssa_info: &mut SSAInfo) -> PassResult {
+    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
 
-        // 1. 收集所有复制关系
-        let copies = self.collect_copies(pool, ssa_info);
+        let mut copy_map: FxHashMap<NodeId, NodeId> = FxHashMap::default();
 
-        if copies.is_empty() {
+        // 1. 收集拷贝关系: Assign(lhs=Ref, rhs=Ref) => lhs → rhs
+        for (_bid, nodes) in &ctx.block_nodes {
+            for &node in nodes {
+                if pool.is_dead(node) {
+                    continue;
+                }
+                if let IRKind::Assign { .. } = pool.kind(node) {
+                    let data = pool.data_in(node).to_vec();
+                    if data.len() >= 2 {
+                        let lhs = data[0];
+                        let rhs = data[1];
+                        if matches!(pool.kind(lhs), IRKind::Ref { .. })
+                            && matches!(pool.kind(rhs), IRKind::Ref { .. })
+                            && lhs != rhs
+                        {
+                            copy_map.insert(lhs, rhs);
+                        }
+                    }
+                }
+            }
+        }
+
+        if copy_map.is_empty() {
             return result;
         }
 
-        // 2. 传播复制
-        let mut propagated = FxHashMap::default();
-        #[allow(unused_variables)]
-        for (from, to) in &copies {
-            // 如果 to 也是一个复制目标，链式传播
-            let target = self.resolve_copy_chain(*from, &copies);
-            propagated.insert(*from, target);
-            result.changed = true;
-        }
-
-        // 3. 更新 SSA 值
-        for value in &mut ssa_info.values {
-            if let Some(def_node) = value.def_node {
-                if let IRKind::Assign { kind: _ } = pool.kind(def_node) {
-                    let data_in = pool.data_in(def_node);
-                    if data_in.len() == 2 {
-                        let rhs = data_in[1];
-                        // 如果 rhs 是一个复制源，替换为目标
-                        #[allow(unused_variables)]
-                        if let Some(target) =
-                            self.get_copy_target(rhs, &propagated)
-                        {
-                            // 重定向 rhs 到 target
-                            result.edges_redirected += 1;
+        // 2. 计算传递闭包: a→b, b→c ⇒ a→c
+        loop {
+            let mut changed = false;
+            let keys: Vec<NodeId> = copy_map.keys().copied().collect();
+            for k in keys {
+                if let Some(&v) = copy_map.get(&k) {
+                    if let Some(&w) = copy_map.get(&v) {
+                        if copy_map.get(&k) != Some(&w) {
+                            copy_map.insert(k, w);
+                            changed = true;
                         }
                     }
                 }
             }
+            if !changed {
+                break;
+            }
+        }
+
+        // 3. 应用拷贝传播：所有 Ref 引用替换为 target
+        let mut replacements: Vec<(NodeId, usize, NodeId)> = Vec::new();
+
+        for (_bid, nodes) in &ctx.block_nodes {
+            for &node in nodes {
+                if pool.is_dead(node) {
+                    continue;
+                }
+                let data = pool.data_in(node).to_vec();
+                for (i, &child) in data.iter().enumerate() {
+                    if let Some(&target) = copy_map.get(&child) {
+                        // 不替换 assign 的 lhs
+                        if i == 0
+                            && matches!(pool.kind(node), IRKind::Assign { .. })
+                        {
+                            continue;
+                        }
+                        replacements.push((node, i, target));
+                    }
+                }
+            }
+        }
+
+        for (node, idx, target) in &replacements {
+            pool.set_data_in_at(*node, *idx, *target);
+        }
+
+        if !replacements.is_empty() {
+            result.changed = true;
+            result.propagated = replacements.len();
         }
 
         result
-    }
-}
-
-impl CopyPropagation {
-    /// 收集所有复制关系 (from -> to)
-    fn collect_copies(
-        &self,
-        pool: &IRPool,
-        ssa_info: &SSAInfo,
-    ) -> FxHashMap<SSAValueId, SSAValueId> {
-        let mut copies = FxHashMap::default();
-
-        for value in &ssa_info.values {
-            if let Some(def_node) = value.def_node {
-                if let IRKind::Assign { kind: _ } = pool.kind(def_node) {
-                    let data_in = pool.data_in(def_node);
-                    if data_in.len() == 2 {
-                        let rhs = data_in[1];
-                        // 如果 rhs 是 Ref，则是复制
-                        if let IRKind::Ref { .. } = pool.kind(rhs) {
-                            // 找到 rhs 对应的 SSA 值
-                            if let Some(rhs_value) = self
-                                .find_ssa_value_for_node(pool, ssa_info, rhs)
-                            {
-                                copies.insert(value.id, rhs_value);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        copies
-    }
-
-    /// 解析复制链
-    fn resolve_copy_chain(
-        &self,
-        value_id: SSAValueId,
-        copies: &FxHashMap<SSAValueId, SSAValueId>,
-    ) -> SSAValueId {
-        let mut current = value_id;
-        while let Some(&next) = copies.get(&current) {
-            if next == current {
-                break;
-            }
-            current = next;
-        }
-        current
-    }
-
-    /// 获取复制目标
-    fn get_copy_target(
-        &self,
-        #[allow(unused_variables)] node_id: NodeId,
-        #[allow(unused_variables)] propagated: &FxHashMap<
-            SSAValueId,
-            SSAValueId,
-        >,
-    ) -> Option<SSAValueId> {
-        // 简化实现
-        None
-    }
-
-    /// 查找节点对应的 SSA 值
-    fn find_ssa_value_for_node(
-        &self,
-        #[allow(unused_variables)] pool: &IRPool,
-        ssa_info: &SSAInfo,
-        node_id: NodeId,
-    ) -> Option<SSAValueId> {
-        for value in &ssa_info.values {
-            if let Some(def_node) = value.def_node {
-                if def_node == node_id {
-                    return Some(value.id);
-                }
-            }
-        }
-        None
     }
 }

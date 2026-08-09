@@ -12,7 +12,10 @@
 use crate::ast::node::AstNode;
 use crate::base::{DroplessArena, StringPool, SymbolPool, TypePool};
 use crate::display::DiagnosticEmitter;
-use crate::driver::context::{CompileConfig, CompileCtx};
+use crate::driver::context::{CompileConfig, CompileCtx, OptLevel};
+use crate::hir::HIRScanner;
+use crate::hir::opt::{Combiner, PassContext};
+use crate::hir::ssa::SSABuilder;
 use crate::lex::LexToken;
 use crate::parser::Parser;
 use crate::parser::error::ParserErrorCollector;
@@ -109,6 +112,13 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     };
 
     // ================================================================
+    // Phase 3.5: HIR (CFG + SSA + 优化)，条件性执行
+    // ================================================================
+    if config.opt_level != OptLevel::None {
+        run_hir_passes(&mut vhir_pool, &config);
+    }
+
+    // ================================================================
     // Phase 4: 释放 AST + sema（AST arena 整体释放）
     // ================================================================
     // 顺序：sema_ctx（解除 &mut types）→ symbols（解除 &mut strings）
@@ -127,4 +137,56 @@ pub fn run_with_config(
     config: CompileConfig,
 ) -> Result<PipelineResult, String> {
     run(CompileCtx::with_config(config))
+}
+
+/// 运行 HIR 优化流水线（CFG + SSA + 优化 + UnSSA）
+pub fn run_hir_passes(pool: &mut IRPool, config: &CompileConfig) {
+    if pool.is_empty() {
+        return;
+    }
+
+    // 1. 扫描层次结构，为每个 Process 构建 CFG
+    let mut scanner = HIRScanner::new(pool);
+    let (_hierarchy, cfg_infos) = scanner.scan();
+
+    if cfg_infos.is_empty() {
+        return;
+    }
+
+    // 2. 对每个 CFG 构建 SSA + 优化
+    let mut total_opt_result = crate::hir::opt::PassResult::default();
+
+    for cfg_info in &cfg_infos {
+        let preds_map = cfg_info.preds_map();
+
+        // 2a. 构建 block_nodes 映射（BFNs）
+        let block_nodes: Vec<_> =
+            cfg_info.blocks.iter().map(|b| (b.id, b.all_node_ids())).collect();
+
+        // 2b. 构建 SSA
+        let ssa_info = {
+            let get_nodes =
+                |bid: crate::hir::BasicBlockId| -> Option<Vec<NodeId>> {
+                    cfg_info.get_block(bid).map(|b| b.all_node_ids())
+                };
+            let mut ssa_builder = SSABuilder::new(
+                pool,
+                get_nodes,
+                cfg_info.block_count(),
+                preds_map,
+            );
+            ssa_builder.build_ssa()
+        };
+
+        // 2c. 运行优化
+        if config.opt_level > OptLevel::None {
+            let ctx = PassContext {
+                block_nodes: block_nodes.clone(),
+                ssa_info: Some(&ssa_info),
+            };
+            let mut combiner = Combiner::new();
+            let opt_result = combiner.run(pool, &ctx);
+            total_opt_result.accumulate(opt_result);
+        }
+    }
 }

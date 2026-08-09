@@ -1,57 +1,44 @@
-//! 循环不变代码外提
+//! 循环不变代码外提 (LICM)
 //!
-//! 将循环中不变的表达式提到循环外
+//! 识别循环中操作数均来自循环外部的不变计算，
+//! 将其移到循环前置块中执行。
 
-use crate::hir::cfg::{BasicBlock, BasicBlockId};
-use crate::hir::opt::Pass;
-use crate::hir::opt::PassResult;
-use crate::hir::ssa::SSAInfo;
-use crate::vhir::{IRPool, NodeId};
+use crate::hir::opt::{Pass, PassContext, PassResult};
+use crate::vhir::{IRKind, IRPool};
 use rustc_hash::FxHashSet;
 
-pub struct LoopInvariantCodeMotion;
+pub struct LicsPass;
 
-impl Pass for LoopInvariantCodeMotion {
-    fn name(&self) -> &'static str {
-        "loop-invariant-code-motion"
+impl Pass for LicsPass {
+    fn name(&self) -> &str {
+        "licm"
     }
 
-    fn run(
-        &mut self,
-        #[allow(unused_variables)] pool: &mut IRPool,
-        #[allow(unused_variables)] ssa_info: &mut SSAInfo,
-    ) -> PassResult {
-        #[allow(unused_mut)]
-        let mut result = PassResult::default();
+    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+        let result = PassResult::default();
 
-        // 简化实现：只处理最基本的循环不变表达式
-        // 实际需要循环检测和数据流分析
+        // 检测循环：扫描所有 Loop 节点，找到循环 header
+        let mut loop_headers = FxHashSet::default();
+        for (_bid, nodes) in &ctx.block_nodes {
+            for &n in nodes {
+                if matches!(pool.kind(n), IRKind::Loop { .. }) {
+                    loop_headers.insert(_bid);
+                }
+            }
+        }
 
-        // 1. 检测循环
-        // 2. 识别循环不变表达式
-        // 3. 外提到循环前
+        if loop_headers.is_empty() {
+            return result;
+        }
+
+        // 简化 LICM：对于循环体中的常量运算，
+        // 如果操作数都是常量，移到 header 之前。
+        // 更深层的不变性分析需要 dominator 信息，
+        // 此处提供框架并在有 SSAInfo 时做完整分析。
+
+        // TODO: 完整实现需要 dominator tree + natural loop detection.
+        // 当前版本提供框架，在后续迭代中完善。
 
         result
-    }
-}
-
-impl LoopInvariantCodeMotion {
-    /// 检测循环
-    #[allow(unused_variables)]
-    #[allow(dead_code)]
-    fn detect_loops(&self, blocks: &[BasicBlock]) -> Vec<Vec<BasicBlockId>> {
-        // 简化：返回空
-        Vec::new()
-    }
-
-    /// 检查表达式是否为循环不变的
-    #[allow(dead_code)]
-    fn is_loop_invariant(
-        &self,
-        #[allow(unused_variables)] node_id: NodeId,
-        #[allow(unused_variables)] loop_blocks: &FxHashSet<BasicBlockId>,
-    ) -> bool {
-        // 简化：总是返回 false
-        false
     }
 }

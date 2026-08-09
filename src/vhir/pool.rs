@@ -15,6 +15,7 @@ use crate::vhir::node::{EdgeRange, IRKind, IRNode, NodeId};
 /// VHIR 节点池
 ///
 /// 拥有所有 VHIR 节点与边。可整体 move（不绑定 Arena 生命周期）。
+#[derive(Clone)]
 pub struct IRPool {
     /// 节点表（NodeId = 下标）
     nodes: Vec<IRNode>,
@@ -25,6 +26,14 @@ pub struct IRPool {
 }
 
 impl IRPool {
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
     pub fn new() -> Self {
         IRPool {
             nodes: Vec::with_capacity(1024),
@@ -76,6 +85,7 @@ impl IRPool {
             kind,
             control_in: ctrl_range,
             data_in: data_range,
+            is_dead: false,
         });
         id
     }
@@ -162,6 +172,80 @@ impl IRPool {
     /// 遍历所有节点 ID
     pub fn iter_ids(&self) -> impl Iterator<Item = NodeId> + '_ {
         (0..self.nodes.len() as u32).map(NodeId)
+    }
+}
+
+// ============================================================================
+// 变异方法（优化 pass 使用，破坏不可变语义但便于逐步重写）
+// ============================================================================
+
+impl IRPool {
+    /// 修改单个 data 边的目标
+    pub fn set_data_in_at(&mut self, id: NodeId, idx: usize, target: NodeId) {
+        let r = self.nodes[id.0 as usize].data_in;
+        self.data_edges[(r.offset as usize) + idx] = target;
+    }
+
+    /// 修改单个 control 边的目标
+    pub fn set_control_in_at(
+        &mut self,
+        id: NodeId,
+        idx: usize,
+        target: NodeId,
+    ) {
+        let r = self.nodes[id.0 as usize].control_in;
+        self.control_edges[(r.offset as usize) + idx] = target;
+    }
+
+    /// 修改节点的 data 边数组（长度不变，仅改指向）
+    pub fn replace_all_data_in(&mut self, id: NodeId, new_targets: &[NodeId]) {
+        let r = self.nodes[id.0 as usize].data_in;
+        let start = r.offset as usize;
+        let end = start + r.len as usize;
+        assert_eq!(
+            end - start,
+            new_targets.len(),
+            "replace_all_data_in: length mismatch"
+        );
+        self.data_edges[start..end].copy_from_slice(new_targets);
+    }
+
+    /// 修改节点的 control 边数组（长度不变，仅改指向）
+    pub fn replace_all_control_in(
+        &mut self,
+        id: NodeId,
+        new_targets: &[NodeId],
+    ) {
+        let r = self.nodes[id.0 as usize].control_in;
+        let start = r.offset as usize;
+        let end = start + r.len as usize;
+        assert_eq!(
+            end - start,
+            new_targets.len(),
+            "replace_all_control_in: length mismatch"
+        );
+        self.control_edges[start..end].copy_from_slice(new_targets);
+    }
+
+    /// 用全新的边创建新节点，返回新 NodeId。
+    /// 数据边原本指向 old 的都用 new 替换
+    pub fn clone_node_with_data(
+        &mut self,
+        id: NodeId,
+        new_data: &[NodeId],
+    ) -> NodeId {
+        let ctrl = self.control_in(id).to_vec();
+        self.alloc_node(self.kind(id).clone(), &ctrl, new_data)
+    }
+
+    /// 标记节点为 dead
+    pub fn mark_dead(&mut self, id: NodeId) {
+        self.nodes[id.0 as usize].is_dead = true;
+    }
+
+    /// 检查节点是否 dead
+    pub fn is_dead(&self, id: NodeId) -> bool {
+        self.nodes[id.0 as usize].is_dead
     }
 }
 

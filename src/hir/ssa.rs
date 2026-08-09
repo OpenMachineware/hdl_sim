@@ -8,7 +8,7 @@
 //! 3. 保持 `wire` 和 `reg` 的语义差异
 
 use crate::base::{SymbolId, TypeId};
-use crate::hir::cfg::{BasicBlock, BasicBlockId};
+use crate::hir::cfg::BasicBlockId;
 use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
@@ -28,12 +28,12 @@ impl SSAValueId {
 #[derive(Debug, Clone)]
 pub struct SSAValue {
     pub id: SSAValueId,
-    pub name: SymbolId,           // 原始信号名
-    pub ty: TypeId,               // 类型
-    pub version: u32,             // 版本号 (0 = 初始, 1, 2, ...)
-    pub def_node: Option<NodeId>, // 定义该值的 VHIR 节点
-    pub is_phi: bool,             // 是否为 Phi 节点
-    pub phi_operands: Vec<(BasicBlockId, SSAValueId)>, // Phi 的操作数 (块, 值)
+    pub name: SymbolId,
+    pub ty: TypeId,
+    pub version: u32,
+    pub def_node: Option<NodeId>,
+    pub is_phi: bool,
+    pub phi_operands: Vec<(BasicBlockId, SSAValueId)>,
 }
 
 impl SSAValue {
@@ -48,104 +48,139 @@ impl SSAValue {
             phi_operands: Vec::new(),
         }
     }
-
-    pub fn is_const(&self) -> bool {
-        // 通过 def_node 判断是否为常量
-        false
-    }
 }
 
 // ============================================================================
-// SSA 上下文
+// Phi 信息
 // ============================================================================
 
-/// SSA 构建上下文
-pub struct SSABuilder<'a> {
+#[derive(Debug, Clone)]
+pub struct PhiInfo {
+    pub var: SymbolId,
+    pub ty: TypeId,
+    pub block: BasicBlockId,
+    pub value: SSAValueId,
+    /// VHIR 侧的 Phi 节点
+    pub phi_node: NodeId,
+}
+
+// ============================================================================
+// SSA 信息（构建结果）
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub struct SSAInfo {
+    pub values: Vec<SSAValue>,
+    pub phis: Vec<PhiInfo>,
+}
+
+// ============================================================================
+// SSA 构建器
+// ============================================================================
+
+pub struct SSABuilder<'a, F>
+where
+    F: Fn(BasicBlockId) -> Option<Vec<NodeId>>,
+{
     pool: &'a mut IRPool,
-    /// 基本块信息
-    blocks: Vec<BasicBlock>,
-    /// 每个变量的当前版本 (SymbolId -> SSAValueId)
-    current_versions: FxHashMap<SymbolId, SSAValueId>,
+
+    /// 获取块的节点列表
+    get_block_nodes: F,
+
+    /// 块总数
+    block_count: u32,
+
+    /// 块的前驱列表
+    preds_map: FxHashMap<BasicBlockId, Vec<BasicBlockId>>,
+
+    // ---- SSA 内部状态 ----
+    /// 每个变量的版本栈 (SymbolId -> Vec<SSAValueId>)
+    version_stacks: FxHashMap<SymbolId, Vec<SSAValueId>>,
+
     /// 所有 SSA 值
     ssa_values: Vec<SSAValue>,
+
     /// 下一个 SSA 值 ID
     next_value_id: u32,
-    /// 每个基本块入口的变量版本 (BlockId -> SymbolId -> SSAValueId)
-    #[allow(dead_code)]
-    block_entry_versions:
+
+    /// Block 出口处的变量版本 (BasicBlockId -> SymbolId -> SSAValueId)
+    block_out_versions:
         FxHashMap<BasicBlockId, FxHashMap<SymbolId, SSAValueId>>,
 }
 
-impl<'a> SSABuilder<'a> {
-    pub fn new(pool: &'a mut IRPool, blocks: Vec<BasicBlock>) -> Self {
+impl<'a, F> SSABuilder<'a, F>
+where
+    F: Fn(BasicBlockId) -> Option<Vec<NodeId>>,
+{
+    pub fn new(
+        pool: &'a mut IRPool,
+        get_block_nodes: F,
+        block_count: u32,
+        preds_map: FxHashMap<BasicBlockId, Vec<BasicBlockId>>,
+    ) -> Self {
         SSABuilder {
             pool,
-            blocks,
-            current_versions: FxHashMap::default(),
+            get_block_nodes,
+            block_count,
+            preds_map,
+            version_stacks: FxHashMap::default(),
             ssa_values: Vec::with_capacity(512),
             next_value_id: 0,
-            block_entry_versions: FxHashMap::default(),
+            block_out_versions: FxHashMap::default(),
         }
     }
 
     // ========================================================================
-    // 公共接口
+    // 公共入口
     // ========================================================================
 
     /// 构建 SSA 形式
     pub fn build_ssa(&mut self) -> SSAInfo {
-        // 1. 计算支配树 (Dominator Tree)
-        let dom_tree = self.compute_dominators();
+        // 1. 计算支配树
+        let doms = self.compute_dominators();
 
         // 2. 计算 Dominance Frontiers
-        let frontiers = self.compute_dominance_frontiers(&dom_tree);
+        let frontiers = self.compute_dominance_frontiers(&doms);
 
-        // 3. 插入 Phi 节点
-        let phis = self.insert_phi_nodes(&dom_tree, &frontiers);
+        // 3. 插入 Phi 节点（迭代至不动点）
+        let phis = self.insert_phi_nodes(&frontiers);
 
         // 4. 重命名变量
-        self.rename_variables(&dom_tree);
+        let dom_children = self.build_dom_children(&doms);
+        let entry = BasicBlockId(0);
+        self.rename_block(entry, &dom_children);
 
-        // 5. 处理 Phi 节点操作数
+        // 5. 解析 Phi 操作数
         self.resolve_phi_operands(&phis);
 
-        // 6. 构建 SSA 信息返回
-        SSAInfo {
-            values: self.ssa_values.clone(),
-            blocks: self.blocks.clone(),
-            phis,
-        }
+        SSAInfo { values: self.ssa_values.clone(), phis }
     }
 
     // ========================================================================
-    // 步骤 1: 支配树 (Dominator Tree)
+    // 步骤 1: 支配树
     // ========================================================================
 
-    fn compute_dominators(&self) -> DominatorTree {
-        // 使用经典算法: 迭代数据流
-        let n = self.blocks.len();
+    fn compute_dominators(&self) -> Vec<Option<BasicBlockId>> {
+        let n = self.block_count as usize;
         let mut doms: Vec<Option<BasicBlockId>> = vec![None; n];
-
-        // 初始: 入口块的支配者是它自己
         let entry = BasicBlockId(0);
         doms[0] = Some(entry);
 
         let mut changed = true;
         while changed {
             changed = false;
-            for (i, block) in self.blocks.iter().enumerate() {
-                if block.id == entry {
-                    continue;
-                }
-                let preds = &block.preds;
+            for i in 1..n {
+                let bid = BasicBlockId(i as u32);
+                let preds =
+                    self.preds_map.get(&bid).cloned().unwrap_or_default();
                 if preds.is_empty() {
+                    doms[i] = None;
                     continue;
                 }
-                // 取前驱的支配者交集
                 let mut new_dom = doms[preds[0].0 as usize];
                 for pred in &preds[1..] {
                     let pred_dom = doms[pred.0 as usize];
-                    new_dom = self.intersect_doms(new_dom, pred_dom, &doms);
+                    new_dom = Self::intersect(new_dom, pred_dom, &doms);
                 }
                 if doms[i] != new_dom {
                     doms[i] = new_dom;
@@ -154,24 +189,36 @@ impl<'a> SSABuilder<'a> {
             }
         }
 
-        DominatorTree { doms }
+        doms
     }
 
-    fn intersect_doms(
-        &self,
+    /// 两节点在支配树上的最近公共祖先
+    fn intersect(
         a: Option<BasicBlockId>,
         b: Option<BasicBlockId>,
-        #[allow(unused_variables)] doms: &[Option<BasicBlockId>],
+        doms: &[Option<BasicBlockId>],
     ) -> Option<BasicBlockId> {
-        if let (Some(a_id), Some(b_id)) = (a, b) {
-            if a_id == b_id {
-                return Some(a_id);
+        // 使用 doms 作为 immediate dominator，沿树向上走直到相遇
+        let (mut f1, mut f2) = (a, b);
+        // 为避免无限循环，加一个上限
+        let max_steps = doms.len();
+        let mut steps = 0;
+        while f1 != f2 && steps < max_steps {
+            match (f1, f2) {
+                (Some(id1), Some(id2)) => {
+                    let idx1 = id1.0 as usize;
+                    let idx2 = id2.0 as usize;
+                    if idx1 > idx2 {
+                        f1 = doms[idx1];
+                    } else {
+                        f2 = doms[idx2];
+                    }
+                }
+                _ => return None,
             }
-            // 简化: 直接返回 a
-            Some(a_id)
-        } else {
-            a.or(b)
+            steps += 1;
         }
+        f1
     }
 
     // ========================================================================
@@ -180,62 +227,141 @@ impl<'a> SSABuilder<'a> {
 
     fn compute_dominance_frontiers(
         &self,
-        dom_tree: &DominatorTree,
+        doms: &[Option<BasicBlockId>],
     ) -> FxHashMap<BasicBlockId, Vec<BasicBlockId>> {
-        let mut frontiers: FxHashMap<BasicBlockId, Vec<BasicBlockId>> =
+        let mut df: FxHashMap<BasicBlockId, Vec<BasicBlockId>> =
             FxHashMap::default();
 
-        // 标准算法: 对每个基本块，检查其前驱的支配者
-        for block in &self.blocks {
-            if block.preds.len() >= 2 {
-                for &pred in &block.preds {
-                    let runner = pred;
-                    while runner
-                        != dom_tree.doms[block.id.0 as usize].unwrap_or(runner)
-                    {
-                        frontiers.entry(runner).or_default().push(block.id);
-                        // 简化: 跳出循环
-                        break;
-                    }
+        // 标准 DF 算法：对于每条边 A -> B
+        for bid in 0..self.block_count {
+            let b = BasicBlockId(bid);
+            let preds = self.preds_map.get(&b).cloned().unwrap_or_default();
+            for &runner in &preds {
+                let mut runner = runner;
+                // 沿支配树向上走，直到 runner 支配 b
+                while (runner.0 as usize) < (self.block_count as usize)
+                    && !self.dominates(doms, runner, b)
+                {
+                    df.entry(runner).or_default().push(b);
+                    // 移到 runner 的直接支配者
+                    runner = match doms[runner.0 as usize] {
+                        Some(idom) => idom,
+                        None => break,
+                    };
                 }
             }
         }
 
-        frontiers
+        // 去重
+        for v in df.values_mut() {
+            v.sort_by_key(|id| id.0);
+            v.dedup();
+        }
+
+        df
+    }
+
+    fn dominates(
+        &self,
+        doms: &[Option<BasicBlockId>],
+        a: BasicBlockId,
+        b: BasicBlockId,
+    ) -> bool {
+        if a == b {
+            return true;
+        }
+        let mut cur = b;
+        loop {
+            let next = doms[cur.0 as usize];
+            match next {
+                Some(idom) => {
+                    if idom == a {
+                        return true;
+                    }
+                    if idom == cur {
+                        return false; // 入口块
+                    }
+                    cur = idom;
+                }
+                None => return false,
+            }
+        }
+    }
+
+    fn build_dom_children(
+        &self,
+        doms: &[Option<BasicBlockId>],
+    ) -> FxHashMap<BasicBlockId, Vec<BasicBlockId>> {
+        let mut children: FxHashMap<BasicBlockId, Vec<BasicBlockId>> =
+            FxHashMap::default();
+        for i in 0..self.block_count {
+            let bid = BasicBlockId(i);
+            if let Some(idom) = doms[i as usize] {
+                if idom != bid {
+                    children.entry(idom).or_default().push(bid);
+                }
+            }
+        }
+        children
     }
 
     // ========================================================================
-    // 步骤 3: 插入 Phi 节点
+    // 步骤 3: 插入 Phi 节点（迭代至不动点）
     // ========================================================================
 
     fn insert_phi_nodes(
         &mut self,
-        #[allow(unused_variables)] dom_tree: &DominatorTree,
         frontiers: &FxHashMap<BasicBlockId, Vec<BasicBlockId>>,
     ) -> Vec<PhiInfo> {
-        // 收集所有被赋值的变量
         let assigned_vars = self.collect_assigned_vars();
+        let mut phis: Vec<PhiInfo> = Vec::new();
 
-        let mut phis = Vec::new();
+        // 记录哪些块已经有某个变量的 phi
+        let mut has_phi: FxHashMap<(BasicBlockId, SymbolId), SSAValueId> =
+            FxHashMap::default();
 
-        for (var, ty) in assigned_vars {
-            let mut phi_blocks: Vec<BasicBlockId> = Vec::new();
+        // 迭代 DF+: 对每个被赋值的变量，把 phi 插入 DF+ 中的块
+        for (var, ty) in &assigned_vars {
+            let mut worklist: Vec<BasicBlockId> = Vec::new();
+            let mut in_worklist: FxHashMap<BasicBlockId, bool> =
+                FxHashMap::default();
 
-            for (&block_id, frontier) in frontiers {
-                // 如果该变量在 block 中被赋值
-                if self.is_var_assigned_in_block(var, block_id) {
-                    for &frontier_block in frontier {
-                        if !phi_blocks.contains(&frontier_block) {
-                            phi_blocks.push(frontier_block);
-                            // 在 frontier_block 开头插入 Phi 节点
-                            let phi_value =
-                                self.insert_phi_value(var, ty, frontier_block);
-                            phis.push(PhiInfo {
-                                var,
-                                ty,
-                                block: frontier_block,
-                                value: phi_value,
-                            });
+            // 初始: 所有给 var 赋值的块
+            for bid in 0..self.block_count {
+                let b = BasicBlockId(bid);
+                if self.is_var_assigned_in_block(*var, b) {
+                    if !in_worklist.contains_key(&b) {
+                        worklist.push(b);
+                        in_worklist.insert(b, true);
+                    }
+                }
+            }
+
+            while let Some(block) = worklist.pop() {
+                if let Some(df_blocks) = frontiers.get(&block) {
+                    for &df_block in df_blocks {
+                        if has_phi.contains_key(&(df_block, *var)) {
+                            continue;
+                        }
+                        // 插入 Phi
+                        let phi_value_id =
+                            self.insert_phi_value(*var, *ty, df_block);
+                        has_phi.insert((df_block, *var), phi_value_id);
+                        phis.push(PhiInfo {
+                            var: *var,
+                            ty: *ty,
+                            block: df_block,
+                            value: phi_value_id,
+                            phi_node: self.pool.alloc_node(
+                                IRKind::HIRPhi { ty: *ty },
+                                &[],
+                                &[],
+                            ),
+                        });
+                        // 把 df_block 也加入 worklist（DF+）
+                        if !in_worklist.contains_key(&df_block) {
+                            worklist.push(df_block);
+                            in_worklist.insert(df_block, true);
                         }
                     }
                 }
@@ -247,17 +373,19 @@ impl<'a> SSABuilder<'a> {
 
     fn collect_assigned_vars(&self) -> Vec<(SymbolId, TypeId)> {
         let mut vars = Vec::new();
-        // 遍历所有块，收集赋值语句的 lhs
-        for block in &self.blocks {
-            for &node_id in &block.nodes {
-                if let IRKind::Assign { kind: _, .. } = self.pool.kind(node_id)
-                {
-                    let data = self.pool.data_in(node_id);
-                    if let Some(&lhs) = data.first() {
-                        if let IRKind::Ref { symbol, ty } = self.pool.kind(lhs)
-                        {
-                            if !vars.iter().any(|(s, _)| *s == *symbol) {
-                                vars.push((*symbol, *ty));
+        for bid in 0..self.block_count {
+            let b = BasicBlockId(bid);
+            if let Some(nodes) = (self.get_block_nodes)(b) {
+                for node_id in nodes {
+                    if let IRKind::Assign { .. } = self.pool.kind(node_id) {
+                        let data = self.pool.data_in(node_id);
+                        if let Some(&lhs) = data.first() {
+                            if let IRKind::Ref { symbol, ty } =
+                                self.pool.kind(lhs)
+                            {
+                                if !vars.iter().any(|(s, _)| *s == *symbol) {
+                                    vars.push((*symbol, *ty));
+                                }
                             }
                         }
                     }
@@ -272,10 +400,9 @@ impl<'a> SSABuilder<'a> {
         var: SymbolId,
         block_id: BasicBlockId,
     ) -> bool {
-        if let Some(block) = self.get_block(block_id) {
-            for &node_id in &block.nodes {
-                if let IRKind::Assign { kind: _, .. } = self.pool.kind(node_id)
-                {
+        if let Some(nodes) = (self.get_block_nodes)(block_id) {
+            for node_id in nodes {
+                if let IRKind::Assign { .. } = self.pool.kind(node_id) {
                     let data = self.pool.data_in(node_id);
                     if let Some(&lhs) = data.first() {
                         if let IRKind::Ref { symbol, .. } = self.pool.kind(lhs)
@@ -295,213 +422,180 @@ impl<'a> SSABuilder<'a> {
         &mut self,
         var: SymbolId,
         ty: TypeId,
-        block_id: BasicBlockId,
+        _block_id: BasicBlockId,
     ) -> SSAValueId {
         let id = self.alloc_value_id();
         let mut value = SSAValue::new(var, ty, 0);
         value.is_phi = true;
         value.id = id;
         self.ssa_values.push(value);
-
-        // 在基本块开头插入 Phi 节点（作为 VHIR 节点）
-        let phi_node = self.pool.alloc_node(
-            IRKind::HIRPhi { ty },
-            &[],
-            &[], // data_in 稍后由 resolve_phi_operands 填充
-        );
-
-        // 记录 phi 节点位置
-        if let Some(block) = self.get_block_mut(block_id) {
-            block.nodes.insert(0, phi_node);
-        }
-
         id
     }
 
     // ========================================================================
-    // 步骤 4: 重命名变量 (SSA 化核心)
+    // 步骤 4: 重命名变量
     // ========================================================================
-
-    fn rename_variables(&mut self, dom_tree: &DominatorTree) {
-        // 递归遍历支配树
-        let entry = BasicBlockId(0);
-        let mut stack = Vec::new();
-        self.rename_block(entry, dom_tree, &mut stack);
-    }
 
     fn rename_block(
         &mut self,
         block_id: BasicBlockId,
-        dom_tree: &DominatorTree,
-        stack: &mut Vec<SymbolId>,
+        dom_children: &FxHashMap<BasicBlockId, Vec<BasicBlockId>>,
     ) {
-        // 先收集需要处理的节点 ID（避免同时持有 block 和 self 的可变借用）
-        let node_ids: Vec<NodeId> =
-            if let Some(block) = self.get_block(block_id) {
-                block.nodes.clone()
-            } else {
-                Vec::new()
-            };
+        // 保存版本栈的快照（只保存当前被 push 的数量）
+        let snapshot: FxHashMap<SymbolId, usize> =
+            self.version_stacks.iter().map(|(k, v)| (*k, v.len())).collect();
 
-        // 遍历节点
-        for node_id in node_ids {
-            self.rename_node(node_id);
+        // 遍历块内节点
+        if let Some(nodes) = (self.get_block_nodes)(block_id) {
+            let nodes = nodes.clone();
+            for node_id in nodes {
+                self.rename_node(node_id);
+            }
         }
 
-        // 处理支配树中的后继
-        for child in dom_tree.children(block_id) {
-            self.rename_block(child, dom_tree, stack);
+        // 记录块出口版本
+        let out_versions: FxHashMap<SymbolId, SSAValueId> =
+            self.snapshot_current_versions();
+        self.block_out_versions.insert(block_id, out_versions);
+
+        // 递归处理支配树子节点
+        if let Some(children) = dom_children.get(&block_id) {
+            let children = children.clone();
+            for child in children {
+                self.rename_block(child, dom_children);
+            }
         }
 
-        // 恢复版本
-        // 简化: 直接丢弃快照
+        // 恢复版本栈
+        for (var, len) in snapshot {
+            if let Some(stack) = self.version_stacks.get_mut(&var) {
+                stack.truncate(len);
+            }
+        }
     }
 
     fn rename_node(&mut self, node_id: NodeId) {
         let kind = self.pool.kind(node_id).clone();
         let data = self.pool.data_in(node_id).to_vec();
 
-        match kind {
-            IRKind::Assign { kind: _ } => {
-                if let Some(&lhs) = data.first() {
-                    // 获取 lhs 的 kind，提前 clone
-                    let lhs_kind = self.pool.kind(lhs).clone();
-                    if let IRKind::Ref { symbol, ty } = lhs_kind {
-                        // 创建新版本 - 直接使用 symbol 和 ty（不需要解引用）
-                        let version = self
-                            .current_versions
-                            .get(&symbol) // symbol 已经是 Copy 类型
-                            .map(|v| v.0 + 1)
-                            .unwrap_or(0);
-                        let new_id = self.alloc_value_id();
-                        let value = SSAValue::new(symbol, ty, version);
-                        // 注意：这里需要先 push 再修改，避免借用冲突
-                        self.ssa_values.push(value);
-                        if let Some(value) = self.ssa_values.last_mut() {
-                            value.id = new_id;
-                            value.def_node = Some(node_id);
-                        }
-                        self.current_versions.insert(symbol, new_id);
+        match &kind {
+            IRKind::HIRPhi { .. } => {
+                // Phi 节点在块开头，它的 lhs 是新版本
+                // 不处理 — Phi 操作数在 resolve_phi_operands 中处理
+            }
+            IRKind::Assign { .. } => {
+                // 先重命名 rhs
+                if let Some(&rhs) = data.get(1) {
+                    if let Some(replacement) = self.try_rename_ref(rhs) {
+                        self.pool.set_data_in_at(node_id, 1, replacement);
                     }
                 }
-                // 重命名 rhs
-                if let Some(&rhs) = data.get(1) {
-                    self.rename_ref_node(rhs);
+                // 再处理 lhs: 创建新版本
+                if let Some(&lhs) = data.first() {
+                    let lhs_kind = self.pool.kind(lhs).clone();
+                    if let IRKind::Ref { symbol, ty } = lhs_kind {
+                        let version = self
+                            .version_stacks
+                            .get(&symbol)
+                            .map(|v| v.len() as u32)
+                            .unwrap_or(0);
+                        let new_id = self.alloc_value_id();
+                        let mut value = SSAValue::new(symbol, ty, version);
+                        value.id = new_id;
+                        value.def_node = Some(node_id);
+                        self.ssa_values.push(value);
+                        self.version_stacks
+                            .entry(symbol)
+                            .or_default()
+                            .push(new_id);
+                    }
                 }
             }
-            #[allow(unused_variables)]
-            IRKind::Ref { symbol, .. } => {
-                self.rename_ref_node(node_id);
+            IRKind::Ref { .. } => {
+                // 块中的独立 Ref（通常在 If/Switch 条件等位置）会随
+                // 父节点遍历被处理，这里跳过
             }
             _ => {
-                for child in data {
-                    self.rename_node(child);
+                // 递归处理子节点（data_in 中嵌套的子节点）
+                for (i, &child) in data.iter().enumerate() {
+                    if matches!(self.pool.kind(child), IRKind::Ref { .. }) {
+                        if let Some(replacement) = self.try_rename_ref(child) {
+                            self.pool.set_data_in_at(node_id, i, replacement);
+                        }
+                    }
                 }
             }
         }
     }
 
-    fn rename_ref_node(&mut self, node_id: NodeId) {
+    /// 如果 node 是 Ref，返回它的当前 SSA 值替换
+    fn try_rename_ref(&self, node_id: NodeId) -> Option<NodeId> {
         if let IRKind::Ref { symbol, .. } = self.pool.kind(node_id) {
-            #[allow(unused_variables)]
-            if let Some(&value_id) = self.current_versions.get(&symbol) {
-                // 用 SSA 值替换 Ref 节点
-                // 实际实现中，可以添加一个节点属性或转换节点
-                // 这里简化：记录引用关系
+            if let Some(stack) = self.version_stacks.get(&symbol) {
+                if let Some(&ssa_id) = stack.last() {
+                    // 用最新的 SSA 值节点替换
+                    if let Some(value) = self.ssa_values.get(ssa_id.0 as usize)
+                    {
+                        return value.def_node;
+                    }
+                }
+            }
+            // 没有版本 = 未初始化值，保留原 Ref
+            None
+        } else {
+            None
+        }
+    }
+
+    fn snapshot_current_versions(&self) -> FxHashMap<SymbolId, SSAValueId> {
+        let mut m = FxHashMap::default();
+        for (sym, stack) in &self.version_stacks {
+            if let Some(&top) = stack.last() {
+                m.insert(*sym, top);
             }
         }
+        m
     }
 
     // ========================================================================
-    // 步骤 5: 解析 Phi 节点操作数
+    // 步骤 5: 解析 Phi 操作数
     // ========================================================================
 
     fn resolve_phi_operands(&mut self, phis: &[PhiInfo]) {
         for phi in phis {
-            let phi_value_id = phi.value;
-            // 对于每个前驱块，找到该变量在块末尾的版本
-            if let Some(block) = self.get_block(phi.block) {
-                let mut operands = Vec::new();
-                for &pred in &block.preds {
-                    let pred_version =
-                        self.find_var_version_at_block_end(pred, phi.var);
-                    operands.push((pred, pred_version));
-                }
-                // 更新 Phi 值的操作数
-                if let Some(value) =
-                    self.ssa_values.get_mut(phi_value_id.0 as usize)
-                {
-                    value.phi_operands = operands;
-                }
+            let mut operands = Vec::new();
+            let preds =
+                self.preds_map.get(&phi.block).cloned().unwrap_or_default();
+            for &pred in &preds {
+                let version =
+                    self.find_var_version_at_block_exit(pred, phi.var);
+                operands.push((pred, version));
+            }
+            if let Some(value) = self.ssa_values.get_mut(phi.value.0 as usize) {
+                value.phi_operands = operands;
             }
         }
     }
 
-    fn find_var_version_at_block_end(
+    fn find_var_version_at_block_exit(
         &self,
-        #[allow(unused_variables)] block_id: BasicBlockId,
+        block_id: BasicBlockId,
         var: SymbolId,
     ) -> SSAValueId {
-        // 简化：返回当前版本
-        self.current_versions.get(&var).copied().unwrap_or(SSAValueId::INVALID)
+        self.block_out_versions
+            .get(&block_id)
+            .and_then(|m| m.get(&var))
+            .copied()
+            .unwrap_or(SSAValueId::INVALID)
     }
 
     // ========================================================================
-    // 辅助方法
+    // 辅助
     // ========================================================================
-
-    fn get_block(&self, id: BasicBlockId) -> Option<&BasicBlock> {
-        self.blocks.get(id.0 as usize)
-    }
-
-    fn get_block_mut(&mut self, id: BasicBlockId) -> Option<&mut BasicBlock> {
-        self.blocks.get_mut(id.0 as usize)
-    }
 
     fn alloc_value_id(&mut self) -> SSAValueId {
         let id = SSAValueId(self.next_value_id);
         self.next_value_id += 1;
         id
     }
-}
-
-// ============================================================================
-// 支配树
-// ============================================================================
-
-struct DominatorTree {
-    doms: Vec<Option<BasicBlockId>>,
-}
-
-impl DominatorTree {
-    fn children(&self, block_id: BasicBlockId) -> Vec<BasicBlockId> {
-        let mut children = Vec::new();
-        for (i, &dom) in self.doms.iter().enumerate() {
-            if let Some(dom_id) = dom {
-                if dom_id == block_id {
-                    children.push(BasicBlockId(i as u32));
-                }
-            }
-        }
-        children
-    }
-}
-
-// ============================================================================
-// 返回信息
-// ============================================================================
-
-#[derive(Debug, Clone)]
-pub struct PhiInfo {
-    pub var: SymbolId,
-    pub ty: TypeId,
-    pub block: BasicBlockId,
-    pub value: SSAValueId,
-}
-
-#[derive(Debug, Clone)]
-pub struct SSAInfo {
-    pub values: Vec<SSAValue>,
-    pub blocks: Vec<BasicBlock>,
-    pub phis: Vec<PhiInfo>,
 }

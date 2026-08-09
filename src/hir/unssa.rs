@@ -19,17 +19,24 @@ use rustc_hash::FxHashMap;
 pub struct UnSSABuilder<'a> {
     pool: &'a mut IRPool,
     ssa_info: &'a SSAInfo,
-    /// 每个基本块的选择器值 (BlockId -> selector value)
+    /// 块总数
+    block_count: u32,
+    /// 每个基本块的选择器值 (BasicBlockId -> selector value)
     block_selectors: FxHashMap<BasicBlockId, NodeId>,
-    /// 每个 SSA 值对应的节点 ID
+    /// 每个 SSA 值映射到最终的节点 ID
     value_to_node: FxHashMap<SSAValueId, NodeId>,
 }
 
 impl<'a> UnSSABuilder<'a> {
-    pub fn new(pool: &'a mut IRPool, ssa_info: &'a SSAInfo) -> Self {
+    pub fn new(
+        pool: &'a mut IRPool,
+        ssa_info: &'a SSAInfo,
+        block_count: u32,
+    ) -> Self {
         UnSSABuilder {
             pool,
             ssa_info,
+            block_count,
             block_selectors: FxHashMap::default(),
             value_to_node: FxHashMap::default(),
         }
@@ -47,8 +54,9 @@ impl<'a> UnSSABuilder<'a> {
         self.allocate_block_selectors();
 
         // 2. 将每个 Phi 节点转换为 MUX
-        for phi in &self.ssa_info.phis {
-            let mux_node = self.convert_phi_to_mux(phi);
+        for phi in self.ssa_info.phis.clone() {
+            let mux_node = self.convert_phi_to_mux(&phi);
+            self.value_to_node.insert(phi.value, mux_node);
             result.mux_nodes.push(mux_node);
             result.phi_converted += 1;
         }
@@ -56,7 +64,7 @@ impl<'a> UnSSABuilder<'a> {
         // 3. 更新所有引用
         self.update_references();
 
-        // 4. 清理 Phi 节点（标记为已废弃）
+        // 4. 清理 Phi 节点
         self.cleanup_phi_nodes();
 
         result
@@ -67,9 +75,8 @@ impl<'a> UnSSABuilder<'a> {
     // ========================================================================
 
     fn allocate_block_selectors(&mut self) {
-        // 为每个基本块创建一个常量选择器值
-        // 实际硬件中，选择器信号由前驱块的控制信号驱动
-        for (idx, block) in self.ssa_info.blocks.iter().enumerate() {
+        for idx in 0..self.block_count {
+            let bid = BasicBlockId(idx);
             let selector = self.pool.alloc_node(
                 IRKind::Const {
                     value: ConstValue::Int(idx as u64),
@@ -78,7 +85,7 @@ impl<'a> UnSSABuilder<'a> {
                 &[],
                 &[],
             );
-            self.block_selectors.insert(block.id, selector);
+            self.block_selectors.insert(bid, selector);
         }
     }
 
@@ -89,9 +96,6 @@ impl<'a> UnSSABuilder<'a> {
     fn convert_phi_to_mux(&mut self, phi: &PhiInfo) -> NodeId {
         let mut operands = Vec::new();
 
-        // 从 ssa_info 中查找 Phi 值对应的操作数
-        // 注意：PhiInfo 只有 var, ty, block, value，没有 phi_operands
-        // 需要从 SSAValue 中获取 phi_operands
         if let Some(ssa_value) = self.ssa_info.values.get(phi.value.0 as usize)
         {
             for (block_id, value_id) in &ssa_value.phi_operands {
@@ -101,7 +105,7 @@ impl<'a> UnSSABuilder<'a> {
                         || {
                             let sel = self.pool.alloc_node(
                                 IRKind::Const {
-                                    value: ConstValue::Int(0),
+                                    value: ConstValue::Int(block_id.0 as u64),
                                     ty: TypeId::INVALID,
                                 },
                                 &[],
@@ -115,7 +119,6 @@ impl<'a> UnSSABuilder<'a> {
             }
         }
 
-        // 如果 operands 为空，返回默认值
         if operands.is_empty() {
             return self.pool.alloc_node(
                 IRKind::Const {
@@ -127,24 +130,18 @@ impl<'a> UnSSABuilder<'a> {
             );
         }
 
-        // 构建 MUX 树
         self.build_mux_tree(phi.ty, operands)
     }
 
     /// 构建 MUX 树
-    ///
-    /// 将 (selector, value) 对列表转换为 MUX 树：
-    ///   mux(sel1, val1, mux(sel2, val2, mux(sel3, val3, default)))
     fn build_mux_tree(
         &mut self,
         ty: TypeId,
         mut operands: Vec<(NodeId, NodeId)>,
     ) -> NodeId {
-        // 去重：如果多个操作数有相同的值，可以简化
         self.deduplicate_operands(&mut operands);
 
         if operands.is_empty() {
-            // 无操作数，返回一个默认值
             return self.pool.alloc_node(
                 IRKind::Const { value: ConstValue::Undefined, ty },
                 &[],
@@ -153,11 +150,9 @@ impl<'a> UnSSABuilder<'a> {
         }
 
         if operands.len() == 1 {
-            // 只有一个操作数，直接返回
             return operands[0].1;
         }
 
-        // 递归构建 MUX 树
         let mut current = operands.last().unwrap().1;
         for (sel, val) in operands.iter().rev().skip(1) {
             let mux = self.pool.alloc_node(
@@ -171,26 +166,18 @@ impl<'a> UnSSABuilder<'a> {
         current
     }
 
-    /// 去重操作数
     fn deduplicate_operands(&self, operands: &mut Vec<(NodeId, NodeId)>) {
-        // 如果多个操作数有相同的值，保留第一个，移除后面的
         let mut seen = FxHashMap::default();
         let mut to_remove = Vec::new();
 
-        #[allow(unused_variables)]
-        for (idx, (sel, val)) in operands.iter().enumerate() {
-            #[allow(unused_variables)]
-            if let Some(&first_idx) = seen.get(val) {
-                // 相同的值，移除当前操作数
+        for (idx, (_sel, val)) in operands.iter().enumerate() {
+            if let Some(&_first_idx) = seen.get(val) {
                 to_remove.push(idx);
-                // 将选择器合并到第一个
-                // 简化：直接移除
             } else {
                 seen.insert(*val, idx);
             }
         }
 
-        // 从后往前移除
         for &idx in to_remove.iter().rev() {
             operands.remove(idx);
         }
@@ -202,31 +189,25 @@ impl<'a> UnSSABuilder<'a> {
 
     fn update_references(&mut self) {
         // 遍历所有节点，替换 Phi 值引用为 MUX 节点
-        for (node_id, _) in self.pool.iter() {
-            // 检查节点的 data_in 中是否有 Phi 值引用
-            let data = self.pool.data_in(node_id).to_vec();
-            let mut new_data = Vec::new();
+        let mut replacements: Vec<(NodeId, usize, NodeId)> = Vec::new();
 
-            for child_id in data {
-                // 检查 child_id 是否对应一个 Phi 值
-                if let Some(value_id) = self.find_ssa_value_for_node(child_id) {
+        for (node_id, _) in self.pool.iter() {
+            let data = self.pool.data_in(node_id).to_vec();
+            for (i, child) in data.iter().enumerate() {
+                if let Some(value_id) = self.find_ssa_value_for_node(*child) {
                     if let Some(&mux_node) = self.value_to_node.get(&value_id) {
-                        // 替换为 MUX 节点
-                        new_data.push(mux_node);
-                        continue;
+                        replacements.push((node_id, i, mux_node));
                     }
                 }
-                new_data.push(child_id);
             }
+        }
 
-            // 更新 data_in（需要 IRPool 支持）
-            // 简化：不实际更新
+        for (node_id, idx, target) in replacements {
+            self.pool.set_data_in_at(node_id, idx, target);
         }
     }
 
-    /// 查找节点对应的 SSA 值
     fn find_ssa_value_for_node(&self, node_id: NodeId) -> Option<SSAValueId> {
-        // 通过节点 ID 查找 SSA 值
         for value in &self.ssa_info.values {
             if let Some(def_node) = value.def_node {
                 if def_node == node_id {
@@ -242,12 +223,8 @@ impl<'a> UnSSABuilder<'a> {
     // ========================================================================
 
     fn cleanup_phi_nodes(&mut self) {
-        // 将 Phi 节点标记为已废弃
-        #[allow(unused_variables)]
         for phi in &self.ssa_info.phis {
-            // 找到 Phi 节点对应的 VHIR 节点
-            // 简化：标记为 Block 节点（空操作）
-            // 实际可以移除
+            self.pool.mark_dead(phi.phi_node);
         }
     }
 
@@ -255,25 +232,17 @@ impl<'a> UnSSABuilder<'a> {
     // 辅助方法
     // ========================================================================
 
-    /// 获取 SSA 值对应的节点
     fn get_value_node(&mut self, value_id: SSAValueId) -> NodeId {
-        // 如果已经缓存，直接返回
         if let Some(&node) = self.value_to_node.get(&value_id) {
             return node;
         }
 
-        // 查找 SSA 值
-        let value = self.ssa_info.values.get(value_id.0 as usize);
-
-        if let Some(value) = value {
+        if let Some(value) = self.ssa_info.values.get(value_id.0 as usize) {
             if let Some(def_node) = value.def_node {
-                // 如果定义节点是 Phi，需要递归处理
-                // 这里简化：直接返回定义节点
                 return def_node;
             }
         }
 
-        // 默认返回一个未定义的常量
         self.pool.alloc_node(
             IRKind::Const { value: ConstValue::Undefined, ty: TypeId::INVALID },
             &[],
@@ -288,22 +257,6 @@ impl<'a> UnSSABuilder<'a> {
 
 #[derive(Debug, Clone, Default)]
 pub struct UnSSAResult {
-    /// 转换的 Phi 节点数量
     pub phi_converted: usize,
-    /// 新生成的 MUX 节点
     pub mux_nodes: Vec<NodeId>,
-}
-
-// ============================================================================
-// 测试
-// ============================================================================
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_unssa_builder() {
-        // TODO: 添加测试
-    }
 }

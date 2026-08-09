@@ -1,127 +1,92 @@
-//! 死代码消除
+//! Dead Code Elimination
 //!
-//! 移除没有使用的赋值和 Phi 节点
+//! 从根集出发标记可达节点，清除不可达节点。
 
-use crate::hir::opt::Pass;
-use crate::hir::opt::PassResult;
-use crate::hir::ssa::{SSAInfo, SSAValueId};
+use crate::hir::opt::{Pass, PassContext, PassResult};
 use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashSet;
 
-pub struct DeadCodeElimination;
+pub struct DCEPass;
 
-impl Pass for DeadCodeElimination {
-    fn name(&self) -> &'static str {
+impl Pass for DCEPass {
+    fn name(&self) -> &str {
         "dead-code-elimination"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ssa_info: &mut SSAInfo) -> PassResult {
+    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
+        let mut used = FxHashSet::default();
 
-        // 1. 标记所有使用的 SSA 值
-        let used_values = self.mark_used_values(pool, ssa_info);
+        // 收集所有节点
+        let mut all_nodes = Vec::new();
+        for (_, nodes) in &ctx.block_nodes {
+            for &n in nodes {
+                all_nodes.push(n);
+            }
+        }
 
-        // 2. 移除未使用的 Phi 节点
-        let phi_nodes_to_remove =
-            self.find_dead_phi_nodes(ssa_info, &used_values);
+        // 根集: 有副作用的节点
+        let mut roots = Vec::new();
+        for &n in &all_nodes {
+            if pool.is_dead(n) {
+                continue;
+            }
+            let kind = pool.kind(n);
+            if is_side_effectful(kind) {
+                roots.push(n);
+            }
+        }
 
-        // 3. 移除未使用的赋值
-        let assign_nodes_to_remove =
-            self.find_dead_assignments(pool, ssa_info, &used_values);
+        // BFS 标记可达
+        for root in roots {
+            mark_reachable(pool, root, &mut used);
+        }
 
-        // 4. 更新 SSA 信息
-        result.nodes_removed =
-            phi_nodes_to_remove.len() + assign_nodes_to_remove.len();
-        result.changed = result.nodes_removed > 0;
+        // 标记不可达节点
+        for &n in &all_nodes {
+            if !used.contains(&n) && !pool.is_dead(n) {
+                pool.mark_dead(n);
+                result.dead_nodes += 1;
+            }
+        }
 
-        // 简化：标记删除，实际移除需要 IRPool 支持
-        // 这里只记录统计
-
+        result.changed = result.dead_nodes > 0;
         result
     }
 }
 
-impl DeadCodeElimination {
-    /// 标记所有被使用的 SSA 值
-    fn mark_used_values(
-        &self,
-        pool: &IRPool,
-        #[allow(unused_variables)] ssa_info: &SSAInfo,
-    ) -> FxHashSet<SSAValueId> {
-        #[allow(unused_mut)]
-        let mut used = FxHashSet::default();
+fn is_side_effectful(kind: &IRKind) -> bool {
+    matches!(
+        kind,
+        IRKind::Assign { .. }
+            | IRKind::Jump { .. }
+            | IRKind::If
+            | IRKind::Loop { .. }
+            | IRKind::Case { .. }
+            | IRKind::EventControl { .. }
+            | IRKind::EventWildcard
+            | IRKind::Wait
+            | IRKind::Delay { .. }
+            | IRKind::Fork
+            | IRKind::Join { .. }
+            | IRKind::Block
+            | IRKind::HIRPhi { .. }
+            | IRKind::Function { .. }
+            | IRKind::Param { .. }
+            | IRKind::Connection { .. }
+    )
+}
 
-        // 遍历所有节点，检查引用的 SSA 值
-        #[allow(unused_variables)]
-        for (node_id, _) in pool.iter() {
-            // 如果是 Ref 节点，标记对应的 SSA 值
+fn mark_reachable(pool: &IRPool, node: NodeId, used: &mut FxHashSet<NodeId>) {
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if !used.insert(n) || pool.is_dead(n) {
+            continue;
         }
-
-        used
-    }
-
-    /// 查找死的 Phi 节点
-    fn find_dead_phi_nodes(
-        &self,
-        ssa_info: &SSAInfo,
-        used_values: &FxHashSet<SSAValueId>,
-    ) -> Vec<SSAValueId> {
-        let mut dead = Vec::new();
-
-        for value in &ssa_info.values {
-            if value.is_phi && !used_values.contains(&value.id) {
-                dead.push(value.id);
+        for child in pool.data_in(n).iter().chain(pool.control_in(n).iter()) {
+            if !used.contains(child) {
+                stack.push(*child);
             }
         }
-
-        dead
-    }
-
-    /// 查找死的赋值
-    fn find_dead_assignments(
-        &self,
-        pool: &IRPool,
-        ssa_info: &SSAInfo,
-        used_values: &FxHashSet<SSAValueId>,
-    ) -> Vec<NodeId> {
-        let mut dead = Vec::new();
-
-        for (node_id, node) in pool.iter() {
-            if let IRKind::Assign { kind: _ } = &node.kind {
-                // 检查赋值的结果是否被使用
-                // 简化: 如果没被使用，标记为死代码
-                let is_used = self.is_assignment_used(
-                    pool,
-                    ssa_info,
-                    node_id,
-                    used_values,
-                );
-                if !is_used {
-                    dead.push(node_id);
-                }
-            }
-        }
-
-        dead
-    }
-
-    /// 检查赋值是否被使用
-    fn is_assignment_used(
-        &self,
-        #[allow(unused_variables)] pool: &IRPool,
-        ssa_info: &SSAInfo,
-        assign_node_id: NodeId,
-        used_values: &FxHashSet<SSAValueId>,
-    ) -> bool {
-        // 找到这个赋值对应的 SSA 值
-        for value in &ssa_info.values {
-            if let Some(def_node) = value.def_node {
-                if def_node == assign_node_id {
-                    // 如果这个值被使用，返回 true
-                    return used_values.contains(&value.id);
-                }
-            }
-        }
-        false
     }
 }
