@@ -114,7 +114,6 @@ endmodule
 }
 
 #[test]
-#[ignore = "parser gap: assert property 语法不完全支持"]
 fn concurrent_assert() {
     let out = vhir_check(
         r#"

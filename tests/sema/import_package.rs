@@ -67,7 +67,6 @@ endmodule
 // ── import 通配符 ─────────────────────────────────────
 
 #[test]
-#[ignore = "parser gap: import 关键字暂未实现"]
 fn import_wildcard_from_package() {
     let out = sema_check(
         r#"
@@ -84,7 +83,6 @@ endmodule
 }
 
 #[test]
-#[ignore = "parser gap: import 关键字暂未实现"]
 fn import_specific_name() {
     let out = sema_check(
         r#"
@@ -104,7 +102,6 @@ endmodule
 // ── 多个 import ───────────────────────────────────────
 
 #[test]
-#[ignore = "parser gap: import 关键字暂未实现"]
 fn multiple_imports() {
     let out = sema_check(
         r#"
@@ -128,7 +125,6 @@ endmodule
 // ── 负例 ──────────────────────────────────────────────
 
 #[test]
-#[ignore = "parser gap: import 关键字暂未实现"]
 fn import_nonexistent_package() {
     let out = sema_check(
         r#"

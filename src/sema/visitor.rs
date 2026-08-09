@@ -515,8 +515,17 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     self.visit_expr(conn.expr);
                 }
             }
-            AstDecl::Import { .. } => {
-                // 包 import：仅符号注册，后续 Sema 处理名字空间，这里先跳过
+            AstDecl::Import { syntax_id, pkg, target: _, span } => {
+                // 验证被导入的包是否存在
+                if !self.ctx.defined_design_units.contains_key(pkg) {
+                    let err = SemaError::new(
+                        *syntax_id,
+                        SemaErrorKind::ModuleNotFound { name: *pkg },
+                        *span,
+                    );
+                    self.ctx.errors.push(err);
+                }
+                // TODO: 解析导入的类型并注册到当前作用域
             }
             _ => {}
         }
@@ -592,7 +601,9 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 self.pop_scope();
             }
             AstStmt::Always { event, body, .. } => {
-                self.visit_event(event);
+                if let Some(event) = event {
+                    self.visit_event(event);
+                }
                 self.visit_stmt(body);
             }
             AstStmt::Initial { body, .. } => self.visit_stmt(body),

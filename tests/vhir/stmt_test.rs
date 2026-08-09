@@ -28,7 +28,6 @@ endmodule
 }
 
 #[test]
-#[ignore = "parser gap: parse_expression 贪心消费 <= 为比较运算符，stmt 层永远不会解析 NonblockingAssign"]
 fn nonblocking_assign() {
     let out = vhir_check(
         r#"
@@ -204,7 +203,6 @@ endmodule
 }
 
 #[test]
-#[ignore = "parser gap: forever 关键字暂未实现"]
 fn forever_loop() {
     let out = vhir_check(
         r#"

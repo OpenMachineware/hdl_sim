@@ -172,7 +172,6 @@ fn test_wait_fork() {
 }
 
 #[test]
-#[ignore = "parser gap: wait_order 的参数列表解析待确认"]
 fn test_wait_order() {
     let src = r#"
     module m;

@@ -24,7 +24,9 @@ pub struct Parser<'a, 's> {
     next: Option<Token>,
     eof: bool,
     errors: ParserErrorCollector,
-    next_syntax_id: u32, // 全局AST节点ID计数器
+    next_syntax_id: u32,
+    /// 额外前瞻缓冲（支持2级lookahead）
+    lookahead: Option<Token>,
 }
 
 impl<'a, 's> Parser<'a, 's> {
@@ -36,10 +38,11 @@ impl<'a, 's> Parser<'a, 's> {
                 TokenKind::Eof,
                 Span::new(crate::base::FileId::INVALID, 0, 0),
             ),
-            next: None, // 初始化为 None
+            next: None,
             eof: false,
             errors: ParserErrorCollector::new(),
             next_syntax_id: 0,
+            lookahead: None,
         };
         parser.fill_next(); // 先预读第一个 next
         parser.advance(); // next → current，再预读下一个 next
@@ -79,6 +82,11 @@ impl<'a, 's> Parser<'a, 's> {
     // ========================================================================
 
     fn fill_next(&mut self) {
+        // 优先使用前瞻缓冲中的 token
+        if let Some(token) = self.lookahead.take() {
+            self.next = Some(token);
+            return;
+        }
         let db = self.db();
         match self.lex.next_token_drive(|path| db.find_by_path(path)) {
             Some(Ok(token)) => {
@@ -282,6 +290,8 @@ impl<'a, 's> Parser<'a, 's> {
                 while !self.is(TokenKind::RParen) && !self.eof {
                     // 跳过可选的 'parameter' 关键字
                     self.eat(TokenKind::KwParameter);
+                    // 跳过可选的参数类型（如 int, logic, bit）
+                    self.is_type_keyword().then(|| self.advance());
                     // 也支持 #(.W(8)) 这种位置参数形式
                     if self.is(TokenKind::Dot) {
                         // #(.W(8)) 形式：吃掉 .W(8)
@@ -292,7 +302,7 @@ impl<'a, 's> Parser<'a, 's> {
                         self.expect(TokenKind::RParen)?;
                         ps.push((pname, Some(pexpr)));
                     } else {
-                        // #(parameter W = 8) 形式
+                        // #(parameter W = 8) 或 #(parameter int W = 8) 形式
                         let pname = self.parse_identifier()?;
                         let init = if self.eat(TokenKind::OpAssign) {
                             Some(self.parse_expression()?)
@@ -440,13 +450,27 @@ impl<'a, 's> Parser<'a, 's> {
                 TokenKind::Identifier(sym) => {
                     if matches!(
                         self.peek_kind(),
-                        Some(TokenKind::Identifier(_))
-                            | Some(TokenKind::Hash)
-                            | Some(TokenKind::LParen)
+                        Some(TokenKind::Hash) | Some(TokenKind::LParen)
                     ) {
                         self.advance();
                         items.push(self.parse_module_instantiation(sym)?);
                         continue;
+                    }
+                    if matches!(
+                        self.peek_kind(),
+                        Some(TokenKind::Identifier(_))
+                    ) {
+                        // ident ident — 可能是 type var; 或 module inst ();
+                        // 用 2 级前瞻区分：如果 ident 后面紧接 ( ，则为实例化
+                        if matches!(
+                            self.peek_kind_2(),
+                            Some(TokenKind::LParen) | Some(TokenKind::Hash)
+                        ) {
+                            self.advance();
+                            items.push(self.parse_module_instantiation(sym)?);
+                            continue;
+                        }
+                        // 否则走通用声明/语句逻辑
                     }
                     // 不是实例化 → 走通用逻辑
                     if let Some(decl) = self.parse_declaration_opt()? {
@@ -537,18 +561,30 @@ impl<'a, 's> Parser<'a, 's> {
         self.expect(TokenKind::LParen)?;
         let mut conns = Vec::new();
         if !self.is(TokenKind::RParen) {
+            let is_named = self.is(TokenKind::Dot);
             loop {
-                self.expect(TokenKind::Dot)?;
-                let port = self.parse_identifier()?;
-                self.expect(TokenKind::LParen)?;
-                let expr = self.parse_expression()?;
-                self.expect(TokenKind::RParen)?;
-                conns.push(AstPortConnection {
-                    syntax_id: self.next_syntax_id(),
-                    port,
-                    expr,
-                    span: self.current_span(),
-                });
+                if is_named {
+                    self.expect(TokenKind::Dot)?;
+                    let port = self.parse_identifier()?;
+                    self.expect(TokenKind::LParen)?;
+                    let expr = self.parse_expression()?;
+                    self.expect(TokenKind::RParen)?;
+                    conns.push(AstPortConnection {
+                        syntax_id: self.next_syntax_id(),
+                        port,
+                        expr,
+                        span: self.current_span(),
+                    });
+                } else {
+                    // 位置连接：按顺序连接端口表达式
+                    let expr = self.parse_expression()?;
+                    conns.push(AstPortConnection {
+                        syntax_id: self.next_syntax_id(),
+                        port: SymbolId::INVALID,
+                        expr,
+                        span: self.current_span(),
+                    });
+                }
                 if !self.eat(TokenKind::Comma) {
                     break;
                 }
@@ -764,6 +800,8 @@ impl<'a, 's> Parser<'a, 's> {
                 while !self.is(TokenKind::RParen) && !self.eof {
                     // 跳过可选的 'parameter' 关键字
                     self.eat(TokenKind::KwParameter);
+                    // 跳过可选的参数类型（如 int, logic, bit）
+                    self.is_type_keyword().then(|| self.advance());
                     // 也支持 #(.W(8)) 这种位置参数形式
                     if self.is(TokenKind::Dot) {
                         // #(.W(8)) 形式：吃掉 .W(8)
@@ -774,7 +812,7 @@ impl<'a, 's> Parser<'a, 's> {
                         self.expect(TokenKind::RParen)?;
                         ps.push((pname, Some(pexpr)));
                     } else {
-                        // #(parameter W = 8) 形式
+                        // #(parameter W = 8) 或 #(parameter int W = 8) 形式
                         let pname = self.parse_identifier()?;
                         let init = if self.eat(TokenKind::OpAssign) {
                             Some(self.parse_expression()?)
@@ -793,7 +831,7 @@ impl<'a, 's> Parser<'a, 's> {
                 &[]
             };
 
-        let ports = if self.eat(TokenKind::LParen) {
+        let ports = if self.is(TokenKind::LParen) {
             self.parse_port_list()?
         } else {
             &[]
@@ -1570,6 +1608,10 @@ impl<'a, 's> Parser<'a, 's> {
         &mut self,
     ) -> Result<&'a [AstGenItem<'a>], ParserError> {
         if self.eat(TokenKind::KwBegin) {
+            // 可选标签: begin : label_name
+            if self.eat(TokenKind::Colon) {
+                self.parse_identifier()?;
+            }
             let mut body_items = Vec::new();
             while !self.is(TokenKind::KwEnd) && !self.eof {
                 if let Some(decl) = self.parse_declaration_opt()? {
@@ -1685,6 +1727,22 @@ impl<'a, 's> Parser<'a, 's> {
                 self.parse_var_decl(span).map(Some)
             }
             TokenKind::KwLet => self.parse_let(span).map(Some),
+            TokenKind::Identifier(type_name) => {
+                if matches!(self.peek_kind(), Some(TokenKind::Colon)) {
+                    // Labeled item: a_ok: assert property (...);
+                    self.advance(); // consume identifier
+                    self.advance(); // consume colon
+                    self.parse_declaration_opt()
+                } else if matches!(
+                    self.peek_kind(),
+                    Some(TokenKind::Identifier(_))
+                ) {
+                    self.parse_var_decl_with_user_type(span, type_name)
+                        .map(Some)
+                } else {
+                    Ok(None)
+                }
+            }
             _ => Ok(None),
         }
     }
@@ -3055,6 +3113,49 @@ impl<'a, 's> Parser<'a, 's> {
         Ok(self.alloc_decl(decl))
     }
 
+    /// 解析用户自定义类型变量声明：type_name var_name [, ...];
+    fn parse_var_decl_with_user_type(
+        &mut self,
+        span: Span,
+        type_name: SymbolId,
+    ) -> Result<&'a AstDecl<'a>, ParserError> {
+        self.advance(); // consume type_name
+        let named_type_kind = AstTypeKind::Named { name: type_name };
+        let named_type_syntax_id = self.next_syntax_id();
+        let ty = self.alloc_type(AstType::new(
+            named_type_syntax_id,
+            named_type_kind,
+            span,
+        ));
+
+        let mut names = Vec::new();
+        loop {
+            let name = self.parse_identifier()?;
+            let init = if self.eat(TokenKind::OpAssign) {
+                Some(self.parse_expression()?)
+            } else {
+                None
+            };
+            names.push((name, init));
+            if !self.eat(TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(TokenKind::Semicolon)?;
+
+        let names_slice = self.arena.alloc_slice(&names);
+        let var_syntax_id = self.next_syntax_id();
+        let decl = AstDecl::Var {
+            syntax_id: var_syntax_id,
+            names: names_slice,
+            ty,
+            rand_modifier: RandModifier::None,
+            span,
+        };
+
+        Ok(self.alloc_decl(decl))
+    }
+
     fn parse_param(
         &mut self,
         span: Span,
@@ -3275,7 +3376,11 @@ impl<'a, 's> Parser<'a, 's> {
             TokenKind::KwAlways => {
                 let span = self.current_span();
                 self.advance(); // 吃掉 always
-                let event = self.parse_event_control(span)?;
+                let event = if self.is(TokenKind::At) {
+                    Some(self.parse_event_control(span)?)
+                } else {
+                    None
+                };
                 let body = self.parse_statement_opt()?.ok_or_else(|| {
                     self.error(ParserErrorKind::InvalidStatement)
                 })?;
@@ -3322,12 +3427,14 @@ impl<'a, 's> Parser<'a, 's> {
             TokenKind::KwAlwaysLatch => self.parse_always_latch(span).map(Some),
             TokenKind::Hash => self.parse_delay_control(span).map(Some),
             _ => {
-                if let Ok(lhs) = self.parse_expression() {
+                // 停止在 <= < > >= 之前，以便识别非阻塞赋值
+                if let Ok(lhs) =
+                    self.parse_expr_with_precedence(Precedence::Shift)
+                {
                     if self.is(TokenKind::OpAssign) {
                         // 阻塞赋值: a = b;
                         self.advance(); // 吃掉 =
                         let mut rhs = self.parse_expression()?;
-                        // 处理后缀索引: arr[i], arr[i][j], 等等
                         while self.eat(TokenKind::LBrack) {
                             let idx = self.parse_expression()?;
                             self.expect(TokenKind::RBrack)?;
@@ -3372,12 +3479,14 @@ impl<'a, 's> Parser<'a, 's> {
                             span,
                         }))
                     } else {
-                        // 普通表达式语句: func_call();
+                        // 普通表达式语句，继续解析剩余操作符
+                        let expr = self
+                            .parse_expr_continue(lhs, Precedence::Assignment)?;
                         self.expect(TokenKind::Semicolon)?;
                         let expr_stmt_syntax_id = self.next_syntax_id();
                         Ok(Some(AstStmt::ExprStmt {
                             syntax_id: expr_stmt_syntax_id,
-                            expr: lhs,
+                            expr,
                             span,
                         }))
                     }
@@ -4504,8 +4613,15 @@ impl<'a, 's> Parser<'a, 's> {
         &mut self,
         min_prec: Precedence,
     ) -> Result<&'a AstExpr<'a>, ParserError> {
-        let mut left = self.parse_unary_expr()?;
+        let left = self.parse_unary_expr()?;
+        self.parse_expr_continue(left, min_prec)
+    }
 
+    fn parse_expr_continue(
+        &mut self,
+        mut left: &'a AstExpr<'a>,
+        min_prec: Precedence,
+    ) -> Result<&'a AstExpr<'a>, ParserError> {
         while let Some(op) = self.peek_operator() {
             let prec = self.get_precedence(&op);
             if prec.value() < min_prec.value() {
@@ -4526,11 +4642,11 @@ impl<'a, 's> Parser<'a, 's> {
             });
         }
 
-        // 三元条件操作符 `cond ? then : else`（右结合，低于所有二元操作符）
+        // 三元条件操作符 `cond ? then : else`
         if self.is(TokenKind::Question)
             && min_prec.value() <= Precedence::Conditional.value()
         {
-            self.advance(); // consume '?'
+            self.advance();
             let then_expr =
                 self.parse_expr_with_precedence(Precedence::Conditional)?;
             self.expect(TokenKind::Colon)?;
@@ -4549,7 +4665,6 @@ impl<'a, 's> Parser<'a, 's> {
         while self.eat(TokenKind::LBrack) {
             let msb = self.parse_expression()?;
             if self.eat(TokenKind::Colon) {
-                // 范围选取: a[3:0] → PartSelect
                 let lsb = self.parse_expression()?;
                 self.expect(TokenKind::RBrack)?;
                 let pasrt_select_syntax_id = self.next_syntax_id();
@@ -4561,7 +4676,6 @@ impl<'a, 's> Parser<'a, 's> {
                     span: self.current_span(),
                 });
             } else {
-                // 单比特选取: a[3] → Index
                 self.expect(TokenKind::RBrack)?;
                 let index_syntax_id = self.next_syntax_id();
                 left = self.alloc_expr(AstExpr::Index {
@@ -4573,10 +4687,9 @@ impl<'a, 's> Parser<'a, 's> {
             }
         }
 
-        // `expr inside { a, b, c }` / `expr dist { a := 1, b := 2 }`
-        // inside / dist 关键字后跟花括号集合，作为后缀操作。
+        // inside / dist 后缀
         if self.is(TokenKind::KwInside) {
-            self.advance(); // consume inside
+            self.advance();
             self.expect(TokenKind::LBrace)?;
             let mut set_items: Vec<&AstExpr> = Vec::new();
             if !self.is(TokenKind::RBrace) {
@@ -4598,13 +4711,12 @@ impl<'a, 's> Parser<'a, 's> {
                 span: self.current_span(),
             });
         } else if self.is(TokenKind::KwDist) {
-            self.advance(); // consume dist
+            self.advance();
             self.expect(TokenKind::LBrace)?;
             let mut dist_items: Vec<AstDistItem> = Vec::new();
             if !self.is(TokenKind::RBrace) {
                 loop {
                     let value_expr = self.parse_expression()?;
-                    // 权重操作符: `:=` (equal, Colon + Assign) 或 `:/` (divide, Colon + Slash)
                     let weight_kind = if self.eat(TokenKind::Colon) {
                         if self.eat(TokenKind::OpAssign) {
                             Some("=")
@@ -4965,6 +5077,28 @@ impl<'a, 's> Grammar for Parser<'a, 's> {
 
     fn peek_kind(&self) -> Option<TokenKind> {
         self.next.as_ref().map(|t| t.kind.clone())
+    }
+
+    /// 2级前瞻：查看 self.next 之后的 token 类型
+    fn peek_kind_2(&mut self) -> Option<TokenKind> {
+        // 如果 lookahead 已有缓冲，直接返回
+        if let Some(tok) = &self.lookahead {
+            return Some(tok.kind.clone());
+        }
+        // 如果 next 也不存在（N+1 已 EOF），N+2 必定也是 None
+        if self.next.is_none() {
+            return None;
+        }
+        // 从词法分析器读取一个 token 存入 lookahead
+        let db = self.db();
+        match self.lex.next_token_drive(|path| db.find_by_path(path)) {
+            Some(Ok(token)) => {
+                let kind = token.kind.clone();
+                self.lookahead = Some(token);
+                Some(kind)
+            }
+            _ => None,
+        }
     }
 
     fn is(&self, kind: TokenKind) -> bool {

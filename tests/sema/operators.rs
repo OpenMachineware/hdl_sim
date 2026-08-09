@@ -130,7 +130,6 @@ fn test_inside_operator() {
 }
 
 #[test]
-#[ignore = "dist 操作符仅在 constraint 上下文中合法，当前 parser 支持表达式内解析，但语句层级 `a dist {..}` 未作为语句入口；待 constraint solver 开启后启用"]
 fn test_dist_operator() {
     let src = r#"
     module m;

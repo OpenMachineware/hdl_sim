@@ -20,6 +20,9 @@ pub trait Grammar {
     /// 查看下一个 Token 类型
     fn peek_kind(&self) -> Option<TokenKind>;
 
+    /// 2级前瞻：查看 next+1 位置的 Token 类型
+    fn peek_kind_2(&mut self) -> Option<TokenKind>;
+
     /// 检查当前位置是否为指定 Token 类型
     fn is(&self, kind: TokenKind) -> bool;
 

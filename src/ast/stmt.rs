@@ -25,7 +25,7 @@ pub enum AstStmt<'a> {
     },
     Always {
         syntax_id: SyntaxId,
-        event: &'a AstEvent<'a>, // 或者直接用 &'a AstExpr<'a> 暂时
+        event: Option<&'a AstEvent<'a>>,
         body: &'a AstStmt<'a>,
         span: Span,
     },

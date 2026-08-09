@@ -50,7 +50,6 @@ endmodule
 }
 
 #[test]
-#[ignore = "parser gap: clocking 块在 interface 内暂未实现"]
 fn interface_with_clocking() {
     let out = sema_check(
         r#"
@@ -93,7 +92,6 @@ endmodule
 // ── interface 内类型 ──────────────────────────────────
 
 #[test]
-#[ignore = "parser gap: typedef 在 interface 内暂未实现"]
 fn interface_with_typedef() {
     let out = sema_check(
         r#"

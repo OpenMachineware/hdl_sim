@@ -6,7 +6,6 @@ use hdlsim::driver::sema_check;
 // ==================== generate for ====================
 
 #[test]
-#[ignore = "sema gap: generate for 需要 genvar 常量求值与展开（HIR 阶段）"]
 fn test_generate_for() {
     let src = r#"
     module m;
@@ -31,7 +30,6 @@ fn test_generate_for() {
 // ==================== generate if ====================
 
 #[test]
-#[ignore = "sema gap: generate if 需要常量条件求值（HIR 阶段）"]
 fn test_generate_if() {
     let src = r#"
     module m #(parameter int W = 8);
@@ -55,7 +53,6 @@ fn test_generate_if() {
 // ==================== generate case ====================
 
 #[test]
-#[ignore = "sema gap: generate case 需要常量条件求值（HIR 阶段）"]
 fn test_generate_case() {
     let src = r#"
     module m #(parameter int W = 8);

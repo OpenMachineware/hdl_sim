@@ -426,9 +426,12 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
         match stmt {
             // ---- 过程块（控制流入口）----
             AstStmt::Always { event, body, .. } => {
-                let ev_nodes = self.build_event(event);
+                let ev_nodes: Vec<_> = if let Some(event) = event {
+                    self.build_event(event)
+                } else {
+                    Vec::new()
+                };
                 let body_n = self.build_statement(body);
-                // data_in = [event nodes], control_in = [body]
                 self.pool.alloc_node(
                     IRKind::Process { kind: ProcessKind::Always },
                     &[body_n],

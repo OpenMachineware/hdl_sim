@@ -35,7 +35,6 @@ endmodule
 // ── generate for（展开在 HIR，sema 仅保证不崩溃） ──────
 
 #[test]
-#[ignore = "sema gap: generate for 展开需要 HIR"]
 fn generate_for_with_const_bound() {
     let out = sema_check(
         r#"
@@ -58,7 +57,6 @@ endmodule
 }
 
 #[test]
-#[ignore = "sema gap: generate if 常量求值需要 HIR"]
 fn generate_if_const() {
     let out = sema_check(
         r#"
@@ -80,7 +78,6 @@ endmodule
 }
 
 #[test]
-#[ignore = "sema gap: generate case 常量求值需要 HIR"]
 fn generate_case_const() {
     let out = sema_check(
         r#"
@@ -110,7 +107,6 @@ endmodule
 // ── generate 有名字块 ─────────────────────────────────
 
 #[test]
-#[ignore = "sema gap: 名字块内层次路径属于 HIR"]
 fn named_generate_block_hier() {
     let out = sema_check(
         r#"
