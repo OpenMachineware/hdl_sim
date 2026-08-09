@@ -10,7 +10,7 @@
 use crate::hir::opt::Pass;
 use crate::hir::opt::PassResult;
 use crate::hir::ssa::SSAInfo;
-use crate::vhir::{BinaryOpKind, ConstValue, NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{BinaryOpKind, ConstValue, IRKind, IRPool, NodeId};
 
 pub struct AlgebraicSimplifier;
 
@@ -21,14 +21,14 @@ impl Pass for AlgebraicSimplifier {
 
     fn run(
         &mut self,
-        pool: &mut VHIRPool,
+        pool: &mut IRPool,
         #[allow(unused_variables)] ssa_info: &mut SSAInfo,
     ) -> PassResult {
         let mut result = PassResult::default();
 
         for (node_id, node) in pool.iter() {
             #[allow(unused_variables)]
-            if let VHIRKind::BinaryOp { op, ty } = &node.kind {
+            if let IRKind::BinaryOp { op, ty } = &node.kind {
                 let data = pool.data_in(node_id);
                 if data.len() == 2 {
                     let lhs = data[0];
@@ -52,7 +52,7 @@ impl Pass for AlgebraicSimplifier {
 impl AlgebraicSimplifier {
     fn simplify_binary(
         &self,
-        pool: &VHIRPool,
+        pool: &IRPool,
         op: BinaryOpKind,
         lhs: NodeId,
         rhs: NodeId,
@@ -93,16 +93,16 @@ impl AlgebraicSimplifier {
         }
     }
 
-    fn is_const_zero(&self, pool: &VHIRPool, node_id: NodeId) -> bool {
-        if let VHIRKind::Const { value, .. } = pool.kind(node_id) {
+    fn is_const_zero(&self, pool: &IRPool, node_id: NodeId) -> bool {
+        if let IRKind::Const { value, .. } = pool.kind(node_id) {
             matches!(value, ConstValue::Int(0))
         } else {
             false
         }
     }
 
-    fn is_const_one(&self, pool: &VHIRPool, node_id: NodeId) -> bool {
-        if let VHIRKind::Const { value, .. } = pool.kind(node_id) {
+    fn is_const_one(&self, pool: &IRPool, node_id: NodeId) -> bool {
+        if let IRKind::Const { value, .. } = pool.kind(node_id) {
             matches!(value, ConstValue::Int(1))
         } else {
             false

@@ -23,15 +23,11 @@ pub use simplify::AlgebraicSimplifier;
 pub use value_numbering::GlobalValueNumbering;
 
 use crate::hir::ssa::SSAInfo;
-use crate::vhir::VHIRPool;
+use crate::vhir::IRPool;
 
 pub trait Pass {
     fn name(&self) -> &'static str;
-    fn run(
-        &mut self,
-        pool: &mut VHIRPool,
-        ssa_info: &mut SSAInfo,
-    ) -> PassResult;
+    fn run(&mut self, pool: &mut IRPool, ssa_info: &mut SSAInfo) -> PassResult;
 }
 
 #[derive(Debug, Clone, Default)]

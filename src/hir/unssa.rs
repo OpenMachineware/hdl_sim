@@ -9,7 +9,7 @@
 use crate::base::TypeId;
 use crate::hir::cfg::BasicBlockId;
 use crate::hir::ssa::{PhiInfo, SSAInfo, SSAValueId};
-use crate::vhir::{ConstValue, NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{ConstValue, IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
 // ============================================================================
@@ -17,7 +17,7 @@ use rustc_hash::FxHashMap;
 // ============================================================================
 
 pub struct UnSSABuilder<'a> {
-    pool: &'a mut VHIRPool,
+    pool: &'a mut IRPool,
     ssa_info: &'a SSAInfo,
     /// 每个基本块的选择器值 (BlockId -> selector value)
     block_selectors: FxHashMap<BasicBlockId, NodeId>,
@@ -26,7 +26,7 @@ pub struct UnSSABuilder<'a> {
 }
 
 impl<'a> UnSSABuilder<'a> {
-    pub fn new(pool: &'a mut VHIRPool, ssa_info: &'a SSAInfo) -> Self {
+    pub fn new(pool: &'a mut IRPool, ssa_info: &'a SSAInfo) -> Self {
         UnSSABuilder {
             pool,
             ssa_info,
@@ -71,7 +71,7 @@ impl<'a> UnSSABuilder<'a> {
         // 实际硬件中，选择器信号由前驱块的控制信号驱动
         for (idx, block) in self.ssa_info.blocks.iter().enumerate() {
             let selector = self.pool.alloc_node(
-                VHIRKind::Const {
+                IRKind::Const {
                     value: ConstValue::Int(idx as u64),
                     ty: TypeId::INVALID,
                 },
@@ -100,7 +100,7 @@ impl<'a> UnSSABuilder<'a> {
                     self.block_selectors.get(block_id).copied().unwrap_or_else(
                         || {
                             let sel = self.pool.alloc_node(
-                                VHIRKind::Const {
+                                IRKind::Const {
                                     value: ConstValue::Int(0),
                                     ty: TypeId::INVALID,
                                 },
@@ -118,7 +118,7 @@ impl<'a> UnSSABuilder<'a> {
         // 如果 operands 为空，返回默认值
         if operands.is_empty() {
             return self.pool.alloc_node(
-                VHIRKind::Const {
+                IRKind::Const {
                     value: ConstValue::Undefined,
                     ty: TypeId::INVALID,
                 },
@@ -146,7 +146,7 @@ impl<'a> UnSSABuilder<'a> {
         if operands.is_empty() {
             // 无操作数，返回一个默认值
             return self.pool.alloc_node(
-                VHIRKind::Const { value: ConstValue::Undefined, ty },
+                IRKind::Const { value: ConstValue::Undefined, ty },
                 &[],
                 &[],
             );
@@ -161,7 +161,7 @@ impl<'a> UnSSABuilder<'a> {
         let mut current = operands.last().unwrap().1;
         for (sel, val) in operands.iter().rev().skip(1) {
             let mux = self.pool.alloc_node(
-                VHIRKind::Conditional { ty },
+                IRKind::Conditional { ty },
                 &[],
                 &[*sel, *val, current],
             );
@@ -219,7 +219,7 @@ impl<'a> UnSSABuilder<'a> {
                 new_data.push(child_id);
             }
 
-            // 更新 data_in（需要 VHIRPool 支持）
+            // 更新 data_in（需要 IRPool 支持）
             // 简化：不实际更新
         }
     }
@@ -275,10 +275,7 @@ impl<'a> UnSSABuilder<'a> {
 
         // 默认返回一个未定义的常量
         self.pool.alloc_node(
-            VHIRKind::Const {
-                value: ConstValue::Undefined,
-                ty: TypeId::INVALID,
-            },
+            IRKind::Const { value: ConstValue::Undefined, ty: TypeId::INVALID },
             &[],
             &[],
         )

@@ -1,32 +1,32 @@
 //! VHIR 内存池（Sea of Nodes 风格）
 //!
 //! 设计：
-//! - 节点存储在 `Vec<VHIRNode>` 中，NodeId 是其下标（无 unsafe、无 RefCell）。
+//! - 节点存储在 `Vec<IRNode>` 中，NodeId 是其下标（无 unsafe、无 RefCell）。
 //! - 所有控制边和数据边存于两个全局 `Vec<NodeId>`（control_edges / data_edges）。
 //! - 每个节点持有两个 `EdgeRange`，分别指向 control_edges / data_edges 中的
 //!   连续区间 [offset, offset+len)。
-//! - 节点一旦分配不可移动语义：NodeId 仅作下标使用，从不取 `&mut VHIRNode`
+//! - 节点一旦分配不可移动语义：NodeId 仅作下标使用，从不取 `&mut IRNode`
 //!   之外的长生命周期引用；变换通过新增节点 + 重定向边实现。
 //!
 //! 性能：查询 O(1)（Vec 下标），分配 O(1) 摊销，遍历边是连续内存 slice。
 
-use crate::vhir::node::{EdgeRange, NodeId, VHIRKind, VHIRNode};
+use crate::vhir::node::{EdgeRange, IRKind, IRNode, NodeId};
 
 /// VHIR 节点池
 ///
 /// 拥有所有 VHIR 节点与边。可整体 move（不绑定 Arena 生命周期）。
-pub struct VHIRPool {
+pub struct IRPool {
     /// 节点表（NodeId = 下标）
-    nodes: Vec<VHIRNode>,
+    nodes: Vec<IRNode>,
     /// 全局控制边池
     control_edges: Vec<NodeId>,
     /// 全局数据边池
     data_edges: Vec<NodeId>,
 }
 
-impl VHIRPool {
+impl IRPool {
     pub fn new() -> Self {
-        VHIRPool {
+        IRPool {
             nodes: Vec::with_capacity(1024),
             control_edges: Vec::with_capacity(4096),
             data_edges: Vec::with_capacity(4096),
@@ -53,7 +53,7 @@ impl VHIRPool {
     /// 返回新节点 NodeId（= 当前 nodes.len() 之前）。
     pub fn alloc_node(
         &mut self,
-        kind: VHIRKind,
+        kind: IRKind,
         control_in: &[NodeId],
         data_in: &[NodeId],
     ) -> NodeId {
@@ -72,7 +72,7 @@ impl VHIRPool {
         self.data_edges.extend_from_slice(data_in);
 
         let id = NodeId(self.nodes.len() as u32);
-        self.nodes.push(VHIRNode {
+        self.nodes.push(IRNode {
             kind,
             control_in: ctrl_range,
             data_in: data_range,
@@ -86,13 +86,13 @@ impl VHIRPool {
 
     /// 获取节点引用
     #[inline]
-    pub fn node(&self, id: NodeId) -> &VHIRNode {
+    pub fn node(&self, id: NodeId) -> &IRNode {
         &self.nodes[id.0 as usize]
     }
 
     /// 获取节点 kind 引用
     #[inline]
-    pub fn kind(&self, id: NodeId) -> &VHIRKind {
+    pub fn kind(&self, id: NodeId) -> &IRKind {
         &self.nodes[id.0 as usize].kind
     }
 
@@ -149,13 +149,13 @@ impl VHIRPool {
     // 遍历
     // ========================================================================
 
-    /// 遍历所有 (NodeId, &VHIRNode)
-    pub fn iter(&self) -> impl Iterator<Item = (NodeId, &VHIRNode)> + '_ {
+    /// 遍历所有 (NodeId, &IRNode)
+    pub fn iter(&self) -> impl Iterator<Item = (NodeId, &IRNode)> + '_ {
         self.nodes.iter().enumerate().map(|(i, n)| (NodeId(i as u32), n))
     }
 
     /// 遍历所有节点 kind
-    pub fn iter_kinds(&self) -> impl Iterator<Item = &VHIRKind> + '_ {
+    pub fn iter_kinds(&self) -> impl Iterator<Item = &IRKind> + '_ {
         self.nodes.iter().map(|n| &n.kind)
     }
 
@@ -165,7 +165,7 @@ impl VHIRPool {
     }
 }
 
-impl Default for VHIRPool {
+impl Default for IRPool {
     fn default() -> Self {
         Self::new()
     }
@@ -181,8 +181,8 @@ mod tests {
     use crate::base::SymbolId;
     use crate::vhir::node::LangTag;
 
-    fn dummy_module(name: SymbolId) -> VHIRKind {
-        VHIRKind::Module {
+    fn dummy_module(name: SymbolId) -> IRKind {
+        IRKind::Module {
             name,
             lang: LangTag::SystemVerilog,
             port_cnt: 0,
@@ -192,19 +192,19 @@ mod tests {
 
     #[test]
     fn test_alloc_and_index() {
-        let mut pool = VHIRPool::new();
+        let mut pool = IRPool::new();
         let n0 = pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         let n1 = pool.alloc_node(dummy_module(SymbolId(1)), &[], &[]);
 
         assert_eq!(n0, NodeId(0));
         assert_eq!(n1, NodeId(1));
         assert_eq!(pool.num_nodes(), 2);
-        assert!(matches!(pool.kind(n0), VHIRKind::Module { .. }));
+        assert!(matches!(pool.kind(n0), IRKind::Module { .. }));
     }
 
     #[test]
     fn test_edges() {
-        let mut pool = VHIRPool::new();
+        let mut pool = IRPool::new();
         let a = pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         let b = pool.alloc_node(dummy_module(SymbolId(1)), &[], &[]);
         let c = pool.alloc_node(dummy_module(SymbolId(2)), &[a, b], &[a]);
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn test_empty_edges() {
-        let mut pool = VHIRPool::new();
+        let mut pool = IRPool::new();
         let n = pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         assert!(pool.control_in(n).is_empty());
         assert!(pool.data_in(n).is_empty());
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn test_iter() {
-        let mut pool = VHIRPool::new();
+        let mut pool = IRPool::new();
         pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         pool.alloc_node(dummy_module(SymbolId(1)), &[], &[]);
 

@@ -4,7 +4,7 @@
 //!
 //! 从 VHIR 图构建基本块和控制流图
 
-use crate::vhir::{NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
 // ============================================================================
@@ -105,7 +105,7 @@ impl BasicBlock {
 // ============================================================================
 
 pub struct CFGBuilder<'a> {
-    pool: &'a VHIRPool,
+    pool: &'a IRPool,
     /// 当前正在处理的 Process 节点
     current_process: NodeId,
     /// 基本块存储
@@ -119,7 +119,7 @@ pub struct CFGBuilder<'a> {
 }
 
 impl<'a> CFGBuilder<'a> {
-    pub fn new(pool: &'a VHIRPool) -> Self {
+    pub fn new(pool: &'a IRPool) -> Self {
         CFGBuilder {
             pool,
             current_process: NodeId::INVALID,
@@ -190,7 +190,7 @@ impl<'a> CFGBuilder<'a> {
             // =================================================================
             // 基本块边界
             // =================================================================
-            VHIRKind::Block => {
+            IRKind::Block => {
                 // Block 是基本块边界：把子节点放到同一个块中
                 let block_id = self.current_block.unwrap();
                 let children = self.pool.control_in(node);
@@ -221,7 +221,7 @@ impl<'a> CFGBuilder<'a> {
             // =================================================================
             // 条件分支
             // =================================================================
-            VHIRKind::If => {
+            IRKind::If => {
                 let data = self.pool.data_in(node);
                 let cond = data.first().copied().unwrap_or(NodeId::INVALID);
                 let then_node = data.get(1).copied();
@@ -265,7 +265,7 @@ impl<'a> CFGBuilder<'a> {
             // =================================================================
             // Loop
             // =================================================================
-            VHIRKind::Loop { kind } => {
+            IRKind::Loop { kind } => {
                 let data = self.pool.data_in(node);
                 let block_id = self.current_block.unwrap();
 

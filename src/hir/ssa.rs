@@ -9,7 +9,7 @@
 
 use crate::base::{SymbolId, TypeId};
 use crate::hir::cfg::{BasicBlock, BasicBlockId};
-use crate::vhir::{NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
 // ============================================================================
@@ -61,7 +61,7 @@ impl SSAValue {
 
 /// SSA 构建上下文
 pub struct SSABuilder<'a> {
-    pool: &'a mut VHIRPool,
+    pool: &'a mut IRPool,
     /// 基本块信息
     blocks: Vec<BasicBlock>,
     /// 每个变量的当前版本 (SymbolId -> SSAValueId)
@@ -77,7 +77,7 @@ pub struct SSABuilder<'a> {
 }
 
 impl<'a> SSABuilder<'a> {
-    pub fn new(pool: &'a mut VHIRPool, blocks: Vec<BasicBlock>) -> Self {
+    pub fn new(pool: &'a mut IRPool, blocks: Vec<BasicBlock>) -> Self {
         SSABuilder {
             pool,
             blocks,
@@ -250,13 +250,11 @@ impl<'a> SSABuilder<'a> {
         // 遍历所有块，收集赋值语句的 lhs
         for block in &self.blocks {
             for &node_id in &block.nodes {
-                if let VHIRKind::Assign { kind: _, .. } =
-                    self.pool.kind(node_id)
+                if let IRKind::Assign { kind: _, .. } = self.pool.kind(node_id)
                 {
                     let data = self.pool.data_in(node_id);
                     if let Some(&lhs) = data.first() {
-                        if let VHIRKind::Ref { symbol, ty } =
-                            self.pool.kind(lhs)
+                        if let IRKind::Ref { symbol, ty } = self.pool.kind(lhs)
                         {
                             if !vars.iter().any(|(s, _)| *s == *symbol) {
                                 vars.push((*symbol, *ty));
@@ -276,13 +274,11 @@ impl<'a> SSABuilder<'a> {
     ) -> bool {
         if let Some(block) = self.get_block(block_id) {
             for &node_id in &block.nodes {
-                if let VHIRKind::Assign { kind: _, .. } =
-                    self.pool.kind(node_id)
+                if let IRKind::Assign { kind: _, .. } = self.pool.kind(node_id)
                 {
                     let data = self.pool.data_in(node_id);
                     if let Some(&lhs) = data.first() {
-                        if let VHIRKind::Ref { symbol, .. } =
-                            self.pool.kind(lhs)
+                        if let IRKind::Ref { symbol, .. } = self.pool.kind(lhs)
                         {
                             if *symbol == var {
                                 return true;
@@ -309,7 +305,7 @@ impl<'a> SSABuilder<'a> {
 
         // 在基本块开头插入 Phi 节点（作为 VHIR 节点）
         let phi_node = self.pool.alloc_node(
-            VHIRKind::HIRPhi { ty },
+            IRKind::HIRPhi { ty },
             &[],
             &[], // data_in 稍后由 resolve_phi_operands 填充
         );
@@ -366,11 +362,11 @@ impl<'a> SSABuilder<'a> {
         let data = self.pool.data_in(node_id).to_vec();
 
         match kind {
-            VHIRKind::Assign { kind: _ } => {
+            IRKind::Assign { kind: _ } => {
                 if let Some(&lhs) = data.first() {
                     // 获取 lhs 的 kind，提前 clone
                     let lhs_kind = self.pool.kind(lhs).clone();
-                    if let VHIRKind::Ref { symbol, ty } = lhs_kind {
+                    if let IRKind::Ref { symbol, ty } = lhs_kind {
                         // 创建新版本 - 直接使用 symbol 和 ty（不需要解引用）
                         let version = self
                             .current_versions
@@ -394,7 +390,7 @@ impl<'a> SSABuilder<'a> {
                 }
             }
             #[allow(unused_variables)]
-            VHIRKind::Ref { symbol, .. } => {
+            IRKind::Ref { symbol, .. } => {
                 self.rename_ref_node(node_id);
             }
             _ => {
@@ -406,7 +402,7 @@ impl<'a> SSABuilder<'a> {
     }
 
     fn rename_ref_node(&mut self, node_id: NodeId) {
-        if let VHIRKind::Ref { symbol, .. } = self.pool.kind(node_id) {
+        if let IRKind::Ref { symbol, .. } = self.pool.kind(node_id) {
             #[allow(unused_variables)]
             if let Some(&value_id) = self.current_versions.get(&symbol) {
                 // 用 SSA 值替换 Ref 节点

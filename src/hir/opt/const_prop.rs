@@ -9,7 +9,7 @@ use crate::base::TypeId;
 use crate::hir::opt::Pass;
 use crate::hir::opt::PassResult;
 use crate::hir::ssa::{SSAInfo, SSAValueId};
-use crate::vhir::{BinaryOpKind, ConstValue, NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{BinaryOpKind, ConstValue, IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
 pub struct ConstantPropagation;
@@ -19,11 +19,7 @@ impl Pass for ConstantPropagation {
         "constant-propagation"
     }
 
-    fn run(
-        &mut self,
-        pool: &mut VHIRPool,
-        ssa_info: &mut SSAInfo,
-    ) -> PassResult {
+    fn run(&mut self, pool: &mut IRPool, ssa_info: &mut SSAInfo) -> PassResult {
         let mut result = PassResult::default();
 
         // 1. 收集所有常数 SSA 值
@@ -41,7 +37,7 @@ impl Pass for ConstantPropagation {
             // 遍历所有 SSA 值，尝试折叠
             for value in &mut ssa_info.values {
                 if let Some(def_node) = value.def_node {
-                    if let VHIRKind::BinaryOp { op, ty } = pool.kind(def_node) {
+                    if let IRKind::BinaryOp { op, ty } = pool.kind(def_node) {
                         let data_in = pool.data_in(def_node);
                         if data_in.len() == 2 {
                             let lhs = data_in[0];
@@ -86,7 +82,7 @@ impl ConstantPropagation {
     /// 收集所有常数 SSA 值
     fn collect_constants(
         &self,
-        pool: &VHIRPool,
+        pool: &IRPool,
         ssa_info: &SSAInfo,
     ) -> FxHashMap<SSAValueId, ConstValue> {
         let mut const_map = FxHashMap::default();
@@ -94,11 +90,11 @@ impl ConstantPropagation {
         for value in &ssa_info.values {
             if let Some(def_node) = value.def_node {
                 match pool.kind(def_node) {
-                    VHIRKind::Const { value: const_val, .. } => {
+                    IRKind::Const { value: const_val, .. } => {
                         const_map.insert(value.id, const_val.clone());
                     }
                     #[allow(unused_variables)]
-                    VHIRKind::BinaryOp { op, ty } => {
+                    IRKind::BinaryOp { op, ty } => {
                         // 如果两个操作数都是常数，折叠
                         let data_in = pool.data_in(def_node);
                         if data_in.len() == 2 {
@@ -127,7 +123,7 @@ impl ConstantPropagation {
     /// 从节点获取常数值
     fn get_const_from_node(
         &self,
-        pool: &VHIRPool,
+        pool: &IRPool,
         node_id: NodeId,
         #[allow(unused_variables)] const_map: &FxHashMap<
             SSAValueId,
@@ -135,8 +131,8 @@ impl ConstantPropagation {
         >,
     ) -> Option<ConstValue> {
         match pool.kind(node_id) {
-            VHIRKind::Const { value, .. } => Some(value.clone()),
-            VHIRKind::Ref { .. } => {
+            IRKind::Const { value, .. } => Some(value.clone()),
+            IRKind::Ref { .. } => {
                 // 查找对应的 SSA 值
                 // 简化：通过节点 ID 查找
                 None
@@ -148,7 +144,7 @@ impl ConstantPropagation {
     /// 折叠二元运算
     fn fold_binary_op(
         &self,
-        pool: &VHIRPool,
+        pool: &IRPool,
         const_map: &FxHashMap<SSAValueId, ConstValue>,
         op: BinaryOpKind,
         lhs: NodeId,
@@ -271,10 +267,10 @@ impl ConstantPropagation {
     /// 创建常数节点
     fn create_const_node(
         &self,
-        pool: &mut VHIRPool,
+        pool: &mut IRPool,
         value: ConstValue,
         ty: TypeId,
     ) -> NodeId {
-        pool.alloc_node(VHIRKind::Const { value, ty }, &[], &[])
+        pool.alloc_node(IRKind::Const { value, ty }, &[], &[])
     }
 }

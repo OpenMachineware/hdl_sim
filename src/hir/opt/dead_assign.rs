@@ -5,7 +5,7 @@
 use crate::hir::opt::Pass;
 use crate::hir::opt::PassResult;
 use crate::hir::ssa::{SSAInfo, SSAValueId};
-use crate::vhir::{NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashSet;
 
 pub struct DeadAssignmentElimination;
@@ -15,11 +15,7 @@ impl Pass for DeadAssignmentElimination {
         "dead-assignment-elimination"
     }
 
-    fn run(
-        &mut self,
-        pool: &mut VHIRPool,
-        ssa_info: &mut SSAInfo,
-    ) -> PassResult {
+    fn run(&mut self, pool: &mut IRPool, ssa_info: &mut SSAInfo) -> PassResult {
         let mut result = PassResult::default();
 
         // 1. 标记所有被使用的 SSA 值
@@ -43,7 +39,7 @@ impl DeadAssignmentElimination {
     /// 标记所有被使用的 SSA 值
     fn mark_used_values(
         &self,
-        pool: &VHIRPool,
+        pool: &IRPool,
         ssa_info: &SSAInfo,
     ) -> FxHashSet<SSAValueId> {
         let mut used = FxHashSet::default();
@@ -51,7 +47,7 @@ impl DeadAssignmentElimination {
         // 遍历所有节点，收集引用的值
         for (node_id, _) in pool.iter() {
             // 如果是 Ref，找到对应的 SSA 值并标记
-            if let VHIRKind::Ref { .. } = pool.kind(node_id) {
+            if let IRKind::Ref { .. } = pool.kind(node_id) {
                 if let Some(value_id) =
                     self.find_ssa_value_for_node(pool, ssa_info, node_id)
                 {
@@ -86,7 +82,7 @@ impl DeadAssignmentElimination {
     /// 查找节点对应的 SSA 值
     fn find_ssa_value_for_node(
         &self,
-        #[allow(unused_variables)] pool: &VHIRPool,
+        #[allow(unused_variables)] pool: &IRPool,
         ssa_info: &SSAInfo,
         node_id: NodeId,
     ) -> Option<SSAValueId> {

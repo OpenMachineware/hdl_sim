@@ -5,7 +5,7 @@
 //! 设计原则：
 //! 1. 语言无关：屏蔽 SystemVerilog / VHDL / Chisel 的语法差异（LangTag 标注）
 //! 2. Sea of Nodes：节点无 NodeId 字段，边走全局边池，变换通过新增节点 + 重定向边
-//! 3. 独立内存池：VHIRPool 自拥有（Vec-backed），与 AST Arena 完全解耦，
+//! 3. 独立内存池：IRPool 自拥有（Vec-backed），与 AST Arena 完全解耦，
 //!    sema 之后 AST 可整体释放，VHIR 及后续 IR 常驻同一内存池
 //! 4. 时间感知：Delay / EventControl / Wait / Fork / Join 一等公民，
 //!    保留 event-driven 语义，为 MIR JIT 和 LIR C++ 翻译打基础
@@ -21,10 +21,10 @@ pub mod scanner;
 pub use builder::VHIRBuilder;
 pub use node::{
     AssignKind, BinaryOpKind, CaseStyle, ConstValue, EdgeKind, EdgeRange,
-    JoinKind, LangTag, LoopKind, NodeId, PortDirection, ProcessKind,
-    UnaryOpKind, VHIRKind, VHIRNode,
+    IRKind, IRNode, JoinKind, LangTag, LoopKind, NodeId, PortDirection,
+    ProcessKind, UnaryOpKind,
 };
-pub use pool::VHIRPool;
+pub use pool::IRPool;
 pub use scanner::{
     HierarchyScanner, InstanceInfo, ModuleHierarchy, PortInfo, SignalInfo,
 };

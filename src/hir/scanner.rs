@@ -3,17 +3,17 @@
 //! 在 VHIR 扫描器基础上，添加 CFG 信息
 
 use crate::hir::BasicBlockId;
-use crate::vhir::VHIRPool;
+use crate::vhir::IRPool;
 use crate::vhir::node::NodeId;
 use crate::vhir::{HierarchyScanner as VHIRScanner, ModuleHierarchy};
 
 pub struct HIRScanner<'a> {
-    pool: &'a VHIRPool,
+    pool: &'a IRPool,
     vhir_scanner: VHIRScanner<'a>,
 }
 
 impl<'a> HIRScanner<'a> {
-    pub fn new(pool: &'a VHIRPool) -> Self {
+    pub fn new(pool: &'a IRPool) -> Self {
         HIRScanner { pool, vhir_scanner: VHIRScanner::new(pool) }
     }
 

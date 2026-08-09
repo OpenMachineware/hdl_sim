@@ -6,7 +6,7 @@ use crate::hir::cfg::{BasicBlock, BasicBlockId};
 use crate::hir::opt::Pass;
 use crate::hir::opt::PassResult;
 use crate::hir::ssa::SSAInfo;
-use crate::vhir::{NodeId, VHIRPool};
+use crate::vhir::{IRPool, NodeId};
 use rustc_hash::FxHashSet;
 
 pub struct LoopInvariantCodeMotion;
@@ -18,7 +18,7 @@ impl Pass for LoopInvariantCodeMotion {
 
     fn run(
         &mut self,
-        #[allow(unused_variables)] pool: &mut VHIRPool,
+        #[allow(unused_variables)] pool: &mut IRPool,
         #[allow(unused_variables)] ssa_info: &mut SSAInfo,
     ) -> PassResult {
         #[allow(unused_mut)]

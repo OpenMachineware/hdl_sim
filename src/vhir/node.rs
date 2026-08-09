@@ -1,18 +1,18 @@
 //! VHIR node definitions (Sea of Nodes style).
 //!
 //! Design:
-//! - Kinds hold NO NodeId; all edges go through VHIRPool's edge vectors.
+//! - Kinds hold NO NodeId; all edges go through IRPool's edge vectors.
 //! - Each node stores two EdgeRanges: control_in (control flow) and
 //!   data_in (data flow / operands / structural children).
 //! - TypeId / SymbolId are Copy, so they are inlined in the Kind.
 //! - No span on nodes (IR is internal; sema already reported errors).
-//! - NodeId is the index into VHIRPool::nodes (Vec-backed).
+//! - NodeId is the index into IRPool::nodes (Vec-backed).
 
 use crate::base::{StringId, SymbolId, TypeId};
 use std::fmt;
 
 // ============================================================================
-// NodeId - global node handle (index into VHIRPool::nodes)
+// NodeId - global node handle (index into IRPool::nodes)
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -44,19 +44,19 @@ pub struct EdgeRange {
 }
 
 // ============================================================================
-// VHIRNode
+// IRNode
 // ============================================================================
 
-/// A VHIR node. Its NodeId is its index in VHIRPool::nodes (not stored).
+/// A VHIR node. Its NodeId is its index in IRPool::nodes (not stored).
 #[derive(Debug, Clone)]
-pub struct VHIRNode {
-    pub kind: VHIRKind,
+pub struct IRNode {
+    pub kind: IRKind,
     pub control_in: EdgeRange,
     pub data_in: EdgeRange,
 }
 
 // ============================================================================
-// VHIRKind - node variants (NodeId-free)
+// IRKind - node variants (NodeId-free)
 // ============================================================================
 //
 // data_in / control_in conventions per kind:
@@ -108,7 +108,7 @@ pub struct VHIRNode {
 //   SeqDelay      data_in: [left, delay, right]
 
 #[derive(Debug, Clone)]
-pub enum VHIRKind {
+pub enum IRKind {
     // ===== Top-level structure =====
     Module {
         name: SymbolId,

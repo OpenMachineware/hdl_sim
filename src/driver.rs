@@ -5,7 +5,7 @@
 //! v1 最小实现：
 //! - 单文件输入
 //! - 错误：parser/sema 任一有错即中止并经 DiagnosticEmitter 输出
-//! - 成功：返回 PipelineResult（VHIRPool + TypePool + StringPool + module_ids）
+//! - 成功：返回 PipelineResult（IRPool + TypePool + StringPool + module_ids）
 //! - AST arena 在 pipeline 结束时整体释放，VHIR 及后续 IR 常驻独立内存池
 //!
 //! 可演进项（TODO）：

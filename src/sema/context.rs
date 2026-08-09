@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 ///
 /// 持有所有跨 Visitor 遍历需要持久化的语义信息。
 /// Visitor 遍历 AST 时填充这些映射表，遍历结束后 VHIR Builder
-/// 通过 syntax_id 查询这些信息，构建 VHIRNode。
+/// 通过 syntax_id 查询这些信息，构建 IRNode。
 ///
 /// 生命周期说明：
 /// - `'a` 仅为 `type_pool: &'a mut TypePool` 的借用。TypePool 是 owning
@@ -41,7 +41,7 @@ pub struct SemaContext<'a> {
     pub symbol_to_def_syntax: FxHashMap<SymbolId, SyntaxId>,
 
     /// 引用边：使用位置的 syntax_id → 定义位置的 syntax_id 列表
-    /// VHIR Builder 直接把这个表转成 VHIRNode 的 edges
+    /// VHIR Builder 直接把这个表转成 IRNode 的 edges
     pub references: FxHashMap<SyntaxId, Vec<SyntaxId>>,
 
     /// Typedef / named type 名字 → 解析后的 TypeId。

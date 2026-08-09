@@ -8,7 +8,7 @@
 use crate::hir::opt::Pass;
 use crate::hir::opt::PassResult;
 use crate::hir::ssa::SSAInfo;
-use crate::vhir::{ConstValue, VHIRKind, VHIRPool};
+use crate::vhir::{ConstValue, IRKind, IRPool};
 
 pub struct ConditionalConstantPropagation;
 
@@ -19,7 +19,7 @@ impl Pass for ConditionalConstantPropagation {
 
     fn run(
         &mut self,
-        pool: &mut VHIRPool,
+        pool: &mut IRPool,
         #[allow(unused_variables)] ssa_info: &mut SSAInfo,
     ) -> PassResult {
         let mut result = PassResult::default();
@@ -30,7 +30,7 @@ impl Pass for ConditionalConstantPropagation {
 
         // 简化实现：只处理 If 节点
         for (node_id, node) in pool.iter() {
-            if let VHIRKind::If = &node.kind {
+            if let IRKind::If = &node.kind {
                 let data = pool.data_in(node_id);
                 if data.len() >= 3 {
                     let cond = data[0];
@@ -40,7 +40,7 @@ impl Pass for ConditionalConstantPropagation {
                     let else_node = data[2];
 
                     // 检查条件是否为常数
-                    if let VHIRKind::Const { value, .. } = pool.kind(cond) {
+                    if let IRKind::Const { value, .. } = pool.kind(cond) {
                         result.changed = true;
                         match value {
                             ConstValue::Int(1) => {

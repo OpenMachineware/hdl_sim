@@ -17,15 +17,15 @@ use crate::lex::LexToken;
 use crate::parser::Parser;
 use crate::parser::error::ParserErrorCollector;
 use crate::sema::{SemaContext, SemaErrorCollector, SemaVisitor};
-use crate::vhir::{NodeId, VHIRBuilder, VHIRPool};
+use crate::vhir::{IRPool, NodeId, VHIRBuilder};
 
 /// Pipeline 产物：owned 的 IR 内存池 + 顶层模块节点 ID。
 ///
-/// AST arena 已释放；VHIRPool 及后续 IR 常驻此结构。
+/// AST arena 已释放；IRPool 及后续 IR 常驻此结构。
 /// StringPool / TypePool 由 VHIR 引用（ConstValue::String / TypeId），必须一起存活。
 pub struct PipelineResult {
     /// VHIR 节点池（Sea of Nodes）
-    pub vhir_pool: VHIRPool,
+    pub vhir_pool: IRPool,
     /// 顶层 Module 节点 ID 列表
     pub module_ids: Vec<NodeId>,
     /// 类型池（VHIR 节点内联的 TypeId 在此解析）
@@ -100,7 +100,7 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     // ================================================================
     // Phase 3: vhir（吃注解池，构建 Sea of Nodes）
     // ================================================================
-    let mut vhir_pool = VHIRPool::new();
+    let mut vhir_pool = IRPool::new();
     let module_ids = {
         let mut builder = VHIRBuilder::new(&mut vhir_pool, &sema_ctx);
         let ids = builder.build_all(&units);

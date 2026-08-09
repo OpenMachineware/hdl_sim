@@ -7,7 +7,7 @@
 use crate::hir::opt::Pass;
 use crate::hir::opt::PassResult;
 use crate::hir::ssa::{SSAInfo, SSAValueId};
-use crate::vhir::{NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
 pub struct CopyPropagation;
@@ -17,11 +17,7 @@ impl Pass for CopyPropagation {
         "copy-propagation"
     }
 
-    fn run(
-        &mut self,
-        pool: &mut VHIRPool,
-        ssa_info: &mut SSAInfo,
-    ) -> PassResult {
+    fn run(&mut self, pool: &mut IRPool, ssa_info: &mut SSAInfo) -> PassResult {
         let mut result = PassResult::default();
 
         // 1. 收集所有复制关系
@@ -44,7 +40,7 @@ impl Pass for CopyPropagation {
         // 3. 更新 SSA 值
         for value in &mut ssa_info.values {
             if let Some(def_node) = value.def_node {
-                if let VHIRKind::Assign { kind: _ } = pool.kind(def_node) {
+                if let IRKind::Assign { kind: _ } = pool.kind(def_node) {
                     let data_in = pool.data_in(def_node);
                     if data_in.len() == 2 {
                         let rhs = data_in[1];
@@ -69,19 +65,19 @@ impl CopyPropagation {
     /// 收集所有复制关系 (from -> to)
     fn collect_copies(
         &self,
-        pool: &VHIRPool,
+        pool: &IRPool,
         ssa_info: &SSAInfo,
     ) -> FxHashMap<SSAValueId, SSAValueId> {
         let mut copies = FxHashMap::default();
 
         for value in &ssa_info.values {
             if let Some(def_node) = value.def_node {
-                if let VHIRKind::Assign { kind: _ } = pool.kind(def_node) {
+                if let IRKind::Assign { kind: _ } = pool.kind(def_node) {
                     let data_in = pool.data_in(def_node);
                     if data_in.len() == 2 {
                         let rhs = data_in[1];
                         // 如果 rhs 是 Ref，则是复制
-                        if let VHIRKind::Ref { .. } = pool.kind(rhs) {
+                        if let IRKind::Ref { .. } = pool.kind(rhs) {
                             // 找到 rhs 对应的 SSA 值
                             if let Some(rhs_value) = self
                                 .find_ssa_value_for_node(pool, ssa_info, rhs)
@@ -129,7 +125,7 @@ impl CopyPropagation {
     /// 查找节点对应的 SSA 值
     fn find_ssa_value_for_node(
         &self,
-        #[allow(unused_variables)] pool: &VHIRPool,
+        #[allow(unused_variables)] pool: &IRPool,
         ssa_info: &SSAInfo,
         node_id: NodeId,
     ) -> Option<SSAValueId> {

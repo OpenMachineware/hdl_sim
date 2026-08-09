@@ -13,7 +13,7 @@ use crate::hir::opt::licm::LoopInvariantCodeMotion;
 use crate::hir::opt::simplify::AlgebraicSimplifier;
 use crate::hir::opt::value_numbering::GlobalValueNumbering;
 use crate::hir::ssa::SSAInfo;
-use crate::vhir::VHIRPool;
+use crate::vhir::IRPool;
 
 pub struct Combiner {
     passes: Vec<Box<dyn Pass>>,
@@ -38,7 +38,7 @@ impl Combiner {
 
     pub fn run(
         &mut self,
-        pool: &mut VHIRPool,
+        pool: &mut IRPool,
         ssa_info: &mut SSAInfo,
     ) -> PassResult {
         let mut total_result = PassResult::default();

@@ -5,7 +5,7 @@
 use crate::hir::opt::Pass;
 use crate::hir::opt::PassResult;
 use crate::hir::ssa::{SSAInfo, SSAValueId};
-use crate::vhir::{NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{IRKind, IRPool, NodeId};
 use rustc_hash::FxHashSet;
 
 pub struct DeadCodeElimination;
@@ -15,11 +15,7 @@ impl Pass for DeadCodeElimination {
         "dead-code-elimination"
     }
 
-    fn run(
-        &mut self,
-        pool: &mut VHIRPool,
-        ssa_info: &mut SSAInfo,
-    ) -> PassResult {
+    fn run(&mut self, pool: &mut IRPool, ssa_info: &mut SSAInfo) -> PassResult {
         let mut result = PassResult::default();
 
         // 1. 标记所有使用的 SSA 值
@@ -38,7 +34,7 @@ impl Pass for DeadCodeElimination {
             phi_nodes_to_remove.len() + assign_nodes_to_remove.len();
         result.changed = result.nodes_removed > 0;
 
-        // 简化：标记删除，实际移除需要 VHIRPool 支持
+        // 简化：标记删除，实际移除需要 IRPool 支持
         // 这里只记录统计
 
         result
@@ -49,7 +45,7 @@ impl DeadCodeElimination {
     /// 标记所有被使用的 SSA 值
     fn mark_used_values(
         &self,
-        pool: &VHIRPool,
+        pool: &IRPool,
         #[allow(unused_variables)] ssa_info: &SSAInfo,
     ) -> FxHashSet<SSAValueId> {
         #[allow(unused_mut)]
@@ -84,14 +80,14 @@ impl DeadCodeElimination {
     /// 查找死的赋值
     fn find_dead_assignments(
         &self,
-        pool: &VHIRPool,
+        pool: &IRPool,
         ssa_info: &SSAInfo,
         used_values: &FxHashSet<SSAValueId>,
     ) -> Vec<NodeId> {
         let mut dead = Vec::new();
 
         for (node_id, node) in pool.iter() {
-            if let VHIRKind::Assign { kind: _ } = &node.kind {
+            if let IRKind::Assign { kind: _ } = &node.kind {
                 // 检查赋值的结果是否被使用
                 // 简化: 如果没被使用，标记为死代码
                 let is_used = self.is_assignment_used(
@@ -112,7 +108,7 @@ impl DeadCodeElimination {
     /// 检查赋值是否被使用
     fn is_assignment_used(
         &self,
-        #[allow(unused_variables)] pool: &VHIRPool,
+        #[allow(unused_variables)] pool: &IRPool,
         ssa_info: &SSAInfo,
         assign_node_id: NodeId,
         used_values: &FxHashSet<SSAValueId>,

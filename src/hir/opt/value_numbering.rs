@@ -5,7 +5,7 @@
 use crate::hir::opt::Pass;
 use crate::hir::opt::PassResult;
 use crate::hir::ssa::SSAInfo;
-use crate::vhir::{ConstValue, NodeId, VHIRKind, VHIRPool};
+use crate::vhir::{ConstValue, IRKind, IRPool, NodeId};
 use rustc_hash::FxHashMap;
 
 pub struct GlobalValueNumbering;
@@ -17,7 +17,7 @@ impl Pass for GlobalValueNumbering {
 
     fn run(
         &mut self,
-        pool: &mut VHIRPool,
+        pool: &mut IRPool,
         #[allow(unused_variables)] ssa_info: &mut SSAInfo,
     ) -> PassResult {
         let mut result = PassResult::default();
@@ -47,9 +47,9 @@ impl Pass for GlobalValueNumbering {
 
 impl GlobalValueNumbering {
     /// 计算节点哈希
-    fn compute_hash(&self, pool: &VHIRPool, node_id: NodeId) -> u64 {
+    fn compute_hash(&self, pool: &IRPool, node_id: NodeId) -> u64 {
         match pool.kind(node_id) {
-            VHIRKind::BinaryOp { op, .. } => {
+            IRKind::BinaryOp { op, .. } => {
                 let data_in = pool.data_in(node_id);
                 let mut hash = *op as u64;
                 for child in data_in {
@@ -58,7 +58,7 @@ impl GlobalValueNumbering {
                 }
                 hash
             }
-            VHIRKind::Const { value, .. } => {
+            IRKind::Const { value, .. } => {
                 // 常数值的哈希
                 match value {
                     ConstValue::Int(v) => *v,

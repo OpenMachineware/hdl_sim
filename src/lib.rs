@@ -41,6 +41,6 @@ pub use sema::{
 };
 pub use vhir::{
     AssignKind, BinaryOpKind, CaseStyle, ConstValue, EdgeKind, EdgeRange,
-    JoinKind, LangTag, LoopKind, NodeId, PortDirection, ProcessKind,
-    UnaryOpKind, VHIRBuilder, VHIRKind, VHIRNode, VHIRPool,
+    IRKind, IRNode, IRPool, JoinKind, LangTag, LoopKind, NodeId, PortDirection,
+    ProcessKind, UnaryOpKind, VHIRBuilder,
 };

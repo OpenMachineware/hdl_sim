@@ -2,11 +2,11 @@
 
 //! VHIR 层次结构扫描器
 //!
-//! 遍历 VHIRPool，提取模块层次结构、端口、信号、实例化关系
+//! 遍历 IRPool，提取模块层次结构、端口、信号、实例化关系
 
 use crate::base::SymbolId;
-use crate::vhir::node::{NodeId, VHIRKind};
-use crate::vhir::pool::VHIRPool;
+use crate::vhir::node::{IRKind, NodeId};
+use crate::vhir::pool::IRPool;
 use rustc_hash::FxHashMap;
 
 /// 模块层次结构
@@ -45,11 +45,11 @@ pub struct SignalInfo {
 
 /// 层次结构扫描器
 pub struct HierarchyScanner<'a> {
-    pool: &'a VHIRPool,
+    pool: &'a IRPool,
 }
 
 impl<'a> HierarchyScanner<'a> {
-    pub fn new(pool: &'a VHIRPool) -> Self {
+    pub fn new(pool: &'a IRPool) -> Self {
         HierarchyScanner { pool }
     }
 
@@ -64,7 +64,7 @@ impl<'a> HierarchyScanner<'a> {
         };
 
         for (id, node) in self.pool.iter() {
-            if let VHIRKind::Module { name, port_cnt, signal_cnt, .. } =
+            if let IRKind::Module { name, port_cnt, signal_cnt, .. } =
                 &node.kind
             {
                 // 记录模块
@@ -83,8 +83,7 @@ impl<'a> HierarchyScanner<'a> {
                 // 记录端口
                 let mut port_infos = Vec::new();
                 for &port_id in port_nodes {
-                    if let VHIRKind::Port { name, .. } = self.pool.kind(port_id)
-                    {
+                    if let IRKind::Port { name, .. } = self.pool.kind(port_id) {
                         port_infos
                             .push(PortInfo { name: *name, node: port_id });
                     }
@@ -94,8 +93,7 @@ impl<'a> HierarchyScanner<'a> {
                 // 记录信号
                 let mut signal_infos = Vec::new();
                 for &sig_id in signal_nodes {
-                    if let VHIRKind::Signal { name, .. } =
-                        self.pool.kind(sig_id)
+                    if let IRKind::Signal { name, .. } = self.pool.kind(sig_id)
                     {
                         signal_infos
                             .push(SignalInfo { name: *name, node: sig_id });
@@ -109,10 +107,8 @@ impl<'a> HierarchyScanner<'a> {
 
                 for &logic_id in logic_nodes {
                     match self.pool.kind(logic_id) {
-                        VHIRKind::Instance {
-                            module_name,
-                            instance_name,
-                            ..
+                        IRKind::Instance {
+                            module_name, instance_name, ..
                         } => {
                             instance_infos.push(InstanceInfo {
                                 instance_name: *instance_name,
@@ -120,7 +116,7 @@ impl<'a> HierarchyScanner<'a> {
                                 instance_node: logic_id,
                             });
                         }
-                        VHIRKind::Process { .. } => {
+                        IRKind::Process { .. } => {
                             process_nodes.push(logic_id);
                         }
                         _ => {}
