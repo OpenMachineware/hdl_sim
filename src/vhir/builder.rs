@@ -319,6 +319,91 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                     &item_nodes,
                 ))
             }
+
+            // ---- 函数 / 任务 ----
+            AstDecl::Function {
+                name,
+                return_ty,
+                params,
+                stmts,
+                automatic,
+                ..
+            } => {
+                let ret_ty = self.ty_of(return_ty);
+                let param_cnt = params.len() as u16;
+                let mut data_in =
+                    Vec::with_capacity(params.len() + stmts.len());
+                for p in *params {
+                    let p_ty = match p.ty {
+                        Some(t) => self.ty_of(t),
+                        None => self.ctx.type_pool.int(),
+                    };
+                    let dir = match p.direction {
+                        Some(d) => map_port_dir(d),
+                        None => PortDirection::Input,
+                    };
+                    data_in.push(self.pool.alloc_node(
+                        IRKind::Param {
+                            name: p.name,
+                            direction: dir,
+                            ty: p_ty,
+                        },
+                        &[],
+                        &[],
+                    ));
+                }
+                for s in *stmts {
+                    data_in.push(self.build_statement(s));
+                }
+                Some(self.pool.alloc_node(
+                    IRKind::Function {
+                        name: *name,
+                        return_ty: ret_ty,
+                        param_cnt,
+                        automatic: *automatic,
+                    },
+                    &[],
+                    &data_in,
+                ))
+            }
+            AstDecl::Task { name, params, stmts, automatic, .. } => {
+                let param_cnt = params.len() as u16;
+                let mut data_in =
+                    Vec::with_capacity(params.len() + stmts.len());
+                for p in *params {
+                    let p_ty = match p.ty {
+                        Some(t) => self.ty_of(t),
+                        None => self.ctx.type_pool.int(),
+                    };
+                    let dir = match p.direction {
+                        Some(d) => map_port_dir(d),
+                        None => PortDirection::Input,
+                    };
+                    data_in.push(self.pool.alloc_node(
+                        IRKind::Param {
+                            name: p.name,
+                            direction: dir,
+                            ty: p_ty,
+                        },
+                        &[],
+                        &[],
+                    ));
+                }
+                for s in *stmts {
+                    data_in.push(self.build_statement(s));
+                }
+                Some(self.pool.alloc_node(
+                    IRKind::Function {
+                        name: *name,
+                        return_ty: TypeId::INVALID,
+                        param_cnt,
+                        automatic: *automatic,
+                    },
+                    &[],
+                    &data_in,
+                ))
+            }
+
             // Var 已在 build_module 里通过 build_signal_decl 处理
             _ => None,
         }

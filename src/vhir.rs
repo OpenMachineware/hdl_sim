@@ -21,8 +21,8 @@ pub mod scanner;
 pub use builder::VHIRBuilder;
 pub use node::{
     AssignKind, BinaryOpKind, CaseStyle, ConstValue, EdgeKind, EdgeRange,
-    IRKind, IRNode, JoinKind, LangTag, LoopKind, NodeId, PortDirection,
-    ProcessKind, UnaryOpKind,
+    IRKind, IRNode, JoinKind, JumpKind, LangTag, LoopKind, NodeId,
+    PortDirection, ProcessKind, UnaryOpKind,
 };
 pub use pool::IRPool;
 pub use scanner::{

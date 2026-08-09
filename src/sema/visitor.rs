@@ -236,15 +236,23 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 self.pop_scope();
             }
             AstDecl::Function {
-                syntax_id, return_ty, params, stmts, ..
+                syntax_id,
+                name,
+                return_ty,
+                params,
+                stmts,
+                ..
             } => {
-                self.push_scope();
+                // 先解析返回值类型并注册函数名到外层作用域，
+                // 然后 push 函数作用域并遍历形参/语句。
                 self.resolve_type(return_ty.syntax_id, return_ty);
                 if let Some(ret_ty_id) =
-                    self.ctx.syntax_to_type.get(&return_ty.syntax_id)
+                    self.ctx.syntax_to_type.get(&return_ty.syntax_id).copied()
                 {
-                    self.ctx.syntax_to_type.insert(*syntax_id, *ret_ty_id);
+                    self.ctx.syntax_to_type.insert(*syntax_id, ret_ty_id);
+                    self.declare(*name, *syntax_id, ret_ty_id);
                 }
+                self.push_scope();
                 for param in *params {
                     self.visit_param(param);
                 }
@@ -253,7 +261,10 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
                 self.pop_scope();
             }
-            AstDecl::Task { params, stmts, .. } => {
+            AstDecl::Task { syntax_id, name, params, stmts, .. } => {
+                let void_ty = self.ctx.type_pool.void();
+                self.ctx.syntax_to_type.insert(*syntax_id, void_ty);
+                self.declare(*name, *syntax_id, void_ty);
                 self.push_scope();
                 for param in *params {
                     self.visit_param(param);

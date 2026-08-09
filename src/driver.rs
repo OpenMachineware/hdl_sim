@@ -18,8 +18,10 @@ pub mod cli;
 pub mod context;
 pub mod pipeline;
 pub mod sema_check;
+pub mod vhir_check;
 
 pub use cli::hdlsim_main;
 pub use context::{CompileConfig, CompileCtx, OptLevel};
 pub use pipeline::{PipelineResult, run};
 pub use sema_check::{SemaTestOutput, sema_check};
+pub use vhir_check::{VhirTestOutput, vhir_check};

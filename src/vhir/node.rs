@@ -106,6 +106,8 @@ pub struct IRNode {
 //   Dist          data_in: [expr, item0, item1, ...]
 //   DistItem      data_in: [value, weight?]
 //   SeqDelay      data_in: [left, delay, right]
+//   Param         —
+//   Function      data_in: [param0, param1, ..., stmt0, stmt1, ...]
 
 #[derive(Debug, Clone)]
 pub enum IRKind {
@@ -132,6 +134,25 @@ pub enum IRKind {
     },
     Connection {
         port: SymbolId,
+    },
+
+    // ===== Function / Task =====
+    /// 函数/任务的形参。
+    /// direction 默认为 Input（无 direction 时）。
+    Param {
+        name: SymbolId,
+        direction: PortDirection,
+        ty: TypeId,
+    },
+    /// 函数或任务声明。
+    /// return_ty == TypeId::INVALID 表示任务（无返回值）。
+    /// data_in: [Param0, Param1, ..., Stmt0, Stmt1, ...]
+    ///          param_cnt 标注前部 param 的个数。
+    Function {
+        name: SymbolId,
+        return_ty: TypeId,
+        param_cnt: u16,
+        automatic: bool,
     },
 
     // ===== Process entry (control-flow root) =====
