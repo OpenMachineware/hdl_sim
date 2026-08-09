@@ -224,6 +224,77 @@ pub enum VHIRKind {
     Dist,
     DistItem,
     SeqDelay,
+
+    // ===== 连续赋值 =====
+    /// 连续赋值: assign lhs = rhs; （组合逻辑）
+    /// data_in: [lhs, rhs]
+    ContinuousAssign,
+
+    // ===== 断言/覆盖率 =====
+    /// 即时断言: assert(expr);
+    /// data_in: [expr]
+    ImmediateAssert {
+        label: Option<SymbolId>,
+    },
+    /// 并发断言: assert property (expr);
+    /// data_in: [expr]
+    ConcurrentAssert {
+        label: Option<SymbolId>,
+    },
+    /// 假设: assume property (expr);
+    /// data_in: [expr]
+    Assume {
+        label: Option<SymbolId>,
+    },
+    /// 覆盖: cover property (expr);
+    /// data_in: [expr]
+    Cover {
+        label: Option<SymbolId>,
+    },
+    /// 覆盖率组: covergroup name { ... }
+    Covergroup {
+        name: SymbolId,
+    },
+    /// 覆盖点: coverpoint expr { bins ... }
+    Coverpoint {
+        name: SymbolId,
+    },
+
+    // ===== 层次路径 =====
+    /// 层次路径引用: top.u1.sig
+    /// data_in: [] (HIR 阶段展开)
+    HierPath {
+        segments: Vec<SymbolId>,
+        ty: TypeId,
+    },
+
+    // ===== 事件推导占位 =====
+    /// 通配事件: @(*)
+    /// 用于 `always_comb` / `always_latch` 的敏感列表推导
+    EventWildcard,
+
+    // ===== 结构体/数组操作 =====
+    /// 结构体成员访问: struct.field
+    /// data_in: [struct_expr]
+    StructFieldAccess {
+        field: SymbolId,
+        ty: TypeId,
+    },
+    /// 数组元素访问: array[index]
+    /// data_in: [array_expr, index_expr]
+    ArrayAccess {
+        ty: TypeId,
+    },
+
+    // ===== HIR 层占位（后续扩展） =====
+    /// HIR 基本块（由 HIR Pass 生成）
+    HIRBasicBlock {
+        block_id: u32,
+    },
+    /// HIR Phi 节点（由 SSA 构造生成）
+    HIRPhi {
+        ty: TypeId,
+    },
 }
 
 // ============================================================================

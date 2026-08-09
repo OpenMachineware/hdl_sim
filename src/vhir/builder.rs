@@ -17,7 +17,7 @@
 use crate::ast::{
     AstType,
     decl::{
-        AstDecl, AstModuleItem, AstPort, AstPortConnection,
+        AstCoverItem, AstDecl, AstModuleItem, AstPort, AstPortConnection,
         PortDirection as AstPortDirection,
     },
     expr::{AstEvent, AstExpr, EdgeKind as AstEdgeKind, EventKind},
@@ -223,6 +223,94 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                     },
                     &[],
                     &conn_nodes,
+                ))
+            }
+            AstDecl::Assert { expr, label, span: _, syntax_id: _ } => {
+                let expr_node = self.build_expression(expr);
+                Some(self.pool.alloc_node(
+                    VHIRKind::ImmediateAssert { label: *label },
+                    &[],
+                    &[expr_node],
+                ))
+            }
+            AstDecl::Assume { expr, label, span: _, syntax_id: _ } => {
+                let expr_node = self.build_expression(expr);
+                Some(self.pool.alloc_node(
+                    VHIRKind::Assume { label: *label },
+                    &[],
+                    &[expr_node],
+                ))
+            }
+            AstDecl::Cover { expr, label, span: _, syntax_id: _ } => {
+                let expr_node = self.build_expression(expr);
+                Some(self.pool.alloc_node(
+                    VHIRKind::Cover { label: *label },
+                    &[],
+                    &[expr_node],
+                ))
+            }
+            AstDecl::AssertProperty { expr, label, span: _, syntax_id: _ } => {
+                let expr_node = self.build_expression(expr);
+                Some(self.pool.alloc_node(
+                    VHIRKind::ConcurrentAssert { label: *label },
+                    &[],
+                    &[expr_node],
+                ))
+            }
+            AstDecl::AssumeProperty { expr, label, span: _, syntax_id: _ } => {
+                let expr_node = self.build_expression(expr);
+                Some(self.pool.alloc_node(
+                    VHIRKind::Assume { label: *label },
+                    &[],
+                    &[expr_node],
+                ))
+            }
+            AstDecl::CoverProperty { expr, label, span: _, syntax_id: _ } => {
+                let expr_node = self.build_expression(expr);
+                Some(self.pool.alloc_node(
+                    VHIRKind::Cover { label: *label },
+                    &[],
+                    &[expr_node],
+                ))
+            }
+            #[allow(unused_variables)]
+            AstDecl::Covergroup { name, items, span, syntax_id: _ } => {
+                let mut item_nodes = Vec::new();
+                for item in *items {
+                    match item {
+                        #[allow(unused_variables)]
+                        AstCoverItem::Coverpoint {
+                            name,
+                            expr,
+                            bins,
+                            span,
+                            syntax_id: _,
+                        } => {
+                            let expr_node = self.build_expression(expr);
+                            let cp_node = self.pool.alloc_node(
+                                VHIRKind::Coverpoint { name: *name },
+                                &[],
+                                &[expr_node],
+                            );
+                            item_nodes.push(cp_node);
+                            // TODO: 处理 bins
+                        }
+                        #[allow(unused_variables)]
+                        AstCoverItem::Cross {
+                            name,
+                            points,
+                            bins,
+                            span,
+                            syntax_id: _,
+                        } => {
+                            // 暂时跳过 cross
+                        }
+                    }
+                }
+                Some(self.pool.alloc_node(
+                    VHIRKind::Covergroup { name: *name },
+                    &[],
+                    &item_nodes,
                 ))
             }
             // Var 已在 build_module 里通过 build_signal_decl 处理
@@ -638,23 +726,24 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                 &[],
                 &[],
             ),
-
             AstExpr::Identifier { name, .. } => self.pool.alloc_node(
                 VHIRKind::Ref { symbol: *name, ty },
                 &[],
                 &[],
             ),
             AstExpr::HierarchicalPath { segments, .. } => {
-                // v1: 折叠为对最后一段的 Ref（HIR 做真实层次解析）
-                let last =
+                // 获取最后一个 segment 的类型（暂用 int 占位）
+                #[allow(unused_variables)]
+                let last_seg =
                     segments.last().copied().unwrap_or(SymbolId::INVALID);
+                // 保留完整路径，交给 HIR 展开
+                let segments_vec: Vec<SymbolId> = segments.to_vec();
                 self.pool.alloc_node(
-                    VHIRKind::Ref { symbol: last, ty },
+                    VHIRKind::HierPath { segments: segments_vec, ty },
                     &[],
                     &[],
                 )
             }
-
             AstExpr::UnaryOp { op, operand, .. } => {
                 let o = self.build_expression(operand);
                 self.pool.alloc_node(
@@ -698,17 +787,21 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                 )
             }
             AstExpr::MemberAccess { object, field, .. } => {
-                let o = self.build_expression(object);
+                let object_node = self.build_expression(object);
                 self.pool.alloc_node(
-                    VHIRKind::MemberAccess { field: *field, ty },
+                    VHIRKind::StructFieldAccess { field: *field, ty },
                     &[],
-                    &[o],
+                    &[object_node],
                 )
             }
             AstExpr::Index { array, index, .. } => {
-                let a = self.build_expression(array);
-                let i = self.build_expression(index);
-                self.pool.alloc_node(VHIRKind::Index { ty }, &[], &[a, i])
+                let array_node = self.build_expression(array);
+                let index_node = self.build_expression(index);
+                self.pool.alloc_node(
+                    VHIRKind::ArrayAccess { ty },
+                    &[],
+                    &[array_node, index_node],
+                )
             }
             AstExpr::Slice { array, left, right, .. } => {
                 let a = self.build_expression(array);
@@ -873,9 +966,13 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
             }
             return result;
         }
-        // EventWildcard：无显式事件，返回空 Vec
+        // EventWildcard：保留为特殊节点，HIR 推导敏感列表
         if let AstExpr::EventWildcard { .. } = event.expr {
-            return Vec::new();
+            return vec![self.pool.alloc_node(
+                VHIRKind::EventWildcard,
+                &[],
+                &[],
+            )];
         }
         // 单事件：正常构建 1 个 EventControl 节点
         let expr_n = self.build_expression(event.expr);

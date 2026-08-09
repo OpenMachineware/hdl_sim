@@ -16,6 +16,7 @@
 pub mod builder;
 pub mod node;
 pub mod pool;
+pub mod scanner;
 
 pub use builder::VHIRBuilder;
 pub use node::{
@@ -24,3 +25,6 @@ pub use node::{
     UnaryOpKind, VHIRKind, VHIRNode,
 };
 pub use pool::VHIRPool;
+pub use scanner::{
+    HierarchyScanner, InstanceInfo, ModuleHierarchy, PortInfo, SignalInfo,
+};

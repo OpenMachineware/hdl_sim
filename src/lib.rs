@@ -3,6 +3,7 @@ pub mod base;
 pub mod diagnostics;
 pub mod display;
 pub mod driver;
+pub mod hir;
 pub mod lex;
 pub mod parser;
 pub mod sema;
@@ -22,6 +23,14 @@ pub use diagnostics::{
 };
 pub use display::DiagnosticEmitter;
 pub use driver::{CompileConfig, CompileCtx, OptLevel, PipelineResult, run};
+pub use hir::{
+    AlgebraicSimplifier, BasicBlock, BasicBlockId, CFGBuilder,
+    ConditionalConstantPropagation, ConstantPropagation, CopyPropagation,
+    DeadAssignmentElimination, DeadCodeElimination, GlobalValueNumbering,
+    HIRScanner, LoopInvariantCodeMotion, OptimizationStats, Pass, PassResult,
+    PhiInfo, SSABuilder, SSAInfo, SSAValue, SSAValueId, SwitchCase, Terminator,
+    UnSSABuilder, UnSSAResult,
+};
 pub use lex::{
     CharStream, LexError, LexErrorKind, LexToken, Lexer, Preprocessor, Token,
     TokenKind, Trivia,
