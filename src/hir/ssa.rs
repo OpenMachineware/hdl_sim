@@ -238,9 +238,12 @@ where
             let preds = self.preds_map.get(&b).cloned().unwrap_or_default();
             for &runner in &preds {
                 let mut runner = runner;
+                let mut df_steps = 0;
+                let max_df_steps = (self.block_count as usize) * 2;
                 // 沿支配树向上走，直到 runner 支配 b
                 while (runner.0 as usize) < (self.block_count as usize)
                     && !self.dominates(doms, runner, b)
+                    && df_steps < max_df_steps
                 {
                     df.entry(runner).or_default().push(b);
                     // 移到 runner 的直接支配者
@@ -248,6 +251,7 @@ where
                         Some(idom) => idom,
                         None => break,
                     };
+                    df_steps += 1;
                 }
             }
         }
@@ -271,7 +275,9 @@ where
             return true;
         }
         let mut cur = b;
-        loop {
+        let mut steps = 0;
+        let max_steps = doms.len() + 1;
+        while steps < max_steps {
             let next = doms[cur.0 as usize];
             match next {
                 Some(idom) => {
@@ -285,7 +291,9 @@ where
                 }
                 None => return false,
             }
+            steps += 1;
         }
+        false
     }
 
     fn build_dom_children(
@@ -533,10 +541,19 @@ where
         if let IRKind::Ref { symbol, .. } = self.pool.kind(node_id) {
             if let Some(stack) = self.version_stacks.get(&symbol) {
                 if let Some(&ssa_id) = stack.last() {
-                    // 用最新的 SSA 值节点替换
                     if let Some(value) = self.ssa_values.get(ssa_id.0 as usize)
                     {
-                        return value.def_node;
+                        if let Some(def) = value.def_node {
+                            // def_node 是 Assign 时，应返回其 LHS（Ref 节点）
+                            // 而非整个 Assign 节点
+                            if matches!(
+                                self.pool.kind(def),
+                                IRKind::Assign { .. }
+                            ) {
+                                return self.pool.data_in(def).first().copied();
+                            }
+                            return Some(def);
+                        }
                     }
                 }
             }

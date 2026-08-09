@@ -3,9 +3,10 @@
 //! 如果一个信号在赋值后、下次赋值前从未被读，
 //! 则前面的赋值是死赋值，可以删除。
 
+use crate::base::SymbolId;
 use crate::hir::opt::{Pass, PassContext, PassResult};
 use crate::vhir::{IRKind, IRPool, NodeId};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 pub struct DeadAssignElim;
 
@@ -17,9 +18,8 @@ impl Pass for DeadAssignElim {
     fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
 
-        // 1. 收集所有被读的符号
-        let mut read_symbols: FxHashMap<NodeId, FxHashSet<NodeId>> =
-            FxHashMap::default();
+        // 1. 收集每个符号被哪些节点读取（除 Assign lhs 外）
+        let mut read_symbols: FxHashMap<SymbolId, usize> = FxHashMap::default();
 
         for (_bid, nodes) in &ctx.block_nodes {
             for &node in nodes {
@@ -27,22 +27,22 @@ impl Pass for DeadAssignElim {
                     continue;
                 }
                 let data = pool.data_in(node).to_vec();
-                for (i, child) in data.iter().enumerate() {
+                for (i, &child) in data.iter().enumerate() {
                     if i == 0
                         && matches!(pool.kind(node), IRKind::Assign { .. })
                     {
-                        continue;
+                        continue; // 跳过 Assign 的 lhs
                     }
-                    if matches!(pool.kind(*child), IRKind::Ref { .. }) {
-                        read_symbols.entry(*child).or_default().insert(node);
+                    if let IRKind::Ref { symbol, .. } = pool.kind(child) {
+                        *read_symbols.entry(*symbol).or_insert(0) += 1;
                     }
                 }
             }
         }
 
-        // 2. 连续赋值检测
+        // 2. 连续赋值检测：如果同符号连续赋值且中间无读，则前一赋值为死
         for (_bid, nodes) in &ctx.block_nodes {
-            let mut last_assign: FxHashMap<NodeId, NodeId> =
+            let mut last_assign: FxHashMap<SymbolId, NodeId> =
                 FxHashMap::default();
 
             for &node in nodes {
@@ -56,23 +56,21 @@ impl Pass for DeadAssignElim {
                 if data.len() < 2 {
                     continue;
                 }
-                let lhs = data[0];
-                if !matches!(pool.kind(lhs), IRKind::Ref { .. }) {
-                    continue;
-                }
-
-                if let Some(&prev_assign) = last_assign.get(&lhs) {
-                    // 前一赋值是否为死？
+                let lhs_sym = match pool.kind(data[0]) {
+                    IRKind::Ref { symbol, .. } => *symbol,
+                    _ => continue,
+                };
+                if let Some(&prev_assign) = last_assign.get(&lhs_sym) {
+                    // 总读取数 = 0 则前一赋值肯定无读
                     let reads =
-                        read_symbols.get(&lhs).map(|s| s.len()).unwrap_or(0);
-                    if reads <= 1 {
-                        // 只有当前 assign 在"读"这个符号
+                        read_symbols.get(&lhs_sym).copied().unwrap_or(0);
+                    if reads == 0 {
                         pool.mark_dead(prev_assign);
                         result.dead_nodes += 1;
                         result.changed = true;
                     }
                 }
-                last_assign.insert(lhs, node);
+                last_assign.insert(lhs_sym, node);
             }
         }
 

@@ -15,7 +15,7 @@
 //!   （如 `a += b` → `a = a + b`）。
 
 use crate::ast::{
-    AstType,
+    AstType, IntegerBase,
     decl::{
         AstCoverItem, AstDecl, AstModuleItem, AstPort, AstPortConnection,
         PortDirection as AstPortDirection,
@@ -830,8 +830,8 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
     fn build_expression(&mut self, expr: &AstExpr) -> NodeId {
         let ty = self.expr_ty(expr);
         match expr {
-            AstExpr::LiteralInt { value, .. } => {
-                let v = value.parse::<u64>().unwrap_or(0);
+            AstExpr::LiteralInt { value, base, .. } => {
+                let v = parse_int_literal(value, *base);
                 self.pool.alloc_node(
                     IRKind::Const { value: ConstValue::Int(v), ty },
                     &[],
@@ -1129,8 +1129,8 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
 
     fn eval_const(&self, expr: &AstExpr) -> Option<ConstValue> {
         match expr {
-            AstExpr::LiteralInt { value, .. } => {
-                Some(ConstValue::Int(value.parse::<u64>().unwrap_or(0)))
+            AstExpr::LiteralInt { value, base, .. } => {
+                Some(ConstValue::Int(parse_int_literal(value, *base)))
             }
             AstExpr::LiteralReal { value, .. } => {
                 Some(ConstValue::Real(*value))
@@ -1187,6 +1187,38 @@ fn map_port_dir(d: AstPortDirection) -> PortDirection {
         AstPortDirection::Inout => PortDirection::Inout,
         AstPortDirection::Ref => PortDirection::Ref,
         AstPortDirection::Clocking => PortDirection::Clocking,
+    }
+}
+
+/// 根据进制基数和数字字符串解析整数字面量值。
+/// 支持二进制（b/B）、八进制（o/O）、十进制（d/D）、十六进制（h/H）。
+/// 会自动去除字符串中的下划线（如 `32'hFFFF_FFFF`）。
+fn parse_int_literal(digits: &str, base: IntegerBase) -> u64 {
+    let cleaned: String = digits.chars().filter(|c| *c != '_').collect();
+    if cleaned.is_empty() {
+        return 0;
+    }
+    let radix = match base {
+        IntegerBase::Binary => 2,
+        IntegerBase::Octal => 8,
+        IntegerBase::Decimal => 10,
+        IntegerBase::Hex => 16,
+        IntegerBase::Unbased => 10, // 默认当作十进制
+    };
+    // max_digits: 该进制下 64 位能表示的最大位数
+    let max_digits = match radix {
+        2 => 64,
+        8 => 22,
+        10 => 20,
+        16 => 16,
+        _ => 64,
+    };
+    // 对于超长字面量（超过 64 位），取低 64 位
+    if cleaned.len() > max_digits {
+        let tail = &cleaned[cleaned.len().saturating_sub(max_digits)..];
+        u64::from_str_radix(tail, radix).unwrap_or(0)
+    } else {
+        u64::from_str_radix(&cleaned, radix).unwrap_or(0)
     }
 }
 

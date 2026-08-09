@@ -7,7 +7,7 @@ use crate::hir::opt::{Pass, PassContext, PassResult};
 use crate::vhir::{
     BinaryOpKind, ConstValue, IRKind, IRPool, NodeId, UnaryOpKind,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 pub struct SimplifyPass;
 
@@ -137,7 +137,8 @@ fn detect_simplify_binary(
             (Mul, 0) => {
                 return Some(Replacement::Const(ConstValue::Int(0), ty));
             }
-            (BitAnd, v) if v == u64::MAX => {
+            // 对任意宽度的全 1 掩码（v 满足 v>0 且 v+1 是 2 的幂）
+            (BitAnd, v) if is_all_ones(v) => {
                 return Some(Replacement::Node(lhs));
             }
             _ => {}
@@ -156,6 +157,13 @@ fn detect_simplify_binary(
     }
 
     None
+}
+
+/// 判断某个 u64 值是否代表全 1 掩码（对任意位宽）。
+/// 全 1 掩码满足：v > 0 且 (v & (v + 1)) == 0。
+/// 例：0xFFFF_FFFF (32'b1) → true; 0xFFFF_FFFF_FFFF_FFFF (64'b1) → true。
+fn is_all_ones(v: u64) -> bool {
+    v > 0 && (v & (v + 1)) == 0
 }
 
 fn detect_simplify_unary(
