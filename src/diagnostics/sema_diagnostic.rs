@@ -94,6 +94,13 @@ impl SemaError {
                     .with_note("this port is not connected in the instance")
                     .with_help("connect the port or use a default value")
             }
+            SemaErrorKind::PortCountMismatch { module, expected, got } => {
+                Diagnostic::error(format!(
+                    "port count mismatch for module '{}': expected {}, got {}",
+                    module, expected, got
+                ))
+                .with_help("check the port list of the instantiated module")
+            }
             SemaErrorKind::ArrayIndexError { message } => {
                 Diagnostic::error(format!("array index error: {}", message))
                     .with_help("check the array index")

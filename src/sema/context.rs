@@ -66,6 +66,11 @@ pub struct SemaContext<'a> {
     /// Identifier 时查此表，将符号引用直接替换为其常量值，以便进一步
     /// 推导逻辑向量宽度、generate 条件等。
     pub const_values: FxHashMap<SymbolId, u64>,
+
+    /// 模块名 → 端口列表（端口名 + 方向）。
+    ///
+    /// 模块定义时填充，模块实例化时用于验证端口连接。
+    pub module_ports: FxHashMap<SymbolId, Vec<SymbolId>>,
 }
 
 impl<'a> SemaContext<'a> {
@@ -81,6 +86,7 @@ impl<'a> SemaContext<'a> {
             typedefs: FxHashMap::default(),
             defined_design_units: FxHashMap::default(),
             const_values: FxHashMap::default(),
+            module_ports: FxHashMap::default(),
         }
     }
 

@@ -169,7 +169,6 @@ endmodule
 // ── 模块未找到 ────────────────────────────────────────
 
 #[test]
-#[ignore = "sema gap: 未实例化模块验证（模块查找表未实现）"]
 fn module_not_found() {
     let out = sema_check(
         r#"

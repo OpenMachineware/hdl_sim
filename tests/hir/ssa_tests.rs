@@ -147,7 +147,6 @@ fn while_loop_phi() {
 }
 
 #[test]
-#[ignore = "for 循环的支配树计算待修复"]
 fn for_loop_phi() {
     let (_pool, ssa) = build_ssa(
         "module m;\n\
@@ -163,7 +162,6 @@ fn for_loop_phi() {
 }
 
 #[test]
-#[ignore = "for 循环的支配树计算待修复"]
 fn multi_var_loop_phi() {
     let (_pool, ssa) = build_ssa(
         "module m;\n\

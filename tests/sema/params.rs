@@ -51,8 +51,6 @@ fn test_parameter_untyped() {
 // ==================== localparam 用作宽度 ====================
 
 #[test]
-#[ignore = "resolver eval_constant_expression 不支持 Identifier 引用 \
-            localparam 求值；需要 sema 支持 localparam 符号 → 值的常量折叠"]
 fn test_localparam_used_in_width() {
     // localparam 常量折叠到数组宽度
     // 限制：resolver 的 eval_constant_expression 只支持 LiteralInt 和

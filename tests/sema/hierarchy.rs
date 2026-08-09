@@ -73,7 +73,6 @@ fn test_multiple_instances() {
 // ==================== 负例 ====================
 
 #[test]
-#[ignore = "sema gap: 未声明模块名实例化 sema 当前不报 ModuleNotFound"]
 fn test_undeclared_module_instantiation() {
     let src = r#"
     module top;

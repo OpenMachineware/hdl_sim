@@ -263,7 +263,6 @@ endmodule
 // ================================================================
 
 #[test]
-#[ignore = "semantics: $clog2 在 sema 阶段被报告为未声明标识符"]
 fn system_call() {
     let out = vhir_check(
         "module top; logic [7:0] a; assign a = $clog2(8); endmodule",

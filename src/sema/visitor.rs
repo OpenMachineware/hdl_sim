@@ -131,6 +131,10 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 span,
             } => match self.ctx.try_register_design_unit(*name, *syntax_id) {
                 Ok(()) => {
+                    // 注册模块端口列表（用于实例化时验证）
+                    let port_names: Vec<SymbolId> =
+                        ports.iter().map(|p| p.name).collect();
+                    self.ctx.module_ports.insert(*name, port_names);
                     self.push_scope();
                     for port in *ports {
                         self.visit_port(port);
@@ -284,25 +288,65 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     self.declare(*name, *syntax_id, ty_id);
                 }
             }
-            AstDecl::StructDef { syntax_id, name, fields, .. } => {
+            AstDecl::StructDef { syntax_id, name, fields, packed, .. } => {
+                // 先解析字段类型（填充 syntax_to_type）
                 for field in *fields {
                     self.resolve_type(field.ty.syntax_id, field.ty);
                 }
-                let maybe_ty = self.ctx.syntax_to_type.get(syntax_id).copied();
-                if let Some(ty_id) = maybe_ty {
-                    self.ctx.register_typedef_name(*name, ty_id);
-                    self.declare(*name, *syntax_id, ty_id);
-                }
+                // 创建 struct 类型本身
+                let ty_id = {
+                    let mut resolver = TypeResolver::new(
+                        self.ctx.type_pool,
+                        &mut self.ctx.errors,
+                        &self.ctx.typedefs,
+                        &self.ctx.const_values,
+                    );
+                    let mut resolved_fields = Vec::new();
+                    for f in *fields {
+                        let field_ty = self
+                            .ctx
+                            .syntax_to_type
+                            .get(&f.ty.syntax_id)
+                            .copied()
+                            .unwrap_or_else(|| self.ctx.type_pool.logic());
+                        resolved_fields.push(
+                            crate::base::type_pool::StructField {
+                                name: f.name,
+                                ty: field_ty,
+                            },
+                        );
+                    }
+                    self.ctx.type_pool.create_struct(resolved_fields, *packed)
+                };
+                self.ctx.syntax_to_type.insert(*syntax_id, ty_id);
+                self.ctx.register_typedef_name(*name, ty_id);
+                self.declare(*name, *syntax_id, ty_id);
             }
-            AstDecl::UnionDef { syntax_id, name, fields, .. } => {
+            AstDecl::UnionDef { syntax_id, name, fields, packed, .. } => {
                 for field in *fields {
                     self.resolve_type(field.ty.syntax_id, field.ty);
                 }
-                let maybe_ty = self.ctx.syntax_to_type.get(syntax_id).copied();
-                if let Some(ty_id) = maybe_ty {
-                    self.ctx.register_typedef_name(*name, ty_id);
-                    self.declare(*name, *syntax_id, ty_id);
-                }
+                let ty_id = {
+                    let mut resolved_fields = Vec::new();
+                    for f in *fields {
+                        let field_ty = self
+                            .ctx
+                            .syntax_to_type
+                            .get(&f.ty.syntax_id)
+                            .copied()
+                            .unwrap_or_else(|| self.ctx.type_pool.logic());
+                        resolved_fields.push(
+                            crate::base::type_pool::StructField {
+                                name: f.name,
+                                ty: field_ty,
+                            },
+                        );
+                    }
+                    self.ctx.type_pool.create_union(resolved_fields, *packed)
+                };
+                self.ctx.syntax_to_type.insert(*syntax_id, ty_id);
+                self.ctx.register_typedef_name(*name, ty_id);
+                self.declare(*name, *syntax_id, ty_id);
             }
             AstDecl::EnumDef { syntax_id, name, base_ty, values, .. } => {
                 if let Some(ty) = base_ty {
@@ -423,7 +467,38 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     self.visit_gen_case_item(item);
                 }
             }
-            AstDecl::Instance { params, conns, .. } => {
+            AstDecl::Instance {
+                module,
+                params,
+                conns,
+                syntax_id,
+                span,
+                ..
+            } => {
+                // 验证模块名是否在已注册的设计单元中
+                if !self.ctx.defined_design_units.contains_key(module) {
+                    let err = SemaError::new(
+                        *syntax_id,
+                        SemaErrorKind::ModuleNotFound { name: *module },
+                        *span,
+                    );
+                    self.ctx.errors.push(err);
+                }
+                // 验证端口连接数与定义匹配
+                if let Some(module_ports) = self.ctx.module_ports.get(module) {
+                    if conns.len() != module_ports.len() {
+                        let err = SemaError::new(
+                            *syntax_id,
+                            SemaErrorKind::PortCountMismatch {
+                                module: *module,
+                                expected: module_ports.len(),
+                                got: conns.len(),
+                            },
+                            *span,
+                        );
+                        self.ctx.errors.push(err);
+                    }
+                }
                 // 实例化：参数重载表达式 + 端口连接表达式都需做符号查找
                 for param in *params {
                     self.visit_expr(param.expr);

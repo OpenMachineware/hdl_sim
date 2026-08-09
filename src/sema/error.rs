@@ -132,6 +132,12 @@ impl SemaError {
             SemaErrorKind::UnconnectedPort { name } => {
                 format!("unconnected port: {}", name)
             }
+            SemaErrorKind::PortCountMismatch { module, expected, got } => {
+                format!(
+                    "port count mismatch for module '{}': expected {}, got {}",
+                    module, expected, got
+                )
+            }
             SemaErrorKind::ArrayIndexError { message } => {
                 format!("array index error: {}", message)
             }
@@ -181,70 +187,141 @@ pub enum SemaErrorKind {
     // ========================================================================
     // 类型错误
     // ========================================================================
-    TypeMismatch { expected: TypeId, found: TypeId },
-    InvalidType { message: String },
-    TypeNotFound { name: String },
-    TypeAlreadyDefined { name: String },
-    IncompatibleTypes { left: TypeId, right: TypeId, op: String },
-    UnsupportedType { message: String },
-    WidthMismatch { expected: u64, found: u64 },
-    SignednessMismatch { left: String, right: String },
+    TypeMismatch {
+        expected: TypeId,
+        found: TypeId,
+    },
+    InvalidType {
+        message: String,
+    },
+    TypeNotFound {
+        name: String,
+    },
+    TypeAlreadyDefined {
+        name: String,
+    },
+    IncompatibleTypes {
+        left: TypeId,
+        right: TypeId,
+        op: String,
+    },
+    UnsupportedType {
+        message: String,
+    },
+    WidthMismatch {
+        expected: u64,
+        found: u64,
+    },
+    SignednessMismatch {
+        left: String,
+        right: String,
+    },
 
     // ========================================================================
     // 符号错误
     // ========================================================================
-    SymbolNotFound { name: String },
-    SymbolAlreadyDefined { name: String },
-    SymbolNotResolved { name: String },
+    SymbolNotFound {
+        name: String,
+    },
+    SymbolAlreadyDefined {
+        name: String,
+    },
+    SymbolNotResolved {
+        name: String,
+    },
 
     // ========================================================================
     // 作用域错误
     // ========================================================================
-    ScopeError { message: String },
-    HierarchicalPathError { message: String },
+    ScopeError {
+        message: String,
+    },
+    HierarchicalPathError {
+        message: String,
+    },
 
     // ========================================================================
     // 赋值错误
     // ========================================================================
-    AssignmentError { message: String },
-    ReadOnlySignal { name: String },
-    InvalidLValue { message: String },
+    AssignmentError {
+        message: String,
+    },
+    ReadOnlySignal {
+        name: String,
+    },
+    InvalidLValue {
+        message: String,
+    },
 
     // ========================================================================
     // 端口/连接错误
     // ========================================================================
-    PortMismatch { port_name: String, expected: TypeId, found: TypeId },
-    PortDirectionMismatch { port_name: String, expected: String, found: String },
-    UnconnectedPort { name: String },
+    PortMismatch {
+        port_name: String,
+        expected: TypeId,
+        found: TypeId,
+    },
+    PortDirectionMismatch {
+        port_name: String,
+        expected: String,
+        found: String,
+    },
+    UnconnectedPort {
+        name: String,
+    },
+    /// 模块实例化时端口连接数与定义不匹配
+    PortCountMismatch {
+        module: SymbolId,
+        expected: usize,
+        got: usize,
+    },
 
     // ========================================================================
     // 数组错误
     // ========================================================================
-    ArrayIndexError { message: String },
-    ArrayBoundError { message: String },
+    ArrayIndexError {
+        message: String,
+    },
+    ArrayBoundError {
+        message: String,
+    },
 
     // ========================================================================
     // 模块错误
     // ========================================================================
-    ModuleNotFound { name: String },
-    ModuleAlreadyDefined { name: String },
+    ModuleNotFound {
+        name: SymbolId,
+    },
+    ModuleAlreadyDefined {
+        name: String,
+    },
 
     // ========================================================================
     // 常量求值错误
     // ========================================================================
-    ConstEvalError { message: String },
+    ConstEvalError {
+        message: String,
+    },
 
     // ========================================================================
     // 事件控制错误
     // ========================================================================
-    EventControlError { message: String },
+    EventControlError {
+        message: String,
+    },
 
     // ========================================================================
     // 通用错误
     // ========================================================================
-    NotImplemented { feature: String },
-    InternalError { message: String },
-    UndeclaredIdent { name: SymbolId },
+    NotImplemented {
+        feature: String,
+    },
+    InternalError {
+        message: String,
+    },
+    UndeclaredIdent {
+        name: SymbolId,
+    },
 }
 
 // ============================================================================

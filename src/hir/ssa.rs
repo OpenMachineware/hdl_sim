@@ -173,14 +173,28 @@ where
                 let bid = BasicBlockId(i as u32);
                 let preds =
                     self.preds_map.get(&bid).cloned().unwrap_or_default();
-                if preds.is_empty() {
-                    doms[i] = None;
-                    continue;
+                // 找到第一个已定义 dom 的前驱作为起点
+                let mut new_dom: Option<BasicBlockId> = None;
+                for pred in &preds {
+                    if let Some(pred_dom) = doms[pred.0 as usize] {
+                        new_dom = Some(pred_dom);
+                        break;
+                    }
                 }
-                let mut new_dom = doms[preds[0].0 as usize];
-                for pred in &preds[1..] {
-                    let pred_dom = doms[pred.0 as usize];
-                    new_dom = Self::intersect(new_dom, pred_dom, &doms);
+                // 与其余已定义 dom 的前驱做 intersect
+                for pred in &preds {
+                    if let Some(pred_dom) = doms[pred.0 as usize] {
+                        if new_dom.is_none() {
+                            new_dom = Some(pred_dom);
+                        } else {
+                            new_dom =
+                                Self::intersect(new_dom, Some(pred_dom), &doms);
+                        }
+                    }
+                }
+                if new_dom.is_none() {
+                    // 所有前驱都没定义，保持当前值
+                    continue;
                 }
                 if doms[i] != new_dom {
                     doms[i] = new_dom;

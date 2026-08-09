@@ -196,7 +196,6 @@ endmodule
 // ── struct 不匹配 ─────────────────────────────────────
 
 #[test]
-#[ignore = "sema bug: struct 类型变量声明未正确加入作用域"]
 fn struct_to_scalar_usage() {
     let out = sema_check(
         r#"
@@ -232,7 +231,6 @@ endmodule
 // ── 端口数量不匹配 ────────────────────────────────────
 
 #[test]
-#[ignore = "sema gap: 端口连接验证（端口数量/名称匹配）暂未实现"]
 fn port_count_mismatch_few_ports() {
     let out = sema_check(
         r#"
@@ -250,7 +248,6 @@ endmodule
 }
 
 #[test]
-#[ignore = "sema gap: 模块实例化时未验证被实例化模块是否存在"]
 fn module_not_found_on_instantiation() {
     let out = sema_check(
         r#"
