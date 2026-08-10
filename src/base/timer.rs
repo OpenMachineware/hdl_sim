@@ -1,192 +1,116 @@
-//! 计时器 - 性能测量
+//! 性能计时
+//!
+//! 按阶段记录耗时，用于评估优化收益。通过 `--timing` 命令行参数开启。
+//!
+//! # 使用方式
+//! ```ignore
+//! timing::init();
+//! {
+//!     let _t = timing::span("compile");
+//!     // ... 执行被计时的代码 ...
+//! }
+//! timing::report();  // 打印报告并重置
+//! ```
+//!
+//! 当 `init()` 未被调用时，`span()` 返回零开销 SpanGuard（不调用 Instant::now()）。
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-// ============================================================================
-// Timer
-// ============================================================================
+// ============================================================
+// 全局状态
+// ============================================================
 
-pub struct Timer {
-    start: Instant,
-    label: String,
-    parent: Option<String>,
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static RECORDS: Mutex<BTreeMap<&'static str, Duration>> =
+    Mutex::new(BTreeMap::new());
+
+// ============================================================
+// 公开 API
+// ============================================================
+
+/// 开启计时。
+pub fn init() {
+    ENABLED.store(true, Ordering::Release);
 }
 
-impl Timer {
-    pub fn new(label: impl Into<String>) -> Self {
-        Timer { start: Instant::now(), label: label.into(), parent: None }
-    }
-
-    pub fn with_parent(mut self, parent: impl Into<String>) -> Self {
-        self.parent = Some(parent.into());
-        self
-    }
-
-    pub fn elapsed(&self) -> Duration {
-        self.start.elapsed()
-    }
-
-    pub fn elapsed_ms(&self) -> f64 {
-        self.elapsed().as_secs_f64() * 1000.0
-    }
-
-    pub fn elapsed_us(&self) -> f64 {
-        self.elapsed().as_secs_f64() * 1_000_000.0
-    }
-
-    pub fn elapsed_ns(&self) -> u128 {
-        self.elapsed().as_nanos()
+/// 创建一个计时段。
+///
+/// 计时未开启时，返回零开销 SpanGuard（不调用 Instant::now()）。
+/// 计时开启时，SpanGuard 在 drop 时自动记录从创建到 drop 的耗时。
+#[inline]
+pub fn span(label: &'static str) -> SpanGuard {
+    if ENABLED.load(Ordering::Relaxed) {
+        SpanGuard { label: Some(label), start: Some(Instant::now()) }
+    } else {
+        SpanGuard { label: None, start: None }
     }
 }
 
-impl Drop for Timer {
+/// 计时段 RAII guard。
+///
+/// 当计时开启时，drop 自动将耗时累加到对应 label。
+/// 当计时未开启时，drop 是 no-op。
+pub struct SpanGuard {
+    label: Option<&'static str>,
+    start: Option<Instant>,
+}
+
+impl Drop for SpanGuard {
     fn drop(&mut self) {
-        let ms = self.elapsed_ms();
-        let label = &self.label;
-        let parent = self
-            .parent
-            .as_ref()
-            .map(|p| format!(" [{}]", p))
-            .unwrap_or_default();
-        println!("⏱️  {}{}: {:.2}ms", label, parent, ms);
-    }
-}
-
-// ============================================================================
-// TimerGuard - 手动控制的计时器
-// ============================================================================
-
-pub struct TimerGuard {
-    start: Instant,
-    label: String,
-    stopped: bool,
-}
-
-impl TimerGuard {
-    pub fn new(label: impl Into<String>) -> Self {
-        TimerGuard {
-            start: Instant::now(),
-            label: label.into(),
-            stopped: false,
-        }
-    }
-
-    pub fn stop(&mut self) -> Duration {
-        let elapsed = self.start.elapsed();
-        self.stopped = true;
-        elapsed
-    }
-
-    pub fn elapsed(&self) -> Duration {
-        self.start.elapsed()
-    }
-
-    pub fn elapsed_ms(&self) -> f64 {
-        self.elapsed().as_secs_f64() * 1000.0
-    }
-
-    pub fn report(&self) -> String {
-        format!("{}: {:.2}ms", self.label, self.elapsed_ms())
-    }
-}
-
-impl Drop for TimerGuard {
-    fn drop(&mut self) {
-        if !self.stopped {
-            let ms = self.elapsed_ms();
-            eprintln!("⏱️  {}: {:.2}ms", self.label, ms);
+        let Some(label) = self.label else {
+            return;
+        };
+        let dur = self.start.unwrap().elapsed();
+        if let Ok(mut guard) = RECORDS.lock() {
+            *guard.entry(label).or_insert(Duration::ZERO) += dur;
         }
     }
 }
 
-// ============================================================================
-// GlobalTimer - 全局计时器
-// ============================================================================
+/// 打印计时报告并重置。
+pub fn report() {
+    ENABLED.store(false, Ordering::Release);
 
-pub struct GlobalTimer {
-    timers: HashMap<String, Duration>,
-    current: HashMap<String, Instant>,
-}
-
-impl GlobalTimer {
-    pub fn new() -> Self {
-        GlobalTimer { timers: HashMap::new(), current: HashMap::new() }
-    }
-
-    pub fn start(&mut self, label: impl Into<String>) {
-        let label = label.into();
-        self.current.insert(label.clone(), Instant::now());
-    }
-
-    pub fn stop(&mut self, label: impl Into<String>) -> Duration {
-        let label = label.into();
-        if let Some(start) = self.current.remove(&label) {
-            let elapsed = start.elapsed();
-            *self.timers.entry(label).or_insert(Duration::ZERO) += elapsed;
-            elapsed
-        } else {
-            Duration::ZERO
-        }
-    }
-
-    pub fn get(&self, label: &str) -> Option<Duration> {
-        self.timers.get(label).copied()
-    }
-
-    pub fn get_ms(&self, label: &str) -> Option<f64> {
-        self.get(label).map(|d| d.as_secs_f64() * 1000.0)
-    }
-
-    pub fn report(&self) {
-        println!("=== Timing Report ===");
-        let mut entries: Vec<_> = self.timers.iter().collect();
-        entries.sort_by(|a, b| b.1.cmp(a.1));
-
-        let total: Duration = entries.iter().map(|(_, d)| **d).sum();
-
-        for (label, duration) in entries {
-            let ms = duration.as_secs_f64() * 1000.0;
-            let pct = if total > Duration::ZERO {
-                (duration.as_secs_f64() / total.as_secs_f64()) * 100.0
-            } else {
-                0.0
-            };
-            println!("  {:>20}: {:>8.2}ms ({:>5.1}%)", label, ms, pct);
-        }
-
-        println!("  {:>20}: {:>8.2}ms", "TOTAL", total.as_secs_f64() * 1000.0);
-    }
-}
-
-impl Default for GlobalTimer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-// ============================================================================
-// 宏：计时宏
-// ============================================================================
-
-#[macro_export]
-macro_rules! time {
-    ($label:expr, $block:block) => {{
-        let _timer = $crate::base::timer::Timer::new($label);
-        $block
-    }};
-}
-
-#[macro_export]
-macro_rules! time_guard {
-    ($label:expr) => {
-        $crate::base::timer::TimerGuard::new($label)
+    let records = {
+        let mut guard = RECORDS.lock().unwrap();
+        std::mem::take(&mut *guard)
     };
+
+    if records.is_empty() {
+        return;
+    }
+
+    let mut entries: Vec<_> = records.into_iter().collect();
+    entries.sort_by_key(|(_, d)| std::cmp::Reverse(*d));
+
+    let total: Duration = entries.iter().map(|(_, d)| *d).sum();
+    let total_ms = total.as_secs_f64() * 1000.0;
+
+    let mut out = String::new();
+    out.push_str("\n┌─ Timing Report ───────────────────────────────────┐\n");
+    for (label, dur) in &entries {
+        let ms = dur.as_secs_f64() * 1000.0;
+        let pct = dur.as_secs_f64() / total.as_secs_f64() * 100.0;
+        out.push_str(&format!(
+            "│ {:<30} {:>10.2}ms  {:>5.1}% │\n",
+            *label, ms, pct,
+        ));
+    }
+    out.push_str("├─────────────────────────────────────────────────────┤\n");
+    out.push_str(
+        &format!("│ {:<30} {:>10.2}ms        │\n", "total", total_ms,),
+    );
+    out.push_str("└─────────────────────────────────────────────────────┘\n");
+    eprint!("{}", out);
 }
 
-// ============================================================================
+// ============================================================
 // 测试
-// ============================================================================
+// ============================================================
 
 #[cfg(test)]
 mod tests {
@@ -194,42 +118,25 @@ mod tests {
     use std::thread;
 
     #[test]
-    fn test_timer() {
-        let timer = Timer::new("test");
-        thread::sleep(Duration::from_millis(10));
-        assert!(timer.elapsed_ms() >= 10.0);
+    fn test_disabled_no_call() {
+        // 未 init 时，span 不应记录任何内容
+        {
+            let _t = span("disabled_test");
+            thread::sleep(Duration::from_micros(100));
+        }
+        // report 不应 panic
+        report();
     }
 
     #[test]
-    fn test_timer_guard() {
-        let mut guard = TimerGuard::new("test");
-        thread::sleep(Duration::from_millis(10));
-        let elapsed = guard.stop();
-        assert!(elapsed.as_millis() >= 10);
-    }
-
-    #[test]
-    fn test_global_timer() {
-        let mut timer = GlobalTimer::new();
-
-        timer.start("phase1");
-        thread::sleep(Duration::from_millis(10));
-        timer.stop("phase1");
-
-        timer.start("phase2");
-        thread::sleep(Duration::from_millis(20));
-        timer.stop("phase2");
-
-        assert!(timer.get_ms("phase1").unwrap() >= 10.0);
-        assert!(timer.get_ms("phase2").unwrap() >= 20.0);
-    }
-
-    #[test]
-    fn test_time_macro() {
-        let result = time!("test", {
-            thread::sleep(Duration::from_millis(10));
-            42
-        });
-        assert_eq!(result, 42);
+    fn test_enabled_records() {
+        init();
+        {
+            let _t = span("test_phase");
+            thread::sleep(Duration::from_millis(5));
+        }
+        let records = RECORDS.lock().unwrap();
+        assert!(records.contains_key("test_phase"));
+        assert!(records["test_phase"] >= Duration::from_millis(5));
     }
 }

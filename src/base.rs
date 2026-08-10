@@ -25,7 +25,10 @@ pub use source_db::{FileId, SourceDb, SourceFile};
 pub use span::{DUMMY_SPAN, Span, Spanned};
 pub use string_pool::{StringId, StringPool};
 pub use symbol_pool::{SymbolData, SymbolId, SymbolKind, SymbolPool};
-pub use timer::{GlobalTimer, Timer, TimerGuard};
+pub use timer::{
+    SpanGuard, init as timing_init, report as timing_report,
+    span as timing_span,
+};
 pub use type_pool::{
     ArrayRange, AssociativeArrayData, BuiltinType, ClassData, DynamicArrayData,
     EnumData, EnumValue, FunctionData, InterfaceData, ModportData,

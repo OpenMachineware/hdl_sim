@@ -41,10 +41,7 @@ pub fn hdlsim_main() -> i32 {
     };
 
     if config.timing {
-        eprintln!(
-            "hdlsim: simd={:?}, mode={:?}",
-            config.simd_backend, config.mode,
-        );
+        crate::base::timer::init();
     }
 
     match config.mode {
@@ -82,10 +79,12 @@ fn run_compile(app: &AppConfig) -> i32 {
 }
 
 fn run_simulate(app: &AppConfig) -> i32 {
+    use crate::base::timer;
     use crate::mir;
     use rayon::prelude::*;
 
     // 并行编译所有文件
+    let _compile_span = timer::span("compile");
     let modules: Vec<(&str, mir::MIRModule)> = app
         .files
         .par_iter()
@@ -151,8 +150,10 @@ fn run_simulate(app: &AppConfig) -> i32 {
             }
         })
         .collect();
+    drop(_compile_span);
 
     // 并行解释执行
+    let _sim_span = timer::span("simulation");
     modules.par_iter().for_each(|(file, module)| {
         let mut interp = crate::jit::Interpreter::new(module);
         if let Some(max_time) = app.max_time {
@@ -161,20 +162,21 @@ fn run_simulate(app: &AppConfig) -> i32 {
         for func in &module.functions.clone() {
             interp.execute(func);
         }
-        if app.timing {
-            eprintln!("  sim done: {}", file);
-        }
         let _ = file;
     });
+    drop(_sim_span);
 
+    timer::report();
     0
 }
 
 fn run_cpp(app: &AppConfig) -> i32 {
+    use crate::base::timer;
     use crate::mir;
     use rayon::prelude::*;
 
-    // 并行编译 → MIR 模块（复用 compile_to_mir 逻辑）
+    // 并行编译 → MIR 模块
+    let _compile_span = timer::span("compile");
     let results: Vec<(&str, Result<mir::MIRModule, String>)> = app
         .files
         .par_iter()
@@ -239,6 +241,7 @@ fn run_cpp(app: &AppConfig) -> i32 {
             }
         })
         .collect();
+    drop(_compile_span);
 
     for (_file, result) in &results {
         match result {
@@ -282,6 +285,7 @@ fn run_cpp(app: &AppConfig) -> i32 {
         }
     }
 
+    timer::report();
     0
 }
 

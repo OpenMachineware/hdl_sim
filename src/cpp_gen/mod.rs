@@ -54,30 +54,34 @@ pub fn generate_and_build(
     module: &mut MIRModule,
     config: &CppGenConfig,
 ) -> Result<i32, String> {
+    use crate::base::timer;
+
     // ================================================================
-    // Step 1: SSA 销毁（C++ 无法表达 Phi 节点）
+    // Step 1: SSA 销毁 + 生成 C++ 源文件
     // ================================================================
+    let _gen_span = timer::span("cppgen");
     for func in &mut module.functions {
         unssa::destroy_ssa(func);
     }
 
-    // ================================================================
-    // Step 2: 并行生成 C++ 源文件
-    // ================================================================
     let out_dir = Path::new(&config.out_dir);
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create output dir: {}", e))?;
 
     generator::generate_all(module, config, out_dir)?;
+    drop(_gen_span);
 
     // ================================================================
-    // Step 3: 生成 build.ninja → 增量编译
+    // Step 2: 编译 C++
     // ================================================================
+    let _build_span = timer::span("cppbuild");
     build::write_ninja_file(module, config, out_dir)?;
     build::run_build(config, out_dir)?;
+    drop(_build_span);
 
     // ================================================================
-    // Step 4: 运行编译产物
+    // Step 3: 运行编译产物
     // ================================================================
+    let _exec_span = timer::span("cppexec");
     build::run_executable(out_dir)
 }
