@@ -216,7 +216,7 @@ pub enum AstExpr<'a> {
     },
     /// 多事件列表 —— 用于 `@(a or b or posedge rst)` 组合事件控制。
     /// 当 `parse_event_control` 返回单个 `AstEvent` 时，其 `expr` 字段
-    /// 可能是 `EventList` 而非单一 signal，提醒下游（VHIR build_event）
+    /// 可能是 `EventList` 而非单一 signal，提醒下游（HIR build_event）
     /// 需遍历展开为多个 EventControl 节点。
     EventList {
         syntax_id: SyntaxId,

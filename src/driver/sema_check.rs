@@ -1,11 +1,11 @@
 //! Sema 测试入口（测试/诊断用，非稳定公开 API）
 //!
 //! 提供内存源 parse→sema 流水线，drain 出结构化错误和注解池，
-//! 便于集成测试断言 sema 结果。不进 vhir/drop 阶段。
+//! 便于集成测试断言 sema 结果。不进 hir/drop 阶段。
 //!
 //! 与 `pipeline::run` 的区别：
 //! - 接受内存源 `&str`，不落盘
-//! - 不进 vhir 构建，不释放 AST
+//! - 不进 hir 构建，不释放 AST
 //! - 返回 `SemaTestOutput`（含错误 + 注解池），而非 `PipelineResult`
 //! - 生产入口 `run` 保持不变，测试走独立入口
 
@@ -81,7 +81,7 @@ impl SemaTestOutput {
 // ParserError 重导出，便于测试用 `hdlsim::driver::sema_check::ParserError`
 pub use crate::parser::error::ParserError;
 
-/// 内存源跑 parse→sema，返回结构化结果（不进 vhir/drop）。
+/// 内存源跑 parse→sema，返回结构化结果（不进 hir/drop）。
 ///
 /// 测试/诊断用，非稳定公开 API。
 pub fn sema_check(src: &str) -> SemaTestOutput {

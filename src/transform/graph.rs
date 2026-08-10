@@ -1,0 +1,161 @@
+//! Graph 层级优化 Pass（Sea-of-Nodes 图变换）
+
+pub mod combine;
+pub mod cond_const_prop;
+pub mod const_prop;
+pub mod copy_prop;
+pub mod dce;
+pub mod dead_assign;
+pub mod gvn;
+pub mod licm;
+pub mod simplify;
+
+use crate::hir::node::{ConstValue, IRKind, NodeId};
+use crate::hir::pool::OptPool;
+
+/// Graph Pass 执行结果
+#[derive(Debug, Clone, Default)]
+pub struct GraphPassResult {
+    pub nodes_changed: usize,
+}
+
+/// Graph Pass 上下文
+#[derive(Debug, Clone)]
+pub struct GraphPassContext {
+    pub block_nodes: Vec<(NodeId, Vec<NodeId>)>,
+}
+
+/// Graph Pass 统计
+#[derive(Debug, Default, Clone)]
+pub struct GraphPassStats {
+    pub const_prop: usize,
+    pub copy_prop: usize,
+    pub simplify: usize,
+    pub combine: usize,
+    pub dce: usize,
+    pub dead_assign: usize,
+    pub cond_const_prop: usize,
+    pub licm: usize,
+    pub gvn: usize,
+    pub changed: bool,
+}
+
+impl GraphPassStats {
+    pub fn has_any(&self) -> bool {
+        self.const_prop > 0
+            || self.copy_prop > 0
+            || self.simplify > 0
+            || self.combine > 0
+            || self.dce > 0
+            || self.dead_assign > 0
+            || self.cond_const_prop > 0
+            || self.licm > 0
+            || self.gvn > 0
+    }
+}
+
+/// Graph 优化 Pass trait
+pub trait GraphPass {
+    fn name(&self) -> &str;
+    fn run(
+        &mut self,
+        pool: &mut OptPool,
+        ctx: &GraphPassContext,
+    ) -> GraphPassResult;
+}
+
+/// 辅助: 提取整数常量值
+pub fn int_value(kind: &IRKind) -> Option<u64> {
+    match kind {
+        IRKind::Const { value: ConstValue::Int(v), .. } => Some(*v),
+        _ => None,
+    }
+}
+
+/// 辅助: 判断是否为常量 0
+pub fn is_const_zero(kind: &IRKind) -> bool {
+    int_value(kind) == Some(0)
+}
+
+/// 辅助: 判断是否为常量 1
+pub fn is_const_one(kind: &IRKind) -> bool {
+    int_value(kind) == Some(1)
+}
+
+/// 辅助: 判断是否为常量 (任意值)
+pub fn is_const(kind: &IRKind) -> bool {
+    matches!(kind, IRKind::Const { .. })
+}
+
+/// 辅助: 判断是否有副作用
+pub fn has_side_effect(kind: &IRKind) -> bool {
+    matches!(
+        kind,
+        IRKind::Assign { .. } | IRKind::ContinuousAssign | IRKind::Call { .. }
+    )
+}
+
+/// 辅助: 重定向所有对 old 的引用到 new
+pub fn redirect_uses(pool: &mut OptPool, old: NodeId, new: NodeId) {
+    let ids: Vec<NodeId> = pool.iter_ids().collect();
+    for id in ids {
+        if pool.is_dead(id) || id == old {
+            continue;
+        }
+        let data_len = pool.data_in_len(id);
+        for i in 0..data_len {
+            if pool.data_in(id)[i] == old {
+                pool.set_data_in_at(id, i, new);
+            }
+        }
+        let ctrl_len = pool.control_in_len(id);
+        for i in 0..ctrl_len {
+            if pool.control_in(id)[i] == old {
+                pool.set_control_in_at(id, i, new);
+            }
+        }
+    }
+}
+
+/// 运行所有 Graph 层级优化
+pub fn run_all(pool: &mut OptPool) -> GraphPassStats {
+    let mut stats = GraphPassStats::default();
+    let ctx = GraphPassContext { block_nodes: Vec::new() };
+
+    for _ in 0..3 {
+        let r = const_prop::ConstProp::default().run(pool, &ctx);
+        if r.nodes_changed > 0 {
+            stats.const_prop += r.nodes_changed;
+        }
+        let r = copy_prop::CopyProp::default().run(pool, &ctx);
+        if r.nodes_changed > 0 {
+            stats.copy_prop += r.nodes_changed;
+        }
+        let r = simplify::SimplifyPass::default().run(pool, &ctx);
+        if r.nodes_changed > 0 {
+            stats.simplify += r.nodes_changed;
+        }
+        let r = combine::Combiner::new().run(pool, &ctx);
+        if r.nodes_changed > 0 {
+            stats.combine += r.nodes_changed;
+        }
+        let r = dce::DCEPass::default().run(pool, &ctx);
+        if r.nodes_changed > 0 {
+            stats.dce += r.nodes_changed;
+        }
+        let r = dead_assign::DeadAssignElim::default().run(pool, &ctx);
+        if r.nodes_changed > 0 {
+            stats.dead_assign += r.nodes_changed;
+        }
+    }
+
+    let r = cond_const_prop::CondConstProp::default().run(pool, &ctx);
+    stats.cond_const_prop += r.nodes_changed;
+    let r = licm::LICMPass::default().run(pool, &ctx);
+    stats.licm += r.nodes_changed;
+    let r = gvn::GVNPass::default().run(pool, &ctx);
+    stats.gvn += r.nodes_changed;
+
+    stats.changed = stats.has_any();
+    stats
+}

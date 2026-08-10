@@ -1,0 +1,99 @@
+//! 死 Phi 消除
+
+use crate::mir::MIRModule;
+use crate::mir::inst::*;
+use rayon::prelude::*;
+use rustc_hash::FxHashSet;
+
+#[derive(Debug, Default, Clone)]
+pub struct DeadPhiEliminationResult {
+    pub removed: usize,
+}
+
+pub fn run(module: &mut MIRModule) -> DeadPhiEliminationResult {
+    let removed: usize = module
+        .functions
+        .par_iter_mut()
+        .map(|func| eliminate_dead_phis(func))
+        .sum();
+    DeadPhiEliminationResult { removed }
+}
+
+fn eliminate_dead_phis(func: &mut MIRFunction) -> usize {
+    let mut removed = 0;
+
+    // 收集所有被使用的值
+    let mut used: FxHashSet<ValueId> = FxHashSet::default();
+    for block in &func.blocks {
+        for inst in &block.insts {
+            for v in inst_value_operands(inst) {
+                used.insert(v);
+            }
+        }
+    }
+
+    // 移除未使用的 Phi
+    for block in &mut func.blocks {
+        let new_insts: Vec<MIRInst> = block
+            .insts
+            .iter()
+            .filter(|inst| {
+                if let MIRInst::Phi { dest, .. } = inst {
+                    if used.contains(dest) {
+                        return true;
+                    }
+                    removed += 1;
+                    false
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect();
+        block.insts = new_insts;
+    }
+
+    removed
+}
+
+/// 提取指令的所有值操作数
+fn inst_value_operands(inst: &MIRInst) -> Vec<ValueId> {
+    let mut ops = Vec::new();
+    match inst {
+        MIRInst::BinaryOp { lhs, rhs, .. } => {
+            ops.push(*lhs);
+            ops.push(*rhs);
+        }
+        MIRInst::UnaryOp { src, .. } => ops.push(*src),
+        MIRInst::Conditional { cond, true_val, false_val, .. } => {
+            ops.push(*cond);
+            ops.push(*true_val);
+            ops.push(*false_val);
+        }
+        MIRInst::Copy { src, .. } => ops.push(*src),
+        MIRInst::Slice { src, hi, lo, .. } => {
+            ops.push(*src);
+            ops.push(*hi);
+            ops.push(*lo);
+        }
+        MIRInst::Concatenate { operands, .. } => ops.extend(operands),
+        MIRInst::Replicate { count, operand, .. } => {
+            ops.push(*count);
+            ops.push(*operand);
+        }
+        MIRInst::Cast { src, .. } => ops.push(*src),
+        MIRInst::Store { dest, .. } => ops.push(*dest),
+        MIRInst::Branch { cond, .. } => ops.push(*cond),
+        MIRInst::Switch { expr, .. } => ops.push(*expr),
+        MIRInst::Delay { delay, .. } => ops.push(*delay),
+        MIRInst::Wait { cond, .. } => ops.push(*cond),
+        MIRInst::Phi { sources, .. } => {
+            ops.extend(sources.iter().map(|&(_, v)| v))
+        }
+        MIRInst::Call { args, .. } | MIRInst::SystemCall { args, .. } => {
+            ops.extend(args)
+        }
+        _ => {}
+    }
+    ops
+}

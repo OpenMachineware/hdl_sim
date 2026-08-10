@@ -8,7 +8,7 @@ use crate::base::{Span, SyntaxId};
 #[derive(Debug, Clone)]
 pub struct AstNode<'a> {
     /// 全局唯一节点ID，Parser创建AST节点时分配，AST生命周期内有效
-    /// AST Arena释放后此ID自动失效，不会泄露到VHIR及后续阶段
+    /// AST Arena释放后此ID自动失效，不会泄露到HIR及后续阶段
     pub syntax_id: SyntaxId,
     /// AST节点类型（原枚举逻辑下沉为内部kind）
     pub kind: AstNodeKind<'a>,

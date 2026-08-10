@@ -2,7 +2,7 @@
 
 //! MIR 指令定义
 //!
-//! MIR 是 HIR（VHIR/SSA CFG）的下游，采用扁平三地址码，尽可能直接驱动4态解释器和JIT。
+//! MIR 是 HIR（SSA CFG）的下游，采用扁平三地址码，尽可能直接驱动4态解释器和JIT。
 //!
 //! 设计目标（参考 `TODO_zh.md`）：
 //! 1. 三地址码（TAC）：每个操作 `dest = op lhs, rhs`（或一元 `dest = op src`）
@@ -29,7 +29,7 @@ impl ValueId {
 }
 
 /// 基本块 ID
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockId(pub u32);
 
 impl BlockId {
@@ -40,7 +40,7 @@ impl BlockId {
 // MIR 指令
 // ============================================================================
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum MIRInst {
     // ---- 常量 ----
     Const {
@@ -94,6 +94,8 @@ pub enum MIRInst {
     Concatenate {
         dest: ValueId,
         operands: Vec<ValueId>,
+        /// 每个操作数的位宽（从 HIR 子节点类型派生）
+        widths: Vec<u32>,
         ty: TypeId,
     },
 
@@ -461,18 +463,14 @@ pub fn eval_binary_fourstate(
                 FourStateValue::from_u64(result)
             }
         }
-        MIRBinaryOp::Eq => FourStateValue::from_bool(lhs.eq(&rhs)),
-        MIRBinaryOp::Neq => FourStateValue::from_bool(lhs.neq(&rhs)),
-        MIRBinaryOp::Lt => FourStateValue::from_bool(lhs.lt(&rhs)),
-        MIRBinaryOp::Gt => FourStateValue::from_bool(lhs.gt(&rhs)),
-        MIRBinaryOp::Le => FourStateValue::from_bool(lhs.le(&rhs)),
-        MIRBinaryOp::Ge => FourStateValue::from_bool(lhs.ge(&rhs)),
-        MIRBinaryOp::LogicalAnd => {
-            FourStateValue::from_bool(lhs.logical_and(&rhs))
-        }
-        MIRBinaryOp::LogicalOr => {
-            FourStateValue::from_bool(lhs.logical_or(&rhs))
-        }
+        MIRBinaryOp::Eq => lhs.eq(&rhs),
+        MIRBinaryOp::Neq => lhs.neq(&rhs),
+        MIRBinaryOp::Lt => lhs.lt(&rhs),
+        MIRBinaryOp::Gt => lhs.gt(&rhs),
+        MIRBinaryOp::Le => lhs.le(&rhs),
+        MIRBinaryOp::Ge => lhs.ge(&rhs),
+        MIRBinaryOp::LogicalAnd => lhs.logical_and(&rhs),
+        MIRBinaryOp::LogicalOr => lhs.logical_or(&rhs),
         MIRBinaryOp::CaseEq => FourStateValue::from_bool(lhs == rhs),
         MIRBinaryOp::CaseNeq => FourStateValue::from_bool(lhs != rhs),
         MIRBinaryOp::WildcardEq => {
@@ -557,19 +555,23 @@ pub fn eval_slice(src: FourStateValue, hi: u64, lo: u64) -> FourStateValue {
     }
 }
 
-/// 位拼接：{op0, op1, ...}
-pub fn eval_concatenate(operands: &[FourStateValue]) -> FourStateValue {
+/// 位拼接：{op0, op1, ...}，`widths` 为每个操作数的实际位宽
+pub fn eval_concatenate(
+    operands: &[FourStateValue],
+    widths: &[u32],
+) -> FourStateValue {
     let mut value: u64 = 0;
     let mut xz_mask: u64 = 0;
     let mut shift: u32 = 0;
-    for op in operands.iter().rev() {
+    for (op, &width) in operands.iter().rev().zip(widths.iter().rev()) {
         if shift >= 64 {
             break;
         }
-        let w = 64 - shift; // 剩余可用位宽
-        value |= (op.value & ((1u64 << w) - 1)) << shift;
-        xz_mask |= (op.xz_mask & ((1u64 << w) - 1)) << shift;
-        shift = shift.saturating_add(64);
+        let w = width.min(64 - shift); // 实际位宽，截断到剩余可用位
+        let mask = if w >= 64 { u64::MAX } else { (1u64 << w) - 1 };
+        value |= (op.value & mask) << shift;
+        xz_mask |= (op.xz_mask & mask) << shift;
+        shift += w;
     }
     FourStateValue { value, xz_mask }
 }

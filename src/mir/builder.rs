@@ -2,17 +2,17 @@
 
 //! HIR → MIR 降级
 //!
-//! 将 HIR 的 CFG + SSA 转换为 MIR 的扁平三地址码。
-//! 每个 HIR 进程 (Process) 对应一个 MIRFunction。
+//! 将 CFG + SSA 转换为 MIR 的扁平三地址码。
+//! 每个 Process 对应一个 MIRFunction。
 
 use crate::base::{FourStateValue, SymbolId, TypeId};
-use crate::hir::cfg::{BasicBlockId, Terminator};
-use crate::hir::scanner::CFGInfo;
-use crate::hir::ssa::{PhiInfo, SSAInfo, SSAValue, SSAValueId};
-use crate::mir::inst::*;
-use crate::vhir::{
+use crate::hir::{
     BinaryOpKind, ConstValue, IRKind, NodeId, OptPool, UnaryOpKind,
 };
+use crate::mir::cfg::Terminator;
+use crate::mir::inst::*;
+use crate::mir::scanner::CFGInfo;
+use crate::mir::ssa::{PhiInfo, SSAInfo, SSAValue, SSAValueId};
 use rustc_hash::FxHashMap;
 use std::marker::PhantomData;
 
@@ -25,8 +25,8 @@ pub struct MIRBuilder<'a> {
     current_func: MIRFunction,
     /// HIR node -> MIR ValueId 映射
     value_map: FxHashMap<NodeId, ValueId>,
-    /// HIR block -> MIR block 映射
-    block_map: FxHashMap<BasicBlockId, BlockId>,
+    /// CFG block -> MIR block 映射
+    block_map: FxHashMap<BlockId, BlockId>,
     /// 累积的 phi 信息
     pending_phis: Vec<(NodeId, BlockId)>,
     _phantom: PhantomData<&'a ()>,
@@ -106,7 +106,7 @@ impl<'a> MIRBuilder<'a> {
     fn build_block(
         &mut self,
         pool: &OptPool<'a>,
-        hir_block: BasicBlockId,
+        hir_block: BlockId,
         nodes: &[NodeId],
         _ssa_info: Option<&SSAInfo>,
     ) -> Vec<MIRInst> {
@@ -549,12 +549,31 @@ impl<'a> MIRBuilder<'a> {
         insts: &mut Vec<MIRInst>,
     ) {
         let data = pool.data_in(node).to_vec();
+        // 从 HIR 子节点类型中提取每个操作数的位宽
+        let widths: Vec<u32> = data
+            .iter()
+            .map(|&child| match pool.kind(child) {
+                IRKind::Ref { ty: cty, .. }
+                | IRKind::BinaryOp { ty: cty, .. }
+                | IRKind::UnaryOp { ty: cty, .. }
+                | IRKind::Const { ty: cty, .. }
+                | IRKind::Conditional { ty: cty, .. }
+                | IRKind::Concatenate { ty: cty, .. }
+                | IRKind::Slice { ty: cty, .. }
+                | IRKind::Replicate { ty: cty, .. }
+                | IRKind::Cast { ty: cty, .. }
+                | IRKind::Call { ty: cty, .. }
+                | IRKind::SystemCall { ty: cty, .. }
+                | IRKind::HIRPhi { ty: cty, .. } => (cty.0 & 0xFF) as u32,
+                _ => 64, // 未知节点默认 64 位
+            })
+            .collect();
         let operands: Vec<ValueId> = data
             .iter()
             .map(|&d| self.get_or_create_value(pool, d, insts))
             .collect();
         let dest = self.current_func.alloc_value();
-        insts.push(MIRInst::Concatenate { dest, operands, ty });
+        insts.push(MIRInst::Concatenate { dest, operands, widths, ty });
         self.value_map.insert(node, dest);
     }
 
@@ -810,7 +829,7 @@ impl<'a> MIRBuilder<'a> {
                 continue;
             }
 
-            // 转换操作数：HIR BasicBlockId -> MIR BlockId, SSAValueId -> MIR ValueId
+            // 转换操作数：BlockId, SSAValueId -> MIR ValueId
             let sources: Vec<(BlockId, ValueId)> = ssa_val
                 .phi_operands
                 .iter()

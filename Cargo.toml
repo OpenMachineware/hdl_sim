@@ -33,3 +33,7 @@ harness = false
 [[bench]]
 name = "string_pool_bench"
 harness = false
+
+[[bench]]
+name = "four_state_bench"
+harness = false

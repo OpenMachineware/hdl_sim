@@ -6,7 +6,7 @@
 //! 2. Maintains a scope stack to declare / look up symbols.
 //! 3. Persists all semantic info into the SemaContext maps
 //!    (`syntax_to_type` / `symbol_to_def_syntax` / `references`).
-//!    After the traversal the VHIR Builder queries these maps by
+//!    After the traversal the HIR Builder queries these maps by
 //!    `syntax_id`.
 //!
 //! Note on the refactored AST: `syntax_id` now lives inside each enum
@@ -26,7 +26,7 @@ use rustc_hash::FxHashMap;
 // - `'ctx`：visitor 对 SemaContext 的可变借用，独立于 `'a`。
 //
 // 拆分目的：visitor drop 后 `'ctx` 立即结束，driver 即可访问
-// `sema_ctx.errors` / 重新借用 sema_ctx 给 VHIRBuilder；否则 `'a`（被
+// `sema_ctx.errors` / 重新借用 sema_ctx 给 HIRBuilder；否则 `'a`（被
 // `units: AstNode<'a>` 持有）会把 visitor 的 &mut 锁住到 units 释放。
 pub struct SemaVisitor<'a, 'ctx> {
     ctx: &'ctx mut SemaContext<'a>,

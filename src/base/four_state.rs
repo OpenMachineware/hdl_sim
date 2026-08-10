@@ -13,7 +13,7 @@
 //!   - xz_mask & (1<<i) == 0 → 0/1，看 value 对应位
 //!   - xz_mask & (1<<i) != 0 → X/Z，看 value 对应位 (0=X, 1=Z)
 
-use crate::vhir::ConstValue;
+use crate::hir::ConstValue;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
@@ -144,7 +144,7 @@ impl FourStateValue {
     // ========================================================================
 
     pub fn add(&self, rhs: &Self, width: Option<usize>) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
             return Self::x();
         }
         let result = self.value.wrapping_add(rhs.value);
@@ -156,7 +156,7 @@ impl FourStateValue {
     }
 
     pub fn sub(&self, rhs: &Self, width: Option<usize>) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
             return Self::x();
         }
         let result = self.value.wrapping_sub(rhs.value);
@@ -168,7 +168,7 @@ impl FourStateValue {
     }
 
     pub fn mul(&self, rhs: &Self, width: Option<usize>) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
             return Self::x();
         }
         let result = self.value.wrapping_mul(rhs.value);
@@ -180,7 +180,7 @@ impl FourStateValue {
     }
 
     pub fn div(&self, rhs: &Self, width: Option<usize>) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 || rhs.value == 0 {
+        if (self.xz_mask | rhs.xz_mask) != 0 || rhs.value == 0 {
             return Self::x();
         }
         let result = self.value / rhs.value;
@@ -191,68 +191,56 @@ impl FourStateValue {
         val
     }
 
+    /// 4态按位与：有 X/Z 的位结果为 X，其余按普通位与
     pub fn bit_and(&self, rhs: &Self) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
-            // 4态传播：X & 1 = X, X & 0 = 0
-            let mut result = Self::zero();
-            for i in 0..Self::WIDTH {
-                let l = self.get_bit(i);
-                let r = rhs.get_bit(i);
-                result.set_bit(i, Self::bit_and_4state(l, r));
-            }
-            result
-        } else {
-            Self::from_u64(self.value & rhs.value)
+        // 快路径：无 X/Z
+        if (self.xz_mask | rhs.xz_mask) == 0 {
+            return Self { value: self.value & rhs.value, xz_mask: 0 };
+        }
+        // SIMD: 仅两者都已知的位参与运算
+        let both_known = !self.xz_mask & !rhs.xz_mask;
+        Self {
+            value: both_known & (self.value & rhs.value),
+            xz_mask: !both_known,
         }
     }
 
+    /// 4态按位或：有 X/Z 的位结果为 X，其余按普通位或
     pub fn bit_or(&self, rhs: &Self) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
-            let mut result = Self::zero();
-            for i in 0..Self::WIDTH {
-                let l = self.get_bit(i);
-                let r = rhs.get_bit(i);
-                result.set_bit(i, Self::bit_or_4state(l, r));
-            }
-            result
-        } else {
-            Self::from_u64(self.value | rhs.value)
+        if (self.xz_mask | rhs.xz_mask) == 0 {
+            return Self { value: self.value | rhs.value, xz_mask: 0 };
+        }
+        let both_known = !self.xz_mask & !rhs.xz_mask;
+        Self {
+            value: both_known & (self.value | rhs.value),
+            xz_mask: !both_known,
         }
     }
 
+    /// 4态按位异或：有 X/Z 的位结果为 X，其余按普通位异或
     pub fn bit_xor(&self, rhs: &Self) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
-            let mut result = Self::zero();
-            for i in 0..Self::WIDTH {
-                let l = self.get_bit(i);
-                let r = rhs.get_bit(i);
-                result.set_bit(i, Self::bit_xor_4state(l, r));
-            }
-            result
-        } else {
-            Self::from_u64(self.value ^ rhs.value)
+        if (self.xz_mask | rhs.xz_mask) == 0 {
+            return Self { value: self.value ^ rhs.value, xz_mask: 0 };
+        }
+        let both_known = !self.xz_mask & !rhs.xz_mask;
+        Self {
+            value: both_known & (self.value ^ rhs.value),
+            xz_mask: !both_known,
         }
     }
 
+    /// 4态按位非：已知位翻转，X/Z 位保持不变
     pub fn bit_not(&self) -> Self {
-        if self.xz_mask != 0 {
-            let mut result = Self::zero();
-            for i in 0..Self::WIDTH {
-                let v = self.get_bit(i);
-                if v == 0 || v == 1 {
-                    result.set_bit(i, 1 - v);
-                } else {
-                    result.set_bit(i, v); // X/Z 保持不变
-                }
-            }
-            result
-        } else {
-            Self::from_u64(!self.value)
+        if self.xz_mask == 0 {
+            return Self { value: !self.value, xz_mask: 0 };
         }
+        // 已知位翻转（value ^ !xz_mask），X/Z 位保持
+        let known = !self.xz_mask;
+        Self { value: self.value ^ known, xz_mask: self.xz_mask }
     }
 
     pub fn lshift(&self, rhs: &Self, width: Option<usize>) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
             return Self::x();
         }
         let shift = rhs.value as u32;
@@ -266,7 +254,7 @@ impl FourStateValue {
     }
 
     pub fn rshift(&self, rhs: &Self, width: Option<usize>) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
             return Self::x();
         }
         let shift = rhs.value as u32;
@@ -280,88 +268,68 @@ impl FourStateValue {
     }
 
     // ========================================================================
-    // 比较
+    // 比较 — 直接返回 FourStateValue
     // ========================================================================
 
-    pub fn eq(&self, rhs: &Self) -> bool {
-        // 如果有 X/Z，返回 false
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
-            return false;
+    pub fn eq(&self, rhs: &Self) -> FourStateValue {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
+            return FourStateValue::zero();
         }
-        self.value == rhs.value
+        FourStateValue::from_bool(self.value == rhs.value)
     }
 
-    pub fn neq(&self, rhs: &Self) -> bool {
-        !self.eq(rhs)
-    }
-
-    pub fn lt(&self, rhs: &Self) -> bool {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
-            return false;
+    pub fn neq(&self, rhs: &Self) -> FourStateValue {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
+            return FourStateValue::zero();
         }
-        self.value < rhs.value
+        FourStateValue::from_bool(self.value != rhs.value)
     }
 
-    pub fn gt(&self, rhs: &Self) -> bool {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
-            return false;
+    pub fn lt(&self, rhs: &Self) -> FourStateValue {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
+            return FourStateValue::zero();
         }
-        self.value > rhs.value
+        FourStateValue::from_bool(self.value < rhs.value)
     }
 
-    pub fn le(&self, rhs: &Self) -> bool {
-        self.lt(rhs) || self.eq(rhs)
-    }
-
-    pub fn ge(&self, rhs: &Self) -> bool {
-        self.gt(rhs) || self.eq(rhs)
-    }
-
-    pub fn logical_and(&self, rhs: &Self) -> bool {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
-            return false;
+    pub fn gt(&self, rhs: &Self) -> FourStateValue {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
+            return FourStateValue::zero();
         }
-        self.value != 0 && rhs.value != 0
+        FourStateValue::from_bool(self.value > rhs.value)
     }
 
-    pub fn logical_or(&self, rhs: &Self) -> bool {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 {
-            return false;
+    pub fn le(&self, rhs: &Self) -> FourStateValue {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
+            return FourStateValue::zero();
         }
-        self.value != 0 || rhs.value != 0
+        FourStateValue::from_bool(self.value <= rhs.value)
+    }
+
+    pub fn ge(&self, rhs: &Self) -> FourStateValue {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
+            return FourStateValue::zero();
+        }
+        FourStateValue::from_bool(self.value >= rhs.value)
+    }
+
+    pub fn logical_and(&self, rhs: &Self) -> FourStateValue {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
+            return FourStateValue::zero();
+        }
+        FourStateValue::from_bool(self.value != 0 && rhs.value != 0)
+    }
+
+    pub fn logical_or(&self, rhs: &Self) -> FourStateValue {
+        if (self.xz_mask | rhs.xz_mask) != 0 {
+            return FourStateValue::zero();
+        }
+        FourStateValue::from_bool(self.value != 0 || rhs.value != 0)
     }
 
     // ========================================================================
-    // 4态逐位运算辅助
+    // ConstValue 转换
     // ========================================================================
-
-    #[inline]
-    fn bit_and_4state(l: u8, r: u8) -> u8 {
-        match (l, r) {
-            (0, 0) | (0, 1) | (1, 0) => 0,
-            (1, 1) => 1,
-            _ => 2, // X
-        }
-    }
-
-    #[inline]
-    fn bit_or_4state(l: u8, r: u8) -> u8 {
-        match (l, r) {
-            (0, 0) => 0,
-            (0, 1) | (1, 0) | (1, 1) => 1,
-            _ => 2, // X
-        }
-    }
-
-    #[inline]
-    fn bit_xor_4state(l: u8, r: u8) -> u8 {
-        match (l, r) {
-            (0, 0) => 0,
-            (1, 1) => 0,
-            (0, 1) | (1, 0) => 1,
-            _ => 2, // X
-        }
-    }
 
     /// 从 ConstValue 创建 FourStateValue
     pub fn from_const(v: &ConstValue) -> Self {
@@ -381,7 +349,7 @@ impl FourStateValue {
 
     /// 取模运算
     pub fn modulo(&self, rhs: &Self, width: Option<usize>) -> Self {
-        if self.xz_mask != 0 || rhs.xz_mask != 0 || rhs.value == 0 {
+        if (self.xz_mask | rhs.xz_mask) != 0 || rhs.value == 0 {
             return Self::x();
         }
         let result = self.value % rhs.value;
@@ -479,7 +447,7 @@ mod tests {
         assert_eq!(c.xz_mask, 0);
 
         // X & 1
-        let mut x = FourStateValue::x();
+        let x = FourStateValue::x();
         let one = FourStateValue::one();
         let result = x.bit_and(&one);
         assert_eq!(result.get_bit(0), 2); // X

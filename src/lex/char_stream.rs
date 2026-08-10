@@ -61,7 +61,6 @@ impl<'a> CharStream<'a> {
         self.pos
     }
 
-    #[cfg(debug_assertions)]
     pub fn set_pos(&mut self, pos: usize) {
         // 不变价1：pos不能超出当前文件的长度
         debug_assert!(

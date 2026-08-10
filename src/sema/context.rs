@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap;
 /// Sema 阶段上下文
 ///
 /// 持有所有跨 Visitor 遍历需要持久化的语义信息。
-/// Visitor 遍历 AST 时填充这些映射表，遍历结束后 VHIR Builder
+/// Visitor 遍历 AST 时填充这些映射表，遍历结束后 HIR Builder
 /// 通过 syntax_id 查询这些信息，构建 IRNode。
 ///
 /// 生命周期说明：
@@ -29,19 +29,19 @@ pub struct SemaContext<'a> {
 
     // ===== 以下为重构新增：syntax_id → 语义信息映射 =====
     /// AST 语法节点 → 解析后的类型
-    /// Visitor 解析完类型后填入，VHIR Builder 消费
+    /// Visitor 解析完类型后填入，HIR Builder 消费
     pub syntax_to_type: FxHashMap<SyntaxId, crate::base::type_pool::TypeId>,
 
     /// AST 语法节点 → 该节点定义的符号名
-    /// 用于 VHIR 构建时知道"这个节点定义了谁"
+    /// 用于 HIR 构建时知道"这个节点定义了谁"
     pub syntax_to_def_symbol: FxHashMap<SyntaxId, SymbolId>,
 
     /// 符号名 → 定义该符号的 AST 语法节点
-    /// 用于 VHIR 构建时知道"这个符号定义在哪"
+    /// 用于 HIR 构建时知道"这个符号定义在哪"
     pub symbol_to_def_syntax: FxHashMap<SymbolId, SyntaxId>,
 
     /// 引用边：使用位置的 syntax_id → 定义位置的 syntax_id 列表
-    /// VHIR Builder 直接把这个表转成 IRNode 的 edges
+    /// HIR Builder 直接把这个表转成 IRNode 的 edges
     pub references: FxHashMap<SyntaxId, Vec<SyntaxId>>,
 
     /// Typedef / named type 名字 → 解析后的 TypeId。
@@ -114,7 +114,7 @@ impl<'a> SemaContext<'a> {
     }
 
     // ========================================================================
-    // 便捷查询接口（供 VHIR Builder 使用）
+    // 便捷查询接口（供 HIR Builder 使用）
     // ========================================================================
 
     /// 查询某个 AST 语法节点的类型

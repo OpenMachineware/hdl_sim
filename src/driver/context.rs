@@ -4,6 +4,7 @@
 //! arena / 各 pool 由 pipeline 局部持有，结束后 move 出 owned 部分。
 
 use crate::base::SourceDb;
+use crate::jit::SimdBackend;
 use std::path::PathBuf;
 
 /// 优化等级（v1 占位，pipeline 暂不消费）
@@ -29,6 +30,10 @@ pub struct CompileConfig {
     pub input_path: PathBuf,
     /// 优化等级
     pub opt_level: OptLevel,
+    /// SIMD 后端（auto/neon/avx2/soft）
+    pub simd_backend: SimdBackend,
+    /// 并行线程数（None = 自动，0 = 禁用）
+    pub parallel_threads: Option<usize>,
 }
 
 impl Default for CompileConfig {
@@ -36,6 +41,8 @@ impl Default for CompileConfig {
         CompileConfig {
             input_path: PathBuf::from("test.sv"),
             opt_level: OptLevel::None,
+            simd_backend: SimdBackend::default(),
+            parallel_threads: None,
         }
     }
 }
@@ -54,7 +61,7 @@ impl CompileCtx {
         CompileCtx {
             config: CompileConfig {
                 input_path: input_path.into(),
-                opt_level: OptLevel::None,
+                ..CompileConfig::default()
             },
             db: SourceDb::new(),
         }

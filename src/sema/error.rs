@@ -1,6 +1,6 @@
 //! Sema 阶段错误定义
 //!
-//! 所有语义错误在进入 VHIR 之前必须被捕获
+//! 所有语义错误在进入 HIR 之前必须被捕获
 
 use crate::base::SyntaxId;
 use crate::base::{Span, SymbolId, TypeId};
