@@ -16,21 +16,34 @@ pub mod inst;
 pub mod jit;
 pub mod opt;
 
-// 重新导出核心类型
 pub use builder::MIRBuilder;
 pub use cpp_gen::CPPGenerator;
 pub use inst::{BlockId, MIRBlock, MIRFunction, MIRInst, MIRModule, ValueId};
 pub use jit::Interpreter;
 pub use opt::{MIROptResult, MIROptimizer};
 
-/// 运行完整的 MIR 流水线：构建 → 优化 → 输出
+use crate::base::SymbolId;
+use crate::hir::scanner::CFGInfo;
+use crate::vhir::OptPool;
+
+/// 运行完整的 MIR 流水线：HIR CFG → MIR 构建 → 优化
 pub fn run_mir_pipeline(
-    reader: &crate::vhir::pool::PoolReader,
-    cfg_infos: &[crate::hir::CFGInfo],
-    types: &crate::base::type_pool::TypePool,
+    pool: &OptPool<'_>,
+    cfg_infos: &[CFGInfo],
+    ssa_info: Option<&crate::hir::ssa::SSAInfo>,
 ) -> MIRModule {
-    let mut module = builder::build_mir_from_hir(reader, cfg_infos, types);
+    let mut module = MIRModule::new();
+    let mut builder = MIRBuilder::new();
+
+    for cfg in cfg_infos {
+        let proc_name = SymbolId(cfg.process_node.0 as u32);
+        let func = builder.build_from_cfg(pool, cfg, ssa_info, proc_name);
+        module.add_function(func);
+    }
+
+    // 运行 MIR 优化
     let mut optimizer = MIROptimizer::new();
     optimizer.optimize(&mut module);
+
     module
 }

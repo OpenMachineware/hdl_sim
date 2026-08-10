@@ -1,466 +1,419 @@
-//! JIT 解释器 - 执行 MIR 指令序列
-//!
-//! 设计：
-//! 1. 每个 MIR 函数独立执行
-//! 2. 4态值存储为 (value, xz_mask) 对
-//! 3. 支持时间/事件调度
-//! 4. 支持并行执行 (Fork/Join)
+//! MIR 解释器核心
 
-use crate::base::{FourStateValue, SymbolId, TypeId};
-use crate::mir::{BlockId, MIRFunction, MIRInst, MIRModule, ValueId};
-use crate::vhir::{BinaryOpKind, UnaryOpKind};
+use crate::base::{FourStateValue, SymbolId};
+use crate::mir::MIRModule;
+use crate::mir::inst::*;
 use rustc_hash::FxHashMap;
-use std::collections::VecDeque;
+use std::collections::BTreeMap;
 
-// ============================================================================
-// 执行状态
-// ============================================================================
-
+/// 事件类型
 #[derive(Debug, Clone)]
-pub struct ExecutionState {
-    /// 当前函数
-    pub func: MIRFunction,
-    /// 程序计数器 (指令索引)
-    pub pc: usize,
-    /// 当前基本块
-    pub block_id: BlockId,
-    /// 下一个基本块
-    pub next_block: Option<BlockId>,
-    /// 值栈 (ValueId → FourStateValue)
-    pub values: FxHashMap<ValueId, FourStateValue>,
-    /// 活跃的 fork 分支
-    pub active_forks: Vec<ForkState>,
-    /// 当前时间
+pub enum SimEvent {
+    /// 延迟到期
+    Delay(u64),
+    /// 信号变化触发
+    SignalChange(SymbolId),
+    /// 条件满足
+    ConditionTrue,
+    /// 时钟沿
+    Posedge(SymbolId),
+    Negedge(SymbolId),
+}
+
+/// 事件条目
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+struct EventEntry {
     pub time: u64,
-    /// 事件队列
-    pub event_queue: EventQueue,
-    /// 是否正在等待事件
-    pub waiting: bool,
+    pub event: SimEvent,
+    pub process_name: SymbolId,
 }
 
+/// 解释器执行状态
 #[derive(Debug, Clone)]
-pub struct ForkState {
-    pub func: MIRFunction,
-    pub pc: usize,
-    pub block_id: BlockId,
-    pub values: FxHashMap<ValueId, FourStateValue>,
-    pub join_block: BlockId,
-}
-
-// ============================================================================
-// 事件队列
-// ============================================================================
-
-#[derive(Debug, Clone)]
-pub struct EventQueue {
-    pub events: VecDeque<Event>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Event {
-    pub time: u64,
-    pub signal: SymbolId,
-    pub value: FourStateValue,
-    pub kind: EventKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventKind {
-    Normal,
-    Posedge,
-    Negedge,
-    Edge,
-}
-
-impl EventQueue {
-    pub fn new() -> Self {
-        EventQueue { events: VecDeque::new() }
-    }
-
-    pub fn push(&mut self, event: Event) {
-        self.events.push_back(event);
-    }
-
-    pub fn pop_next(&mut self) -> Option<Event> {
-        self.events.pop_front()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.events.is_empty()
-    }
-}
-
-impl Default for EventQueue {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-// ============================================================================
-// 解释器
-// ============================================================================
-
 pub struct Interpreter {
-    /// MIR 模块
-    module: MIRModule,
-    /// 当前执行状态
-    state: ExecutionState,
-    /// 函数名索引
-    func_index: FxHashMap<SymbolId, usize>,
+    /// 信号表: 信号名 → (类型, 当前值)
+    pub signals: FxHashMap<SymbolId, FourStateValue>,
+    /// 事件队列（按时间排序）
+    event_queue: BTreeMap<u64, Vec<EventEntry>>,
+    /// 当前仿真时间
+    pub current_time: u64,
+    /// 最大仿真时间（防无限循环）
+    max_time: u64,
+    /// 日志开关
+    pub trace: bool,
 }
 
 impl Interpreter {
-    pub fn new(module: MIRModule) -> Self {
-        let mut func_index = FxHashMap::default();
-        for (i, func) in module.functions.iter().enumerate() {
-            func_index.insert(func.name, i);
-        }
+    pub fn new() -> Self {
         Interpreter {
-            module,
-            state: ExecutionState {
-                func: MIRFunction::new(SymbolId::INVALID, TypeId::INVALID),
-                pc: 0,
-                block_id: BlockId(0),
-                next_block: None,
-                values: FxHashMap::default(),
-                active_forks: Vec::new(),
-                time: 0,
-                event_queue: EventQueue::new(),
-                waiting: false,
-            },
-            func_index,
+            signals: FxHashMap::default(),
+            event_queue: BTreeMap::new(),
+            current_time: 0,
+            max_time: 1000000,
+            trace: false,
         }
     }
 
-    // ========================================================================
-    // 主入口
-    // ========================================================================
-
-    /// 执行指定函数
-    pub fn run(&mut self, func_name: SymbolId) -> FourStateValue {
-        let func_idx = self.func_index[&func_name];
-        let func = self.module.functions[func_idx].clone();
-        self.state.func = func;
-        self.state.pc = 0;
-        self.state.block_id = BlockId(0);
-        self.state.values.clear();
-        self.state.waiting = false;
-
-        self.execute_current_func()
-    }
-
-    /// 执行当前函数
-    // src/mir/jit/interp.rs
-
-    // 在 execute_current_func 中，不要同时持有 block 的不可变借用和 self 的可变借用
-    // 修复方案：在循环前复制指令数量
-
-    fn execute_current_func(&mut self) -> FourStateValue {
-        while !self.state.waiting {
-            let block_id = self.state.block_id;
-            let inst_count =
-                self.state.func.blocks[block_id.0 as usize].insts.len();
-
-            if inst_count == 0 {
-                if let Some(next) = self.state.next_block {
-                    self.state.block_id = next;
-                    self.state.next_block = None;
-                    continue;
-                }
-                break;
-            }
-
-            while self.state.pc < inst_count {
-                let inst = self.state.func.blocks[block_id.0 as usize].insts
-                    [self.state.pc]
-                    .clone();
-                self.execute_instruction(&inst);
-                self.state.pc += 1;
-
-                if self.state.waiting {
-                    return FourStateValue::undefined();
-                }
-            }
-        }
-
-        FourStateValue::undefined()
-    }
-
-    // ========================================================================
-    // 指令执行
-    // ========================================================================
-
-    fn execute_instruction(&mut self, inst: &MIRInst) {
-        match inst {
-            MIRInst::Const { dest, value, ty: _ } => {
-                let v = FourStateValue::from_const(value);
-                self.state.values.insert(*dest, v);
-            }
-            MIRInst::Load { dest, symbol } => {
-                // 从全局信号表加载
-                let v = self.load_signal(*symbol);
-                self.state.values.insert(*dest, v);
-            }
-            MIRInst::Store { symbol, src } => {
-                let v = self.state.values[src];
-                self.store_signal(*symbol, v);
-            }
-            MIRInst::Binary { dest, op, lhs, rhs, ty: _ } => {
-                let l = self.state.values[lhs];
-                let r = self.state.values[rhs];
-                let v = self.eval_binary(*op, &l, &r);
-                self.state.values.insert(*dest, v);
-            }
-            MIRInst::Unary { dest, op, operand, ty: _ } => {
-                let v = self.state.values[operand];
-                let result = self.eval_unary(*op, &v);
-                self.state.values.insert(*dest, result);
-            }
-            MIRInst::Select { dest, cond, true_val, false_val, ty: _ } => {
-                let c = self.state.values[cond];
-                let v = if c.to_bool() {
-                    self.state.values[true_val]
-                } else {
-                    self.state.values[false_val]
-                };
-                self.state.values.insert(*dest, v);
-            }
-            MIRInst::Branch { cond, true_target, false_target } => {
-                let c = self.state.values[cond];
-                let target =
-                    if c.to_bool() { *true_target } else { *false_target };
-                self.state.block_id = target;
-                self.state.pc = 0;
-                self.state.next_block = None;
-            }
-            MIRInst::Jump { target } => {
-                self.state.block_id = *target;
-                self.state.pc = 0;
-                self.state.next_block = None;
-            }
-            #[allow(unused_variables)]
-            MIRInst::Call { func, args, ret } => {
-                let mut arg_values = Vec::new();
-                for arg in args {
-                    arg_values.push(self.state.values[arg]);
-                }
-                // 执行函数调用（简化：直接执行）
-                // TODO: 实现函数调用
-                if let Some(ret_val) = ret {
-                    self.state
-                        .values
-                        .insert(*ret_val, FourStateValue::undefined());
-                }
-            }
-            MIRInst::Return { value } => {
-                if let Some(v) = value {
-                    // 设置返回值
-                    #[allow(unused_variables)]
-                    let ret_val = self.state.values[v];
-                    // 返回到调用者
-                    self.state.waiting = true;
-                }
-            }
-            MIRInst::Delay { amount } => {
-                let ticks = self.state.values[amount].to_u64();
-                self.state.time += ticks;
-                // 触发事件调度
-                self.schedule_events();
-            }
-            MIRInst::EventWait { event } => {
-                let ev = self.state.values[event];
-                // 检查事件是否已触发
-                if !self.check_event_triggered(&ev) {
-                    self.state.waiting = true;
-                }
-            }
-            MIRInst::WaitFork => {
-                // 等待所有 fork 分支完成
-                self.state.waiting = !self.state.active_forks.is_empty();
-            }
-            MIRInst::WaitOrder { events } => {
-                // 按序等待事件
-                // 简化：等待所有事件
-                for event in events {
-                    let ev = self.state.values[event];
-                    if !self.check_event_triggered(&ev) {
-                        self.state.waiting = true;
-                        return;
-                    }
-                }
-            }
-            MIRInst::Fork { branches, join } => {
-                // 创建分支
-                #[allow(unused_variables)]
-                let current_pc = self.state.pc + 1;
-                #[allow(unused_variables)]
-                let current_block = self.state.block_id;
-                let current_values = self.state.values.clone();
-
-                for branch in branches {
-                    let mut fork_state = ForkState {
-                        func: self.state.func.clone(),
-                        pc: 0,
-                        block_id: *branch,
-                        values: current_values.clone(),
-                        join_block: *join,
-                    };
-                    // 执行分支（串行或并行）
-                    self.execute_fork(&mut fork_state);
-                    self.state.active_forks.push(fork_state);
-                }
-                // 跳转到 join 块
-                self.state.block_id = *join;
-                self.state.pc = 0;
-            }
-            MIRInst::Join { next } => {
-                // 合并 fork 分支
-                // 简化：直接继续
-                self.state.block_id = *next;
-                self.state.pc = 0;
-            }
-            MIRInst::Phi { dest, operands, ty: _ } => {
-                // 选择操作数
-                let current_block = self.state.block_id;
-                for (block, value) in operands {
-                    if *block == current_block {
-                        let v = self.state.values[value];
-                        self.state.values.insert(*dest, v);
-                        break;
-                    }
-                }
-            }
-            MIRInst::Assert { cond, label: _, then_block, else_block } => {
-                let c = self.state.values[cond];
-                if !c.to_bool() {
-                    // 断言失败
-                    if let Some(then_block) = then_block {
-                        self.state.block_id = *then_block;
-                        self.state.pc = 0;
-                    }
-                } else {
-                    if let Some(else_block) = else_block {
-                        self.state.block_id = *else_block;
-                        self.state.pc = 0;
-                    }
-                }
-            }
-            MIRInst::Label { block: _ } => {}
-            MIRInst::Nop => {}
-            MIRInst::Debug { msg, values } => {
-                println!("[DEBUG] {}", msg);
-                for v in values {
-                    if let Some(val) = self.state.values.get(v) {
-                        println!("  value_{}: {}", v.0, val);
-                    }
-                }
-            }
-        }
-    }
-
-    // ========================================================================
-    // 4态运算
-    // ========================================================================
-
-    fn eval_binary(
-        &self,
-        op: BinaryOpKind,
-        lhs: &FourStateValue,
-        rhs: &FourStateValue,
-    ) -> FourStateValue {
-        use BinaryOpKind::*;
-        match op {
-            Add => lhs.add(rhs, None),
-            Sub => lhs.sub(rhs, None),
-            Mul => lhs.mul(rhs, None),
-            Div => lhs.div(rhs, None),
-            Mod => lhs.modulo(rhs, None),
-            BitAnd => lhs.bit_and(rhs),
-            BitOr => lhs.bit_or(rhs),
-            BitXor => lhs.bit_xor(rhs),
-            LShift => lhs.lshift(rhs, None),
-            RShift => lhs.rshift(rhs, None),
-            Eq => FourStateValue::from_bool(lhs.eq(rhs)),
-            Neq => FourStateValue::from_bool(lhs.neq(rhs)),
-            Lt => FourStateValue::from_bool(lhs.lt(rhs)),
-            Gt => FourStateValue::from_bool(lhs.gt(rhs)),
-            Le => FourStateValue::from_bool(lhs.le(rhs)),
-            Ge => FourStateValue::from_bool(lhs.ge(rhs)),
-            LogicalAnd => FourStateValue::from_bool(lhs.logical_and(rhs)),
-            LogicalOr => FourStateValue::from_bool(lhs.logical_or(rhs)),
-            _ => FourStateValue::undefined(),
-        }
-    }
-
-    fn eval_unary(
-        &self,
-        op: UnaryOpKind,
-        v: &FourStateValue,
-    ) -> FourStateValue {
-        use UnaryOpKind::*;
-        match op {
-            LogicalNot => FourStateValue::from_bool(!v.to_bool()),
-            BitNot => v.bit_not(),
-            Plus => v.clone(),
-            Minus => v.neg(),
-            BitAnd => v.clone(), // 归约与
-            BitOr => v.clone(),  // 归约或
-            _ => FourStateValue::undefined(),
-        }
+    /// 设置最大仿真时间
+    pub fn set_max_time(&mut self, t: u64) {
+        self.max_time = t;
     }
 
     // ========================================================================
     // 信号访问
     // ========================================================================
 
-    fn load_signal(&self, _symbol: SymbolId) -> FourStateValue {
-        // TODO: 从全局信号表加载
-        FourStateValue::undefined()
+    /// 读取信号当前值
+    pub fn read_signal(&self, sym: SymbolId) -> FourStateValue {
+        self.signals.get(&sym).copied().unwrap_or(FourStateValue::x())
     }
 
-    fn store_signal(&mut self, _symbol: SymbolId, _value: FourStateValue) {
-        // TODO: 存储到全局信号表
+    /// 写入信号值，记录变化
+    pub fn write_signal(&mut self, sym: SymbolId, value: FourStateValue) {
+        let old = self.signals.get(&sym).copied();
+        if old != Some(value) {
+            if self.trace {
+                eprintln!(
+                    "[INTERP] t={} sig{} = {:?}",
+                    self.current_time, sym.0, value
+                );
+            }
+            self.signals.insert(sym, value);
+            // 信号变化可触发敏感事件
+        }
     }
 
     // ========================================================================
     // 事件调度
     // ========================================================================
 
-    fn schedule_events(&mut self) {
-        // TODO: 调度事件
+    /// 调度一个未来事件
+    pub fn schedule_event(
+        &mut self,
+        time: u64,
+        event: SimEvent,
+        process: SymbolId,
+    ) {
+        let abs_time = self.current_time + time;
+        self.event_queue.entry(abs_time).or_default().push(EventEntry {
+            time: abs_time,
+            event,
+            process_name: process,
+        });
     }
 
-    fn check_event_triggered(&self, _event: &FourStateValue) -> bool {
-        // TODO: 检查事件是否已触发
-        false
+    /// 检查是否有到期的条件事件
+    pub fn check_event_triggered(&self, event: &SimEvent) -> bool {
+        match event {
+            SimEvent::Delay(_) => true, // delay 总是在到期时触发
+            SimEvent::SignalChange(_) => true, // 简化：总是触发
+            SimEvent::ConditionTrue => true,
+            SimEvent::Posedge(sym) => {
+                // 检查是否为正时钟沿
+                let val = self
+                    .signals
+                    .get(sym)
+                    .copied()
+                    .unwrap_or(FourStateValue::zero());
+                val.value == 1 && val.xz_mask == 0
+            }
+            SimEvent::Negedge(sym) => {
+                let val = self
+                    .signals
+                    .get(sym)
+                    .copied()
+                    .unwrap_or(FourStateValue::zero());
+                val.value == 0 && val.xz_mask == 0
+            }
+        }
+    }
+
+    /// 推进仿真时间到下一个事件
+    pub fn advance_time(&mut self) -> Option<u64> {
+        let next_time = self.event_queue.keys().next().copied();
+        if let Some(t) = next_time {
+            if t <= self.current_time {
+                return Some(self.current_time);
+            }
+            self.current_time = t;
+            if self.current_time > self.max_time {
+                return None;
+            }
+            Some(t)
+        } else {
+            None
+        }
     }
 
     // ========================================================================
-    // Fork 执行
+    // 主执行入口
     // ========================================================================
 
-    fn execute_fork(&mut self, fork: &mut ForkState) {
-        // 简化：直接执行分支
-        // 实际应该放到线程池中并行执行
-        let mut interp = Interpreter {
-            module: self.module.clone(),
-            state: ExecutionState {
-                func: fork.func.clone(),
-                pc: fork.pc,
-                block_id: fork.block_id,
-                next_block: None,
-                values: fork.values.clone(),
-                active_forks: Vec::new(),
-                time: self.state.time,
-                event_queue: self.state.event_queue.clone(),
-                waiting: false,
-            },
-            func_index: self.func_index.clone(),
-        };
-        interp.execute_current_func();
-        // 合并结果
-        fork.values = interp.state.values;
-        fork.pc = interp.state.pc;
-        fork.block_id = interp.state.block_id;
+    /// 执行指定函数
+    pub fn execute(&mut self, func: &MIRFunction) {
+        if func.blocks.is_empty() {
+            return;
+        }
+
+        // 值寄存器
+        let mut regs: Vec<FourStateValue> =
+            vec![FourStateValue::zero(); func.value_count as usize];
+
+        // 设置 Phi 初始值的来源块
+        let mut phi_block: Option<BlockId> = None;
+
+        // 从入口块开始
+        let mut pc = func.entry;
+
+        loop {
+            if self.current_time > self.max_time {
+                break;
+            }
+
+            let block = func.get_block(pc);
+            if self.trace {
+                eprintln!(
+                    "[INTERP] t={} b{} ({}) entered",
+                    self.current_time,
+                    pc.0,
+                    block.name.as_deref().unwrap_or("")
+                );
+            }
+
+            let mut next_pc: Option<BlockId> = None;
+
+            for inst in &block.insts {
+                match inst {
+                    MIRInst::Const { dest, value, .. } => {
+                        regs[dest.0 as usize] = *value;
+                    }
+                    MIRInst::Copy { dest, src } => {
+                        regs[dest.0 as usize] = regs[src.0 as usize];
+                    }
+                    MIRInst::BinaryOp { dest, op, lhs, rhs, .. } => {
+                        let left = regs[lhs.0 as usize];
+                        let right = regs[rhs.0 as usize];
+                        regs[dest.0 as usize] =
+                            eval_binary_fourstate(*op, left, right);
+                    }
+                    MIRInst::UnaryOp { dest, op, src, .. } => {
+                        let operand = regs[src.0 as usize];
+                        regs[dest.0 as usize] =
+                            eval_unary_fourstate(*op, operand);
+                    }
+                    MIRInst::Conditional {
+                        dest,
+                        cond,
+                        true_val,
+                        false_val,
+                        ..
+                    } => {
+                        let c = regs[cond.0 as usize];
+                        regs[dest.0 as usize] = if c.to_bool() {
+                            regs[true_val.0 as usize]
+                        } else {
+                            regs[false_val.0 as usize]
+                        };
+                    }
+                    MIRInst::Slice { dest, src, hi, lo, .. } => {
+                        let operand = regs[src.0 as usize];
+                        let h = regs[hi.0 as usize].value;
+                        let l = regs[lo.0 as usize].value;
+                        regs[dest.0 as usize] = eval_slice(operand, h, l);
+                    }
+                    MIRInst::Concatenate { dest, operands, .. } => {
+                        let vals: Vec<FourStateValue> = operands
+                            .iter()
+                            .map(|&v| regs[v.0 as usize])
+                            .collect();
+                        regs[dest.0 as usize] = eval_concatenate(&vals);
+                    }
+                    MIRInst::Replicate { dest, count, operand, .. } => {
+                        let cnt = regs[count.0 as usize].value;
+                        regs[dest.0 as usize] =
+                            eval_replicate(cnt, regs[operand.0 as usize]);
+                    }
+                    MIRInst::Cast { dest, src, .. } => {
+                        // 简单拷贝（类型信息已编码在 ty 中）
+                        regs[dest.0 as usize] = regs[src.0 as usize];
+                    }
+                    MIRInst::Load { dest, symbol, .. } => {
+                        let val = self.read_signal(*symbol);
+                        regs[dest.0 as usize] = val;
+                    }
+                    MIRInst::Store { dest, symbol } => {
+                        let val = regs[dest.0 as usize];
+                        self.write_signal(*symbol, val);
+                    }
+                    MIRInst::Call { dest, name, args, .. } => {
+                        // 函数调用：目前仅支持 $display 等系统函数外挂
+                        if self.trace {
+                            eprintln!(
+                                "[INTERP] t={} call func_{} with {} args",
+                                self.current_time,
+                                name.0,
+                                args.len()
+                            );
+                        }
+                        regs[dest.0 as usize] = FourStateValue::zero();
+                    }
+                    MIRInst::SystemCall { dest, name, args, .. } => {
+                        if self.trace {
+                            eprintln!(
+                                "[INTERP] t={} syscall sys_{} with {} args",
+                                self.current_time,
+                                name.0,
+                                args.len()
+                            );
+                        }
+                        regs[dest.0 as usize] = FourStateValue::zero();
+                    }
+                    MIRInst::Phi { dest, sources, .. } => {
+                        // 根据前驱块选择值
+                        let pred = phi_block;
+                        let mut val = FourStateValue::x();
+                        if let Some(pb) = pred {
+                            for &(b, v) in sources {
+                                if b == pb {
+                                    val = regs[v.0 as usize];
+                                    break;
+                                }
+                            }
+                        }
+                        regs[dest.0 as usize] = val;
+                    }
+                    // 控制流
+                    MIRInst::Jump { target } => {
+                        phi_block = Some(pc);
+                        next_pc = Some(*target);
+                    }
+                    MIRInst::Branch { cond, true_block, false_block } => {
+                        let c = regs[cond.0 as usize];
+                        phi_block = Some(pc);
+                        if c.to_bool() {
+                            next_pc = Some(*true_block);
+                        } else {
+                            next_pc = Some(*false_block);
+                        }
+                    }
+                    MIRInst::Switch { expr, cases, default } => {
+                        let e = regs[expr.0 as usize];
+                        phi_block = Some(pc);
+                        let mut matched = false;
+                        for &(case_val, target) in cases {
+                            let cv = regs[case_val.0 as usize];
+                            if e == cv {
+                                next_pc = Some(target);
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if !matched {
+                            if let Some(def) = default {
+                                next_pc = Some(*def);
+                            }
+                        }
+                    }
+                    MIRInst::Return => {
+                        return;
+                    }
+                    MIRInst::EventControl { event, target } => {
+                        self.schedule_event(
+                            1,
+                            SimEvent::SignalChange(SymbolId(event.0)),
+                            func.name,
+                        );
+                        // 阻塞：实际会等待事件
+                        next_pc = Some(*target);
+                    }
+                    MIRInst::Delay { delay, target } => {
+                        let delay_val = regs[delay.0 as usize].value;
+                        self.schedule_event(
+                            delay_val,
+                            SimEvent::Delay(delay_val),
+                            func.name,
+                        );
+                        next_pc = Some(*target);
+                    }
+                    MIRInst::Wait { cond, target } => {
+                        let c = regs[cond.0 as usize];
+                        if c.to_bool() {
+                            next_pc = Some(*target);
+                        } else {
+                            self.schedule_event(
+                                1,
+                                SimEvent::ConditionTrue,
+                                func.name,
+                            );
+                            // 阻塞
+                            return;
+                        }
+                    }
+                    MIRInst::Fork { branches, .. } => {
+                        // 简化：Fork 只取第一个分支（完整需要并行线程）
+                        if !branches.is_empty() {
+                            phi_block = Some(pc);
+                            next_pc = Some(branches[0]);
+                        }
+                    }
+                    MIRInst::Join { next_block } => {
+                        phi_block = Some(pc);
+                        next_pc = Some(*next_block);
+                    }
+                    MIRInst::Block => {
+                        // 阻塞等待
+                        return;
+                    }
+                }
+            }
+
+            // 转移到下一个块
+            match next_pc {
+                Some(target) => pc = target,
+                None => break, // 没有显式转移，函数结束
+            }
+        }
+    }
+
+    // ========================================================================
+    // 完整仿真循环
+    // ========================================================================
+
+    /// 运行完整的仿真循环，执行模块中的所有函数
+    pub fn simulate(&mut self, module: &MIRModule) {
+        // 初始阶段：执行所有 initial block
+        // 当前所有函数被视为 always_comb（简化）
+
+        loop {
+            // 执行所有函数一轮
+            let mut any_signal_changed = false;
+
+            for func in &module.functions {
+                // 记录执行前的信号快照
+                let before: FxHashMap<SymbolId, FourStateValue> =
+                    self.signals.clone();
+
+                self.execute(func);
+
+                // 检查信号变化
+                for (&sym, &val) in &self.signals {
+                    if before.get(&sym).copied() != Some(val) {
+                        any_signal_changed = true;
+                        break;
+                    }
+                }
+            }
+
+            if !any_signal_changed {
+                break; // 稳定状态
+            }
+        }
+    }
+}
+
+impl Default for Interpreter {
+    fn default() -> Self {
+        Self::new()
     }
 }

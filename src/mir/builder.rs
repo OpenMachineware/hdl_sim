@@ -1,497 +1,908 @@
-//! HIR → MIR 降级器
-//!
-//! 将 HIR（SSA + CFG）降级为线性 MIR 指令序列。
-//!
-//! 降级策略：
-//! 1. 基本块直接映射：每个 HIR 基本块 → MIR 基本块
-//! 2. Phi 节点 → MUX (Select 指令)
-//! 3. 赋值 → Store/Load
-//! 4. 控制流 → Branch/Jump
-//! 5. 时间/事件 → Delay/EventWait
-//! 6. 并行 → Fork/Join
+// src/mir/builder.rs
 
-use crate::base::{SymbolId, TypeId};
-use crate::hir::CFGInfo;
+//! HIR → MIR 降级
+//!
+//! 将 HIR 的 CFG + SSA 转换为 MIR 的扁平三地址码。
+//! 每个 HIR 进程 (Process) 对应一个 MIRFunction。
+
+use crate::base::{FourStateValue, SymbolId, TypeId};
 use crate::hir::cfg::{BasicBlockId, Terminator};
-use crate::mir::{BlockId, MIRBlock, MIRFunction, MIRInst, MIRModule, ValueId};
-use crate::vhir::pool::PoolReader;
-use crate::vhir::{BinaryOpKind, ConstValue, IRKind, NodeId, UnaryOpKind};
+use crate::hir::scanner::CFGInfo;
+use crate::hir::ssa::{PhiInfo, SSAInfo, SSAValue, SSAValueId};
+use crate::mir::inst::*;
+use crate::vhir::{
+    BinaryOpKind, ConstValue, IRKind, NodeId, OptPool, UnaryOpKind,
+};
 use rustc_hash::FxHashMap;
+use std::marker::PhantomData;
 
-/// MIR 构建器
+// ============================================================================
+// 降级构建器
+// ============================================================================
+
 pub struct MIRBuilder<'a> {
-    reader: &'a PoolReader,
-    /// 每个 HIR 基本块 → MIR 基本块 ID
-    block_map: FxHashMap<BasicBlockId, BlockId>,
-    /// 每个 VHIR 节点 → MIR ValueId
-    value_map: FxHashMap<NodeId, ValueId>,
     /// 当前正在构建的 MIR 函数
     current_func: MIRFunction,
-    /// 下一个 ValueId
-    next_value_id: u32,
-    /// 类型池（用于获取类型信息）
-    types: &'a crate::base::type_pool::TypePool,
+    /// HIR node -> MIR ValueId 映射
+    value_map: FxHashMap<NodeId, ValueId>,
+    /// HIR block -> MIR block 映射
+    block_map: FxHashMap<BasicBlockId, BlockId>,
+    /// 累积的 phi 信息
+    pending_phis: Vec<(NodeId, BlockId)>,
+    _phantom: PhantomData<&'a ()>,
 }
 
 impl<'a> MIRBuilder<'a> {
-    pub fn new(
-        reader: &'a PoolReader,
-        types: &'a crate::base::type_pool::TypePool,
-    ) -> Self {
+    pub fn new() -> Self {
         MIRBuilder {
-            reader,
-            block_map: FxHashMap::default(),
+            current_func: MIRFunction::new(SymbolId(0)),
             value_map: FxHashMap::default(),
-            current_func: MIRFunction::new(SymbolId::INVALID, TypeId::INVALID),
-            next_value_id: 0,
-            types,
+            block_map: FxHashMap::default(),
+            pending_phis: Vec::new(),
+            _phantom: PhantomData,
         }
     }
 
     // ========================================================================
-    // 主入口
+    // 公共接口
     // ========================================================================
 
-    /// 从 HIR CFG 构建 MIR 函数
-    pub fn build_from_cfg(&mut self, cfg_info: &CFGInfo) -> MIRFunction {
-        // 1. 创建 MIR 函数
-        let name = SymbolId::INVALID; // TODO: 从 Process 获取名称
-        let return_ty = TypeId::INVALID;
-        let mut func = MIRFunction::new(name, return_ty);
-
-        // 2. 映射基本块
+    /// 将一个 Process 的 CFG 降级为 MIRFunction
+    pub fn build_from_cfg(
+        &mut self,
+        pool: &OptPool<'a>,
+        cfg_info: &CFGInfo,
+        ssa_info: Option<&SSAInfo>,
+        proc_name: SymbolId,
+    ) -> MIRFunction {
+        // 初始化当前函数
+        self.current_func = MIRFunction::new(proc_name);
+        self.value_map.clear();
         self.block_map.clear();
-        for block in &cfg_info.blocks {
-            let mir_block_id = BlockId(func.blocks.len() as u32);
-            self.block_map.insert(block.id, mir_block_id);
-            func.blocks.push(MIRBlock::new(mir_block_id));
+        self.pending_phis.clear();
+
+        let entry = cfg_info.entry_block;
+
+        // 第一遍：为所有 HIR 块预分配 MIR 块
+        for bb in &cfg_info.blocks {
+            let mir_id = self.current_func.alloc_block();
+            self.block_map.insert(bb.id, mir_id);
         }
 
-        // 3. 填充每个基本块
-        for hir_block in &cfg_info.blocks {
-            self.build_block(hir_block, cfg_info);
+        // 确保入口块存在
+        if !self.block_map.contains_key(&entry) {
+            let mir_id = self.current_func.alloc_block();
+            self.block_map.insert(entry, mir_id);
+        }
+        self.current_func.entry = self.block_map[&entry];
+
+        // 第二遍：构建每个块的内容 + 终止符
+        for bb in &cfg_info.blocks {
+            let mir_id = self.block_map[&bb.id];
+            let mut insts = self.build_block(pool, bb.id, &bb.nodes, ssa_info);
+            // 从 CFG 读取终止符，生成对应的 MIR 控制流指令
+            if let Some(ref term) = bb.terminator {
+                self.emit_terminator(pool, term, &mut insts);
+            }
+            let block = self.current_func.get_block_mut(mir_id);
+            block.insts = insts;
         }
 
-        // 4. 解析 Phi 节点
-        self.resolve_phis(&mut func, cfg_info);
+        // 传播 preds/succs
+        self.propagate_cf_edges();
 
-        self.current_func = func;
+        // 解析 Phi 节点
+        if let Some(ssa) = ssa_info {
+            self.resolve_all_phis(pool, ssa);
+        }
+
         self.current_func.clone()
     }
 
     // ========================================================================
-    // 基本块降级
+    // 块构建
     // ========================================================================
 
     fn build_block(
         &mut self,
-        hir_block: &crate::hir::BasicBlock,
-        cfg_info: &CFGInfo,
-    ) {
-        let mir_block_id = self.block_map[&hir_block.id];
-        let mut insts = Vec::new();
+        pool: &OptPool<'a>,
+        hir_block: BasicBlockId,
+        nodes: &[NodeId],
+        _ssa_info: Option<&SSAInfo>,
+    ) -> Vec<MIRInst> {
+        let mut insts: Vec<MIRInst> = Vec::new();
 
-        for &node_id in &hir_block.nodes {
-            if self.reader.is_dead(node_id) {
+        // 第一步：收集 HIRPhi 节点（它们在块头出现）
+        let mut phi_nodes: Vec<NodeId> = Vec::new();
+        for &node in nodes {
+            if pool.is_dead(node) {
                 continue;
             }
-            match self.reader.kind(node_id) {
-                #[allow(unused_variables)]
-                IRKind::Assign { kind } => {
-                    self.build_assign(node_id, &mut insts);
-                }
-                IRKind::BinaryOp { op, ty, .. } => {
-                    self.build_binary(node_id, *op, *ty, &mut insts);
-                }
-                IRKind::UnaryOp { op, ty, .. } => {
-                    self.build_unary(node_id, *op, *ty, &mut insts);
-                }
-                IRKind::Const { value, ty } => {
-                    self.build_const(node_id, value, *ty, &mut insts);
-                }
-                IRKind::Ref { symbol, ty } => {
-                    self.build_ref(node_id, *symbol, *ty, &mut insts);
-                }
-                IRKind::Conditional { ty } => {
-                    self.build_conditional(node_id, *ty, &mut insts);
-                }
-                IRKind::Call { target, ty } => {
-                    self.build_call(node_id, *target, *ty, &mut insts);
-                }
-                IRKind::SystemCall { name, ty } => {
-                    self.build_system_call(node_id, *name, *ty, &mut insts);
-                }
-                #[allow(unused_variables)]
-                IRKind::HIRPhi { ty } => {
-                    let dest = self.alloc_value();
-                    self.value_map.insert(node_id, dest);
-                }
-                _ => {}
+            if matches!(pool.kind(node), IRKind::HIRPhi { .. }) {
+                phi_nodes.push(node);
             }
         }
 
-        if let Some(terminator) = &hir_block.terminator {
-            self.build_terminator(terminator, &mut insts, cfg_info);
+        // 为 phi 节点预分配值槽
+        for &phi in &phi_nodes {
+            let _ty = match pool.kind(phi) {
+                IRKind::HIRPhi { ty } => *ty,
+                _ => TypeId(0),
+            };
+            let vid = self.current_func.alloc_value();
+            self.value_map.insert(phi, vid);
+            // 记录到 pending_phis，后续 resolve_all_phis 阶段处理
+            let mir_id = self.block_map[&hir_block];
+            self.pending_phis.push((phi, mir_id));
         }
 
-        // 一次性写入 block
-        let block = self.current_func.get_block_mut(mir_block_id);
-        block.insts = insts;
+        // 第二步：构建普通节点
+        for &node in nodes {
+            if pool.is_dead(node) {
+                continue;
+            }
+            if matches!(pool.kind(node), IRKind::HIRPhi { .. }) {
+                continue; // phi 已在上面处理
+            }
+            self.build_node(pool, node, &mut insts);
+        }
+
+        // 第三步：构建终止符（从 block_nodes / terminator 推断）
+        // 终止符由以下节点自动处理：If, Case, Loop, Fork, Join, Wait, Event, Delay
+        // 如果最后一个节点没有生成终止符，检查是否需要默认终止符
+
+        insts
     }
 
     // ========================================================================
-    // 指令降级
+    // 终止符转换
     // ========================================================================
 
-    fn build_assign(&mut self, node_id: NodeId, insts: &mut Vec<MIRInst>) {
-        let data = self.reader.data_in(node_id).to_vec();
+    /// 将 HIR CFG 的 Terminator 转换为 MIR 控制流指令
+    fn emit_terminator(
+        &mut self,
+        pool: &OptPool<'a>,
+        term: &Terminator,
+        insts: &mut Vec<MIRInst>,
+    ) {
+        match term {
+            Terminator::Jump { target } => {
+                if let Some(&mir_target) = self.block_map.get(target) {
+                    insts.push(MIRInst::Jump { target: mir_target });
+                }
+            }
+            Terminator::Branch { cond, true_block, false_block } => {
+                let cond_val = self.get_or_create_value(pool, *cond, insts);
+                let true_target = self
+                    .block_map
+                    .get(true_block)
+                    .copied()
+                    .unwrap_or(BlockId::INVALID);
+                let false_target = self
+                    .block_map
+                    .get(false_block)
+                    .copied()
+                    .unwrap_or(BlockId::INVALID);
+                insts.push(MIRInst::Branch {
+                    cond: cond_val,
+                    true_block: true_target,
+                    false_block: false_target,
+                });
+            }
+            Terminator::Switch { expr, cases, default } => {
+                let expr_val = self.get_or_create_value(pool, *expr, insts);
+                let mir_cases: Vec<_> = cases
+                    .iter()
+                    .map(|c| {
+                        let pv =
+                            self.get_or_create_value(pool, c.pattern, insts);
+                        let tb = self
+                            .block_map
+                            .get(&c.target)
+                            .copied()
+                            .unwrap_or(BlockId::INVALID);
+                        (pv, tb)
+                    })
+                    .collect();
+                let mir_default =
+                    default.and_then(|d| self.block_map.get(&d).copied());
+                insts.push(MIRInst::Switch {
+                    expr: expr_val,
+                    cases: mir_cases,
+                    default: mir_default,
+                });
+            }
+            Terminator::EventControl { event, target } => {
+                let event_val =
+                    self.resolve_control_signal(pool, *event, insts);
+                let mir_target = self
+                    .block_map
+                    .get(target)
+                    .copied()
+                    .unwrap_or(BlockId::INVALID);
+                insts.push(MIRInst::EventControl {
+                    event: event_val,
+                    target: mir_target,
+                });
+            }
+            Terminator::Delay { delay, target } => {
+                let delay_val =
+                    self.resolve_control_signal(pool, *delay, insts);
+                let mir_target = self
+                    .block_map
+                    .get(target)
+                    .copied()
+                    .unwrap_or(BlockId::INVALID);
+                insts.push(MIRInst::Delay {
+                    delay: delay_val,
+                    target: mir_target,
+                });
+            }
+            Terminator::Wait { cond, target } => {
+                let cond_val = self.resolve_control_signal(pool, *cond, insts);
+                let mir_target = self
+                    .block_map
+                    .get(target)
+                    .copied()
+                    .unwrap_or(BlockId::INVALID);
+                insts
+                    .push(MIRInst::Wait { cond: cond_val, target: mir_target });
+            }
+            Terminator::Fork { branches, join_block } => {
+                let mir_branches: Vec<_> = branches
+                    .iter()
+                    .filter_map(|b| self.block_map.get(b).copied())
+                    .collect();
+                let mir_join = self
+                    .block_map
+                    .get(join_block)
+                    .copied()
+                    .unwrap_or(BlockId::INVALID);
+                insts.push(MIRInst::Fork {
+                    branches: mir_branches,
+                    join_block: mir_join,
+                });
+            }
+            Terminator::Join { next_block } => {
+                let mir_next = self
+                    .block_map
+                    .get(next_block)
+                    .copied()
+                    .unwrap_or(BlockId::INVALID);
+                insts.push(MIRInst::Join { next_block: mir_next });
+            }
+            Terminator::Return => {
+                insts.push(MIRInst::Return);
+            }
+            Terminator::Block => {
+                insts.push(MIRInst::Block);
+            }
+        }
+    }
+
+    /// 解析控制信号节点（EventControl / Delay / Wait）的表达式值
+    fn resolve_control_signal(
+        &mut self,
+        pool: &OptPool<'a>,
+        node: NodeId,
+        insts: &mut Vec<MIRInst>,
+    ) -> ValueId {
+        let kind = pool.kind(node);
+        match kind {
+            IRKind::EventControl { .. } | IRKind::SeqDelay | IRKind::Wait => {
+                // 这些节点在 data_in 中持有实际的表达式操作数
+                let data = pool.data_in(node).to_vec();
+                if let Some(&op) = data.first() {
+                    self.get_or_create_value(pool, op, insts)
+                } else {
+                    let d = self.current_func.alloc_value();
+                    insts.push(MIRInst::Const {
+                        dest: d,
+                        value: FourStateValue::zero(),
+                        ty: TypeId(0),
+                    });
+                    d
+                }
+            }
+            _ => {
+                // 直接作为普通值节点处理
+                self.get_or_create_value(pool, node, insts)
+            }
+        }
+    }
+
+    // ========================================================================
+    // 单节点构建
+    // ========================================================================
+
+    fn build_node(
+        &mut self,
+        pool: &OptPool<'a>,
+        node: NodeId,
+        insts: &mut Vec<MIRInst>,
+    ) {
+        let kind = pool.kind(node).clone();
+        match kind {
+            IRKind::Assign { .. } => self.build_assign(pool, node, insts),
+            IRKind::BinaryOp { op, ty } => {
+                self.build_binary(pool, node, op, ty, insts)
+            }
+            IRKind::UnaryOp { op, ty } => {
+                self.build_unary(pool, node, op, ty, insts)
+            }
+            IRKind::Const { value, ty } => {
+                self.build_const(node, value, ty, insts)
+            }
+            IRKind::Ref { .. } => self.build_ref(pool, node, insts),
+            IRKind::Conditional { ty } => {
+                self.build_conditional(pool, node, ty, insts);
+            }
+            IRKind::Concatenate { ty } => {
+                self.build_concat(pool, node, ty, insts)
+            }
+            IRKind::Slice { ty } => self.build_slice(pool, node, ty, insts),
+            IRKind::Replicate { ty } => {
+                self.build_replicate(pool, node, ty, insts)
+            }
+            IRKind::Cast { ty } => self.build_cast(pool, node, ty, insts),
+            IRKind::Call { target, ty } => {
+                self.build_call(pool, node, target, ty, insts)
+            }
+            IRKind::SystemCall { name, ty } => {
+                self.build_system_call(pool, node, name, ty, insts)
+            }
+            // 以下控制流节点由 CFG Terminator 统一处理，不在块节点列表中
+            IRKind::If
+            | IRKind::Case { .. }
+            | IRKind::Fork
+            | IRKind::Join { .. }
+            | IRKind::Loop { .. }
+            | IRKind::EventControl { .. }
+            | IRKind::SeqDelay => {}
+            IRKind::Block => {
+                insts.push(MIRInst::Block);
+            }
+            // 跳过的节点类型
+            IRKind::HIRPhi { .. }
+            | IRKind::WaitFork
+            | IRKind::WaitOrder
+            | IRKind::MemberAccess { .. }
+            | IRKind::Index { .. }
+            | IRKind::Inside
+            | IRKind::Dist
+            | IRKind::DistItem
+            | IRKind::ContinuousAssign
+            | IRKind::Process { .. } => {
+                // 这些节点由块结构或终止符隐式处理
+            }
+            _ => {
+                // 未知节点类型，忽略
+                eprintln!("[MIRBuilder] unknown node kind: {:?}", kind);
+            }
+        }
+    }
+
+    // ========================================================================
+    // 表达式构建
+    // ========================================================================
+
+    fn build_assign(
+        &mut self,
+        pool: &OptPool<'a>,
+        node: NodeId,
+        insts: &mut Vec<MIRInst>,
+    ) {
+        let data = pool.data_in(node).to_vec();
         if data.len() < 2 {
             return;
         }
         let lhs = data[0];
         let rhs = data[1];
 
-        let rhs_value = self.get_or_create_value(rhs);
-        if let IRKind::Ref { symbol, .. } = self.reader.kind(lhs) {
-            insts.push(MIRInst::Store { symbol: *symbol, src: rhs_value });
-            let dest = self.alloc_value();
-            self.value_map.insert(node_id, dest);
-            insts.push(MIRInst::Load { dest, symbol: *symbol });
+        let rhs_val = self.get_or_create_value(pool, rhs, insts);
+
+        // 检查左侧是否为 Ref（信号赋值）
+        if let IRKind::Ref { symbol, .. } = pool.kind(lhs) {
+            let sym = *symbol;
+            // 信号存储
+            insts.push(MIRInst::Store { dest: rhs_val, symbol: sym });
+            // 同时 Load 使后续引用可见
+            let dest = self.current_func.alloc_value();
+            insts.push(MIRInst::Load {
+                dest,
+                symbol: sym,
+                ty: self.infer_ty(pool, lhs),
+            });
+            self.value_map.insert(lhs, dest);
+        } else {
+            // 非信号目标（SSA 临时）：直接 Copy
+            let dest = self.current_func.alloc_value();
+            insts.push(MIRInst::Copy { dest, src: rhs_val });
+            self.value_map.insert(lhs, dest);
         }
     }
 
     fn build_binary(
         &mut self,
-        node_id: NodeId,
+        pool: &OptPool<'a>,
+        node: NodeId,
         op: BinaryOpKind,
         ty: TypeId,
         insts: &mut Vec<MIRInst>,
     ) {
-        let data = self.reader.data_in(node_id).to_vec();
+        let data = pool.data_in(node).to_vec();
         if data.len() < 2 {
             return;
         }
-        let lhs = self.get_or_create_value(data[0]);
-        let rhs = self.get_or_create_value(data[1]);
-        let dest = self.alloc_value();
-
-        insts.push(MIRInst::Binary { dest, op, lhs, rhs, ty });
-
-        self.value_map.insert(node_id, dest);
+        let lhs_val = self.get_or_create_value(pool, data[0], insts);
+        let rhs_val = self.get_or_create_value(pool, data[1], insts);
+        let dest = self.current_func.alloc_value();
+        let mir_op = map_binary_op(op);
+        insts.push(MIRInst::BinaryOp {
+            dest,
+            op: mir_op,
+            lhs: lhs_val,
+            rhs: rhs_val,
+            ty,
+        });
+        self.value_map.insert(node, dest);
     }
 
     fn build_unary(
         &mut self,
-        node_id: NodeId,
+        pool: &OptPool<'a>,
+        node: NodeId,
         op: UnaryOpKind,
         ty: TypeId,
         insts: &mut Vec<MIRInst>,
     ) {
-        let data = self.reader.data_in(node_id).to_vec();
+        let data = pool.data_in(node).to_vec();
         if data.is_empty() {
             return;
         }
-        let operand = self.get_or_create_value(data[0]);
-        let dest = self.alloc_value();
-
-        insts.push(MIRInst::Unary { dest, op, operand, ty });
-
-        self.value_map.insert(node_id, dest);
+        let src_val = self.get_or_create_value(pool, data[0], insts);
+        let dest = self.current_func.alloc_value();
+        if let Some(mir_op) = map_unary_op(op) {
+            insts.push(MIRInst::UnaryOp { dest, op: mir_op, src: src_val, ty });
+        } else {
+            // 不支持的一元运算：用 Copy 代替
+            insts.push(MIRInst::Copy { dest, src: src_val });
+        }
+        self.value_map.insert(node, dest);
     }
 
     fn build_const(
         &mut self,
-        node_id: NodeId,
-        value: &ConstValue,
+        node: NodeId,
+        value: ConstValue,
         ty: TypeId,
         insts: &mut Vec<MIRInst>,
     ) {
-        let dest = self.alloc_value();
-        insts.push(MIRInst::Const { dest, value: value.clone(), ty });
-        self.value_map.insert(node_id, dest);
+        let fsv = const_to_fourstate(value);
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::Const { dest, value: fsv, ty });
+        self.value_map.insert(node, dest);
     }
 
     fn build_ref(
         &mut self,
-        node_id: NodeId,
-        symbol: SymbolId,
-        #[allow(unused_variables)] ty: TypeId,
+        pool: &OptPool<'a>,
+        node: NodeId,
         insts: &mut Vec<MIRInst>,
     ) {
-        let dest = self.alloc_value();
-        insts.push(MIRInst::Load { dest, symbol });
-        self.value_map.insert(node_id, dest);
+        let sym = match pool.kind(node) {
+            IRKind::Ref { symbol, .. } => *symbol,
+            _ => return,
+        };
+
+        // 如果已经映射（例如 Assign 的 LHS 已经创建了 Load），直接返回
+        if self.value_map.contains_key(&node) {
+            return;
+        }
+
+        let ty = self.infer_ty(pool, node);
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::Load { dest, symbol: sym, ty });
+        self.value_map.insert(node, dest);
     }
 
     fn build_conditional(
         &mut self,
-        node_id: NodeId,
+        pool: &OptPool<'a>,
+        node: NodeId,
         ty: TypeId,
         insts: &mut Vec<MIRInst>,
     ) {
-        let data = self.reader.data_in(node_id).to_vec();
+        let data = pool.data_in(node).to_vec();
+        // Conditional 的 data_in: [cond, true_val, false_val]
+        let cond = self.get_or_create_value(
+            pool,
+            data.get(0).copied().unwrap_or(NodeId::INVALID),
+            insts,
+        );
+        let true_val = self.get_or_create_value(
+            pool,
+            data.get(1).copied().unwrap_or(NodeId::INVALID),
+            insts,
+        );
+        let false_val = self.get_or_create_value(
+            pool,
+            data.get(2).copied().unwrap_or(NodeId::INVALID),
+            insts,
+        );
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::Conditional {
+            dest,
+            cond,
+            true_val,
+            false_val,
+            ty,
+        });
+        self.value_map.insert(node, dest);
+    }
+
+    fn build_concat(
+        &mut self,
+        pool: &OptPool<'a>,
+        node: NodeId,
+        ty: TypeId,
+        insts: &mut Vec<MIRInst>,
+    ) {
+        let data = pool.data_in(node).to_vec();
+        let operands: Vec<ValueId> = data
+            .iter()
+            .map(|&d| self.get_or_create_value(pool, d, insts))
+            .collect();
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::Concatenate { dest, operands, ty });
+        self.value_map.insert(node, dest);
+    }
+
+    fn build_slice(
+        &mut self,
+        pool: &OptPool<'a>,
+        node: NodeId,
+        ty: TypeId,
+        insts: &mut Vec<MIRInst>,
+    ) {
+        let data = pool.data_in(node).to_vec();
         if data.len() < 3 {
             return;
         }
-        let cond = self.get_or_create_value(data[0]);
-        let true_val = self.get_or_create_value(data[1]);
-        let false_val = self.get_or_create_value(data[2]);
-        let dest = self.alloc_value();
+        let src = self.get_or_create_value(pool, data[0], insts);
+        let hi = self.get_or_create_value(pool, data[1], insts);
+        let lo = self.get_or_create_value(pool, data[2], insts);
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::Slice { dest, src, hi, lo, ty });
+        self.value_map.insert(node, dest);
+    }
 
-        insts.push(MIRInst::Select { dest, cond, true_val, false_val, ty });
+    fn build_replicate(
+        &mut self,
+        pool: &OptPool<'a>,
+        node: NodeId,
+        ty: TypeId,
+        insts: &mut Vec<MIRInst>,
+    ) {
+        let data = pool.data_in(node).to_vec();
+        if data.len() < 2 {
+            return;
+        }
+        let count = self.get_or_create_value(pool, data[0], insts);
+        let operand = self.get_or_create_value(pool, data[1], insts);
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::Replicate { dest, count, operand, ty });
+        self.value_map.insert(node, dest);
+    }
 
-        self.value_map.insert(node_id, dest);
+    fn build_cast(
+        &mut self,
+        pool: &OptPool<'a>,
+        node: NodeId,
+        ty: TypeId,
+        insts: &mut Vec<MIRInst>,
+    ) {
+        let data = pool.data_in(node).to_vec();
+        if data.is_empty() {
+            return;
+        }
+        let src = self.get_or_create_value(pool, data[0], insts);
+        let src_ty = self.infer_ty(pool, data[0]);
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::Cast { dest, src, from_ty: src_ty, to_ty: ty });
+        self.value_map.insert(node, dest);
     }
 
     fn build_call(
         &mut self,
-        node_id: NodeId,
+        pool: &OptPool<'a>,
+        node: NodeId,
         target: SymbolId,
         ty: TypeId,
         insts: &mut Vec<MIRInst>,
     ) {
-        let data = self.reader.data_in(node_id).to_vec();
-        let mut args = Vec::new();
-        for &arg_node in &data {
-            args.push(self.get_or_create_value(arg_node));
-        }
-        let dest = if ty.is_valid() { Some(self.alloc_value()) } else { None };
-
-        insts.push(MIRInst::Call { func: target, args, ret: dest });
-
-        if let Some(d) = dest {
-            self.value_map.insert(node_id, d);
-        }
+        let data = pool.data_in(node).to_vec();
+        let args: Vec<ValueId> = data
+            .iter()
+            .map(|&d| self.get_or_create_value(pool, d, insts))
+            .collect();
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::Call { dest, name: target, args, ty });
+        self.value_map.insert(node, dest);
     }
 
     fn build_system_call(
         &mut self,
-        node_id: NodeId,
+        pool: &OptPool<'a>,
+        node: NodeId,
         name: SymbolId,
         ty: TypeId,
         insts: &mut Vec<MIRInst>,
     ) {
-        let data = self.reader.data_in(node_id).to_vec();
-        let mut args = Vec::new();
-        for &arg_node in &data {
-            args.push(self.get_or_create_value(arg_node));
-        }
-
-        // 系统调用在 MIR 中作为特殊的 Call 指令
-        // 实际上，系统调用（如 $display）在仿真中直接执行副作用
-        // 这里简化：当作无返回值的 Call
-        insts.push(MIRInst::Call { func: name, args, ret: None });
-
-        // 系统调用通常不产生值，但某些系统函数（如 $time）有返回值
-        if ty.is_valid() {
-            let dest = self.alloc_value();
-            // 对于有返回值的系统函数，需要生成一个 Load 或特殊指令
-            // 这里简化：把 dest 插入 value_map 以便后续引用
-            self.value_map.insert(node_id, dest);
-        }
-    }
-
-    // ========================================================================
-    // 终止符降级
-    // ========================================================================
-
-    fn build_terminator(
-        &mut self,
-        terminator: &Terminator,
-        insts: &mut Vec<MIRInst>,
-        #[allow(unused_variables)] cfg_info: &CFGInfo,
-    ) {
-        match terminator {
-            Terminator::Jump { target } => {
-                let mir_target = self.block_map[target];
-                insts.push(MIRInst::Jump { target: mir_target });
-            }
-            Terminator::Branch { cond, true_block, false_block } => {
-                let cond_value = self.get_or_create_value(*cond);
-                let mir_true = self.block_map[true_block];
-                let mir_false = self.block_map[false_block];
-                insts.push(MIRInst::Branch {
-                    cond: cond_value,
-                    true_target: mir_true,
-                    false_target: mir_false,
-                });
-            }
-            Terminator::Switch { expr, cases, default } => {
-                // Switch 降级为多个 Branch
-                let expr_value = self.get_or_create_value(*expr);
-                // 简化：将 cases 转换为条件链
-                // 实际可以生成跳转表或二分查找
-                for case in cases {
-                    let case_value = self.get_or_create_value(case.pattern);
-                    #[allow(unused_variables)]
-                    let mir_target = self.block_map[&case.target];
-                    // 比较 expr_value == case_value
-                    let cmp_dest = self.alloc_value();
-                    insts.push(MIRInst::Binary {
-                        dest: cmp_dest,
-                        op: BinaryOpKind::Eq,
-                        lhs: expr_value,
-                        rhs: case_value,
-                        ty: self.types.bit(),
-                    });
-                    // 暂时使用 fallthrough，后面需要添加跳转
-                    // 简化实现，保留给后续优化
-                }
-                if let Some(default) = default {
-                    let mir_target = self.block_map[default];
-                    insts.push(MIRInst::Jump { target: mir_target });
-                }
-            }
-            Terminator::EventControl { event, target } => {
-                let event_value = self.get_or_create_value(*event);
-                let mir_target = self.block_map[target];
-                insts.push(MIRInst::EventWait { event: event_value });
-                insts.push(MIRInst::Jump { target: mir_target });
-            }
-            Terminator::Delay { delay, target } => {
-                let delay_value = self.get_or_create_value(*delay);
-                let mir_target = self.block_map[target];
-                insts.push(MIRInst::Delay { amount: delay_value });
-                insts.push(MIRInst::Jump { target: mir_target });
-            }
-            Terminator::Wait { cond, target } => {
-                let cond_value = self.get_or_create_value(*cond);
-                let mir_target = self.block_map[target];
-                // wait(cond) 等价于 while(!cond) { wait }
-                // 在 MIR 中表示为：循环等待
-                insts.push(MIRInst::Branch {
-                    cond: cond_value,
-                    true_target: mir_target,
-                    false_target: BlockId(0), // 需要创建等待块
-                });
-            }
-            Terminator::Fork { branches, join_block } => {
-                let mut mir_branches = Vec::new();
-                for branch in branches {
-                    mir_branches.push(self.block_map[branch]);
-                }
-                let mir_join = self.block_map[join_block];
-                insts.push(MIRInst::Fork {
-                    branches: mir_branches,
-                    join: mir_join,
-                });
-            }
-            Terminator::Join { next_block } => {
-                let mir_next = self.block_map[next_block];
-                insts.push(MIRInst::Join { next: mir_next });
-            }
-            Terminator::Return => {
-                insts.push(MIRInst::Return { value: None });
-            }
-            Terminator::Block => {
-                // 阻塞，无后继
-                insts.push(MIRInst::Nop);
-            }
-        }
-    }
-
-    // ========================================================================
-    // Phi 节点解析
-    // ========================================================================
-
-    #[allow(unused_variables)]
-    fn resolve_phis(&mut self, func: &mut MIRFunction, cfg_info: &CFGInfo) {
-        // 遍历所有基本块，收集 Phi 节点
-        // 使用 SSAInfo 中的 Phi 信息
-        // 这里简化：直接根据 value_map 中的 HIRPhi 节点生成 Phi 指令
-        let mut phis: Vec<(NodeId, Vec<(BasicBlockId, ValueId)>, TypeId)> =
-            Vec::new();
-
-        #[allow(unused_variables)]
-        for (node_id, value_id) in &self.value_map {
-            if let IRKind::HIRPhi { ty } = self.reader.kind(*node_id) {
-                // 查找 Phi 的操作数
-                // 需要从 SSA 信息中获取 phi_operands
-                // 这里简化：从 data_in 获取操作数
-                #[allow(unused_variables)]
-                let data = self.reader.data_in(*node_id).to_vec();
-                #[allow(unused_mut)]
-                let mut operands = Vec::new();
-                // 假设 data_in 的顺序是 [block0_value, block0_id, block1_value, block1_id, ...]
-                // 简化：直接使用 data_in 中的值
-                // 实际需要从 SSA 信息中获取 phi_operands
-                #[allow(unused_variables)]
-                phis.push((*node_id, operands, *ty));
-            }
-        }
-
-        // 在基本块开头插入 Phi 指令
-        for (phi_node, operands, ty) in phis {
-            #[allow(unused_variables)]
-            let dest = self.value_map[&phi_node];
-            // 找到 phi_node 所在的块
-            #[allow(unused_variables)]
-            for block in &mut func.blocks {
-                // 检查该块是否包含 phi_node
-                // 简化：将 Phi 指令插入第一个块
-                // 实际应该插入到对应 Phi 节点的基本块开头
-                // 这里简化，留给后续实现
-            }
-        }
+        let data = pool.data_in(node).to_vec();
+        let args: Vec<ValueId> = data
+            .iter()
+            .map(|&d| self.get_or_create_value(pool, d, insts))
+            .collect();
+        let dest = self.current_func.alloc_value();
+        insts.push(MIRInst::SystemCall { dest, name, args, ty });
+        self.value_map.insert(node, dest);
     }
 
     // ========================================================================
     // 辅助方法
     // ========================================================================
 
-    fn alloc_value(&mut self) -> ValueId {
-        let id = ValueId(self.next_value_id);
-        self.next_value_id += 1;
-        id
-    }
-
-    fn get_or_create_value(&mut self, node_id: NodeId) -> ValueId {
-        if let Some(&value_id) = self.value_map.get(&node_id) {
-            return value_id;
+    /// 获取或创建 HIR 节点对应的 MIR ValueId。
+    /// 如果该节点还没有映射，会生成对应的 MIR 指令。
+    fn get_or_create_value(
+        &mut self,
+        pool: &OptPool<'a>,
+        node: NodeId,
+        insts: &mut Vec<MIRInst>,
+    ) -> ValueId {
+        if node == NodeId::INVALID {
+            // 返回一个零常量
+            let dest = self.current_func.alloc_value();
+            insts.push(MIRInst::Const {
+                dest,
+                value: FourStateValue::zero(),
+                ty: TypeId(0),
+            });
+            return dest;
         }
 
-        match self.reader.kind(node_id) {
-            #[allow(unused_variables)]
+        if let Some(&existing) = self.value_map.get(&node) {
+            return existing;
+        }
+
+        // 需要生成指令
+        let kind = pool.kind(node).clone();
+        match kind {
             IRKind::Const { value, ty } => {
-                let dest = self.alloc_value();
-                // 获取 entry block 的 insts
-                // 由于我们不再直接操作 block，需要在外部处理
-                // 这里返回 dest，由调用者决定何时插入
-                self.value_map.insert(node_id, dest);
+                let fsv = const_to_fourstate(value);
+                let dest = self.current_func.alloc_value();
+                insts.push(MIRInst::Const { dest, value: fsv, ty });
+                self.value_map.insert(node, dest);
                 dest
             }
-            #[allow(unused_variables)]
-            IRKind::Ref { symbol, .. } => {
-                let dest = self.alloc_value();
-                self.value_map.insert(node_id, dest);
+            IRKind::Ref { symbol, ty } => {
+                let dest = self.current_func.alloc_value();
+                insts.push(MIRInst::Load { dest, symbol, ty });
+                self.value_map.insert(node, dest);
+                dest
+            }
+            IRKind::BinaryOp { op, ty } => {
+                let data = pool.data_in(node).to_vec();
+                let lhs = self.get_or_create_value(pool, data[0], insts);
+                let rhs = self.get_or_create_value(pool, data[1], insts);
+                let dest = self.current_func.alloc_value();
+                insts.push(MIRInst::BinaryOp {
+                    dest,
+                    op: map_binary_op(op),
+                    lhs,
+                    rhs,
+                    ty,
+                });
+                self.value_map.insert(node, dest);
                 dest
             }
             _ => {
-                let dest = self.alloc_value();
-                self.value_map.insert(node_id, dest);
-                dest
+                // 递归构建复合节点（Conditional, UnaryOp, Concatenate 等）
+                let mut tmp = Vec::new();
+                self.build_node(pool, node, &mut tmp);
+                // 将所有子指令推入 insts
+                insts.append(&mut tmp);
+                // 从 value_map 中获取 build_node 设置的 dest
+                if let Some(&d) = self.value_map.get(&node) {
+                    d
+                } else {
+                    // fallback：不应该走到这里
+                    let dest = self.current_func.alloc_value();
+                    insts.push(MIRInst::Const {
+                        dest,
+                        value: FourStateValue::x(),
+                        ty: TypeId(0),
+                    });
+                    self.value_map.insert(node, dest);
+                    dest
+                }
             }
+        }
+    }
+
+    /// 推断节点的类型
+    fn infer_ty(&self, pool: &OptPool<'a>, node: NodeId) -> TypeId {
+        match pool.kind(node) {
+            IRKind::BinaryOp { ty, .. }
+            | IRKind::UnaryOp { ty, .. }
+            | IRKind::Const { ty, .. }
+            | IRKind::Ref { ty, .. }
+            | IRKind::Conditional { ty, .. }
+            | IRKind::Concatenate { ty, .. }
+            | IRKind::Slice { ty, .. }
+            | IRKind::Replicate { ty, .. }
+            | IRKind::Cast { ty, .. }
+            | IRKind::Call { ty, .. }
+            | IRKind::SystemCall { ty, .. }
+            | IRKind::HIRPhi { ty, .. } => *ty,
+            _ => TypeId(0),
+        }
+    }
+
+    /// 传播控制流边（preds/succs）
+    fn propagate_cf_edges(&mut self) {
+        let mut succs_map: FxHashMap<BlockId, Vec<BlockId>> =
+            FxHashMap::default();
+
+        for block in &self.current_func.blocks {
+            if let Some(term) = block.terminator() {
+                let succs = term.successors();
+                for &s in &succs {
+                    succs_map.entry(block.id).or_default().push(s);
+                }
+            }
+        }
+
+        // 写回 succs
+        for (block_id, succs) in &succs_map {
+            let block = self.current_func.get_block_mut(*block_id);
+            block.succs = succs.clone();
+        }
+
+        // 从 succs 推导 preds
+        let mut preds_map: FxHashMap<BlockId, Vec<BlockId>> =
+            FxHashMap::default();
+        for (block_id, succs) in &succs_map {
+            for &s in succs {
+                preds_map.entry(s).or_default().push(*block_id);
+            }
+        }
+
+        for (block_id, preds) in &preds_map {
+            let block = self.current_func.get_block_mut(*block_id);
+            block.preds = preds.clone();
+        }
+    }
+
+    /// 解析所有 Phi 节点
+    fn resolve_all_phis(&mut self, pool: &OptPool<'a>, ssa_info: &SSAInfo) {
+        // 建立 SSAValueId -> SSAValue 索引
+        let value_by_id: FxHashMap<SSAValueId, &SSAValue> =
+            ssa_info.values.iter().map(|v| (v.id, v)).collect();
+
+        // 建立 NodeId -> PhiInfo 索引
+        let phi_by_node: FxHashMap<NodeId, &PhiInfo> =
+            ssa_info.phis.iter().map(|p| (p.phi_node, p)).collect();
+
+        for &(phi_node, mir_block) in &self.pending_phis {
+            let phi_info = match phi_by_node.get(&phi_node) {
+                Some(info) => info,
+                None => continue,
+            };
+
+            let ssa_val = match value_by_id.get(&phi_info.value) {
+                Some(val) => val,
+                None => continue,
+            };
+
+            if !ssa_val.is_phi || ssa_val.phi_operands.is_empty() {
+                continue;
+            }
+
+            // 转换操作数：HIR BasicBlockId -> MIR BlockId, SSAValueId -> MIR ValueId
+            let sources: Vec<(BlockId, ValueId)> = ssa_val
+                .phi_operands
+                .iter()
+                .filter_map(|(pred_bb, ssa_val_id)| {
+                    let pred_mir = self.block_map.get(pred_bb)?;
+                    let value_sv = value_by_id.get(ssa_val_id)?;
+                    let def_node = value_sv.def_node?;
+                    let mir_value = self.value_map.get(&def_node)?;
+                    Some((*pred_mir, *mir_value))
+                })
+                .collect();
+
+            if sources.is_empty() {
+                continue;
+            }
+
+            let ty = match pool.kind(phi_node) {
+                IRKind::HIRPhi { ty } => *ty,
+                _ => TypeId(0),
+            };
+
+            let dest =
+                *self.value_map.get(&phi_node).unwrap_or(&ValueId::INVALID);
+            if dest == ValueId::INVALID {
+                continue;
+            }
+
+            // 在 MIR 块开头插入 Phi
+            let block = self.current_func.get_block_mut(mir_block);
+            block.insts.insert(0, MIRInst::Phi { dest, sources, ty });
         }
     }
 }
 
 // ============================================================================
-// 顶层构建函数
+// 类型映射
 // ============================================================================
 
-/// 从 HIR 扫描结果构建 MIR 模块
-pub fn build_mir_from_hir(
-    reader: &PoolReader,
-    cfg_infos: &[CFGInfo],
-    types: &crate::base::type_pool::TypePool,
-) -> MIRModule {
-    let mut module = MIRModule::new(SymbolId::INVALID);
-
-    for cfg_info in cfg_infos {
-        let mut builder = MIRBuilder::new(reader, types);
-        let func = builder.build_from_cfg(cfg_info);
-        module.add_function(func);
+fn map_binary_op(op: BinaryOpKind) -> MIRBinaryOp {
+    use BinaryOpKind::*;
+    match op {
+        Add => MIRBinaryOp::Add,
+        Sub => MIRBinaryOp::Sub,
+        Mul => MIRBinaryOp::Mul,
+        Div => MIRBinaryOp::Div,
+        Mod => MIRBinaryOp::Mod,
+        BitAnd => MIRBinaryOp::BitAnd,
+        BitOr => MIRBinaryOp::BitOr,
+        BitXor => MIRBinaryOp::BitXor,
+        LShift => MIRBinaryOp::LShift,
+        RShift => MIRBinaryOp::RShift,
+        ArithLShift => MIRBinaryOp::ArithLShift,
+        ArithRShift => MIRBinaryOp::ArithRShift,
+        Eq => MIRBinaryOp::Eq,
+        Neq => MIRBinaryOp::Neq,
+        Lt => MIRBinaryOp::Lt,
+        Gt => MIRBinaryOp::Gt,
+        Le => MIRBinaryOp::Le,
+        Ge => MIRBinaryOp::Ge,
+        LogicalAnd => MIRBinaryOp::LogicalAnd,
+        LogicalOr => MIRBinaryOp::LogicalOr,
+        CaseEq => MIRBinaryOp::CaseEq,
+        CaseNeq => MIRBinaryOp::CaseNeq,
+        WildcardEq => MIRBinaryOp::WildcardEq,
+        WildcardNeq => MIRBinaryOp::WildcardNeq,
+        Power => MIRBinaryOp::Power,
+        _ => MIRBinaryOp::Add,
     }
+}
 
-    module
+fn map_unary_op(op: UnaryOpKind) -> Option<MIRUnaryOp> {
+    match op {
+        UnaryOpKind::LogicalNot => Some(MIRUnaryOp::Not),
+        UnaryOpKind::BitNot => Some(MIRUnaryOp::BitNot),
+        UnaryOpKind::Minus => Some(MIRUnaryOp::Neg),
+        UnaryOpKind::BitAnd => Some(MIRUnaryOp::BitAnd),
+        UnaryOpKind::BitOr => Some(MIRUnaryOp::BitOr),
+        UnaryOpKind::BitXor => Some(MIRUnaryOp::BitXor),
+        // 不支持的一元运算：返回 None
+        _ => None,
+    }
+}
+
+fn const_to_fourstate(value: ConstValue) -> FourStateValue {
+    match value {
+        ConstValue::Int(v) => FourStateValue::from_u64(v),
+        ConstValue::Real(f) => {
+            // 将 f64 转为 bit pattern
+            FourStateValue::from_u64(f.to_bits())
+        }
+        ConstValue::Undefined | ConstValue::X => FourStateValue::x(),
+        ConstValue::Z => FourStateValue::z(),
+        _ => FourStateValue::x(),
+    }
 }
