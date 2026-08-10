@@ -498,3 +498,30 @@ pub enum ConstValue {
     X,
     Z,
 }
+
+impl std::hash::Hash for ConstValue {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        use ConstValue::*;
+        match self {
+            Int(v) => {
+                0u8.hash(state);
+                v.hash(state);
+            }
+            Real(v) => {
+                1u8.hash(state);
+                v.to_bits().hash(state);
+            }
+            String(s) => {
+                2u8.hash(state);
+                s.hash(state);
+            }
+            Time(v) => {
+                3u8.hash(state);
+                v.to_bits().hash(state);
+            }
+            Undefined => 4u8.hash(state),
+            X => 5u8.hash(state),
+            Z => 6u8.hash(state),
+        }
+    }
+}

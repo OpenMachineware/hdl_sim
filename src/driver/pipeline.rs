@@ -194,6 +194,7 @@ pub fn run_hir_passes(pool: IRPool, config: &CompileConfig) -> IRPool {
             let cfg_info = &cfg_infos[ci];
             let mut opt_pool = OptPool::new(&reader, proc);
             let preds_map = cfg_info.preds_map();
+            let preds_map_saved = preds_map.clone();
 
             // 3a. 构建 block_nodes 映射
             let block_nodes: Vec<_> = cfg_info
@@ -219,12 +220,13 @@ pub fn run_hir_passes(pool: IRPool, config: &CompileConfig) -> IRPool {
 
             // 3c. 运行优化
             if config.opt_level > OptLevel::None {
-                let ctx = PassContext {
+                let mut ctx = PassContext {
                     block_nodes: block_nodes.clone(),
+                    preds_map: preds_map_saved,
                     ssa_info: Some(&ssa_info),
                 };
                 let mut combiner = Combiner::new();
-                Some(combiner.run(&mut opt_pool, &ctx))
+                Some(combiner.run(&mut opt_pool, &mut ctx))
             } else {
                 None
             }

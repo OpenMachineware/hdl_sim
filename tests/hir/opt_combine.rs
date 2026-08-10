@@ -27,6 +27,7 @@ fn run_combiner(src: &str) -> (hdlsim::vhir::IRPool, PassResult) {
     let mut total = PassResult::default();
     for cfg_info in &cfg_infos {
         let preds_map = cfg_info.preds_map();
+        let preds_map_saved = preds_map.clone();
         let block_nodes: Vec<_> =
             cfg_info.blocks.iter().map(|b| (b.id, b.all_node_ids())).collect();
 
@@ -44,12 +45,13 @@ fn run_combiner(src: &str) -> (hdlsim::vhir::IRPool, PassResult) {
             ssa_builder.build_ssa()
         };
 
-        let ctx = PassContext {
+        let mut ctx = PassContext {
             block_nodes: block_nodes.clone(),
+            preds_map: preds_map_saved,
             ssa_info: Some(&ssa_info),
         };
         let mut combiner = Combiner::new();
-        total.accumulate(combiner.run(&mut opt_pool, &ctx));
+        total.accumulate(combiner.run(&mut opt_pool, &mut ctx));
     }
     (hdlsim::vhir::IRPool::from_test_opt(proc), total)
 }

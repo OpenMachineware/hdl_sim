@@ -72,6 +72,9 @@ pub struct PhiInfo {
 pub struct SSAInfo {
     pub values: Vec<SSAValue>,
     pub phis: Vec<PhiInfo>,
+    /// 立即支配者 (immediate dominator)
+    /// idom[block.0] = 该块的直接支配者；入口块 idom[0] = None
+    pub idom: Vec<Option<BasicBlockId>>,
 }
 
 // ============================================================================
@@ -153,7 +156,7 @@ where
         // 5. 解析 Phi 操作数
         self.resolve_phi_operands(&phis);
 
-        SSAInfo { values: self.ssa_values.clone(), phis }
+        SSAInfo { values: self.ssa_values.clone(), phis, idom: doms }
     }
 
     // ========================================================================

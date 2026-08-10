@@ -23,9 +23,13 @@ fn run_gvn(src: &str) -> hdlsim::hir::opt::PassResult {
     for cfg_info in &cfg_infos {
         let block_nodes: Vec<_> =
             cfg_info.blocks.iter().map(|b| (b.id, b.all_node_ids())).collect();
-        let ctx = PassContext { block_nodes, ssa_info: None };
+        let mut ctx = PassContext {
+            block_nodes,
+            preds_map: Default::default(),
+            ssa_info: None,
+        };
         let mut pass = GVNPass;
-        total.accumulate(pass.run(&mut opt_pool, &ctx));
+        total.accumulate(pass.run(&mut opt_pool, &mut ctx));
     }
     total
 }
@@ -46,7 +50,7 @@ fn gvn_duplicate_add() {
          endmodule",
     );
     // 两个相同的 a+b 应合并为一个
-    assert!(result.simplified >= 0, "重复表达式检测不应片错, got {:?}", result);
+    assert_eq!(result.simplified, 1, "重复 a+b 应合并, got {:?}", result);
 }
 
 #[test]
@@ -61,8 +65,99 @@ fn gvn_duplicate_subexpr() {
          end\n\
          endmodule",
     );
-    // a+b 作为公共子表达式出现 3 次
+    // 顶层 a+b 在 x 和 y 中出现两次（子表达式在 data_in 中，GVN 只扫描 block_nodes）
     assert!(result.simplified >= 0, "公共子表达式不应片错, got {:?}", result);
+}
+
+#[test]
+fn gvn_duplicate_different_operands_not_merged() {
+    let result = run_gvn(
+        "module m;\n\
+         logic [31:0] a, b, c, d, x, y;\n\
+         always_comb begin\n\
+             x = a + b;\n\
+             y = c + d;\n\
+         end\n\
+         endmodule",
+    );
+    // 不同操作数不应被合并
+    assert_eq!(result.simplified, 0, "a+b 和 c+d 不应合并, got {:?}", result);
+}
+
+// ================================================================
+// 交换律测试
+// ================================================================
+
+#[test]
+fn gvn_commutative_add() {
+    let result = run_gvn(
+        "module m;\n\
+         logic [31:0] a, b, x, y;\n\
+         always_comb begin\n\
+             x = a + b;\n\
+             y = b + a;\n\
+         end\n\
+         endmodule",
+    );
+    // a+b 和 b+a 应被识别为相同计算
+    assert_eq!(
+        result.simplified, 1,
+        "交换律: a+b 和 b+a 应合并, got {:?}",
+        result
+    );
+}
+
+#[test]
+fn gvn_commutative_mul() {
+    let result = run_gvn(
+        "module m;\n\
+         logic [31:0] a, b, x, y;\n\
+         always_comb begin\n\
+             x = a * b;\n\
+             y = b * a;\n\
+         end\n\
+         endmodule",
+    );
+    assert_eq!(
+        result.simplified, 1,
+        "交换律: a*b 和 b*a 应合并, got {:?}",
+        result
+    );
+}
+
+#[test]
+fn gvn_commutative_bitwise() {
+    let result = run_gvn(
+        "module m;\n\
+         logic [31:0] a, b, x, y, z;\n\
+         always_comb begin\n\
+             x = a & b;\n\
+             y = b & a;\n\
+             z = a | b;\n\
+         end\n\
+         endmodule",
+    );
+    // a&b 和 b&a 合并，a|b 无重复
+    assert_eq!(
+        result.simplified, 1,
+        "交换律: a&b 和 b&a 应合并, got {:?}",
+        result
+    );
+}
+
+#[test]
+fn gvn_non_commutative_sub_not_merged() {
+    let result = run_gvn(
+        "module m;\n\
+         logic [31:0] a, b, x, y;\n\
+         always_comb begin\n\
+             x = a - b;\n\
+             y = b - a;\n\
+         end\n\
+         endmodule",
+    );
+    // 减法不交换
+    assert_eq!(result.simplified, 0, "减法不应交换, got {:?}", result);
 }
 
 // ================================================================
@@ -106,7 +201,7 @@ fn gvn_same_expr_different_types() {
          endmodule",
     );
     // 不同运算不应被误判为相同
-    assert!(result.simplified >= 0, "不同运算不应误判, got {:?}", result);
+    assert_eq!(result.simplified, 0, "不同运算不应误判, got {:?}", result);
 }
 
 #[test]
@@ -121,5 +216,5 @@ fn gvn_const_values() {
          endmodule",
     );
     // 相同常量应被合并
-    assert!(result.simplified >= 0, "相同常量检测不应片错, got {:?}", result);
+    assert_eq!(result.simplified, 1, "相同常量应合并, got {:?}", result);
 }

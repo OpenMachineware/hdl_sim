@@ -20,6 +20,10 @@ mod opt_dce;
 mod opt_dead_assign;
 #[path = "hir/opt_gvn.rs"]
 mod opt_gvn;
+#[path = "hir/opt_licm.rs"]
+mod opt_licm;
+#[path = "hir/opt_sccp.rs"]
+mod opt_sccp;
 #[path = "hir/opt_simplify.rs"]
 mod opt_simplify;
 #[path = "hir/ssa_tests.rs"]

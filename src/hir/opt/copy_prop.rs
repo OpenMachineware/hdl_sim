@@ -14,7 +14,11 @@ impl<'a> Pass<'a> for CopyProp {
         "copy-propagation"
     }
 
-    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
+    fn run(
+        &mut self,
+        pool: &mut OptPool<'a>,
+        ctx: &mut PassContext,
+    ) -> PassResult {
         let mut result = PassResult::default();
 
         // 符号级别的拷贝映射：SymbolId(lhs) → SymbolId(rhs)

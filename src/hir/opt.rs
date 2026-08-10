@@ -6,6 +6,7 @@ pub mod copy_prop;
 pub mod dce;
 pub mod dead_assign;
 pub mod licm;
+pub mod sccp;
 pub mod simplify;
 pub mod value_numbering;
 
@@ -19,6 +20,7 @@ pub use copy_prop::CopyProp;
 pub use dce::DCEPass;
 pub use dead_assign::DeadAssignElim;
 pub use licm::LicsPass;
+pub use sccp::SCCPPass;
 pub use simplify::SimplifyPass;
 pub use value_numbering::GVNPass;
 
@@ -29,15 +31,21 @@ use crate::vhir::{NodeId, OptPool};
 
 /// 优化 Pass 共享的上下文
 pub struct PassContext<'a> {
-    /// 每个基本块的节点列表
+    /// 每个基本块的节点列表（LICM 等 pass 需要修改块内节点）
     pub block_nodes: Vec<(BasicBlockId, Vec<NodeId>)>,
+    /// 每个基本块的前驱列表
+    pub preds_map: rustc_hash::FxHashMap<BasicBlockId, Vec<BasicBlockId>>,
     /// SSA 信息（某些 pass 不需要）
     pub ssa_info: Option<&'a SSAInfo>,
 }
 
 pub trait Pass<'a> {
     fn name(&self) -> &str;
-    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult;
+    fn run(
+        &mut self,
+        pool: &mut OptPool<'a>,
+        ctx: &mut PassContext,
+    ) -> PassResult;
 }
 
 #[derive(Debug, Clone, Default)]
@@ -46,6 +54,7 @@ pub struct PassResult {
     pub dead_nodes: usize,
     pub simplified: usize,
     pub propagated: usize,
+    pub moved: usize,
     pub detail: String,
 }
 
@@ -55,6 +64,7 @@ impl PassResult {
         self.dead_nodes += other.dead_nodes;
         self.simplified += other.simplified;
         self.propagated += other.propagated;
+        self.moved += other.moved;
         if !other.detail.is_empty() {
             if !self.detail.is_empty() {
                 self.detail.push_str("; ");

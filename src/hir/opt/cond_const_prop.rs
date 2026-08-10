@@ -12,7 +12,11 @@ impl<'a> Pass<'a> for CondConstProp {
         "cond-const-prop"
     }
 
-    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
+    fn run(
+        &mut self,
+        pool: &mut OptPool<'a>,
+        ctx: &mut PassContext,
+    ) -> PassResult {
         let mut result = PassResult::default();
 
         // 检查 If 节点，当条件为常量时折叠分支

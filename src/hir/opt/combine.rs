@@ -6,6 +6,7 @@ use crate::hir::opt::copy_prop::CopyProp;
 use crate::hir::opt::dce::DCEPass;
 use crate::hir::opt::dead_assign::DeadAssignElim;
 use crate::hir::opt::licm::LicsPass;
+use crate::hir::opt::sccp::SCCPPass;
 use crate::hir::opt::simplify::SimplifyPass;
 use crate::hir::opt::value_numbering::GVNPass;
 use crate::hir::opt::{Pass, PassContext, PassResult};
@@ -17,6 +18,7 @@ pub struct Combiner {
     simplify: SimplifyPass,
     copy_prop: CopyProp,
     cond_const_prop: CondConstProp,
+    sccp: SCCPPass,
     dce: DCEPass,
     dead_assign: DeadAssignElim,
     licm: LicsPass,
@@ -30,6 +32,7 @@ impl Combiner {
             simplify: SimplifyPass,
             copy_prop: CopyProp,
             cond_const_prop: CondConstProp,
+            sccp: SCCPPass,
             dce: DCEPass,
             dead_assign: DeadAssignElim,
             licm: LicsPass,
@@ -40,7 +43,7 @@ impl Combiner {
     pub fn run<'a>(
         &mut self,
         pool: &mut OptPool<'a>,
-        ctx: &PassContext,
+        ctx: &mut PassContext,
     ) -> PassResult {
         let mut total = PassResult::default();
         let max_iter = 3;
@@ -55,6 +58,9 @@ impl Combiner {
             any_changed |= r.changed;
             total.accumulate(r);
             let r = self.copy_prop.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+            let r = self.sccp.run(pool, ctx);
             any_changed |= r.changed;
             total.accumulate(r);
             let r = self.cond_const_prop.run(pool, ctx);

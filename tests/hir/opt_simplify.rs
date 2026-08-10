@@ -26,9 +26,13 @@ fn run_simplify(
     for cfg_info in &cfg_infos {
         let block_nodes: Vec<_> =
             cfg_info.blocks.iter().map(|b| (b.id, b.all_node_ids())).collect();
-        let ctx = PassContext { block_nodes, ssa_info: None };
+        let mut ctx = PassContext {
+            block_nodes,
+            preds_map: Default::default(),
+            ssa_info: None,
+        };
         let mut pass = SimplifyPass;
-        total.accumulate(pass.run(&mut opt_pool, &ctx));
+        total.accumulate(pass.run(&mut opt_pool, &mut ctx));
     }
     (hdlsim::vhir::IRPool::from_test_opt(proc), total)
 }

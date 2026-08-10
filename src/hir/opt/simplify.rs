@@ -16,7 +16,11 @@ impl<'a> Pass<'a> for SimplifyPass {
         "algebraic-simplify"
     }
 
-    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
+    fn run(
+        &mut self,
+        pool: &mut OptPool<'a>,
+        ctx: &mut PassContext,
+    ) -> PassResult {
         let mut result = PassResult::default();
 
         // 阶段 1: 检测可化简节点（递归搜索 data_in 子树）

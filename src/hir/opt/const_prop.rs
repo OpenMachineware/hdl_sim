@@ -14,7 +14,11 @@ impl<'a> Pass<'a> for ConstProp {
         "constant-propagation"
     }
 
-    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
+    fn run(
+        &mut self,
+        pool: &mut OptPool<'a>,
+        ctx: &mut PassContext,
+    ) -> PassResult {
         let mut result = PassResult::default();
 
         // 符号 → 常量值 的映射

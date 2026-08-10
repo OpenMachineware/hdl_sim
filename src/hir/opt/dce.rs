@@ -13,7 +13,11 @@ impl<'a> Pass<'a> for DCEPass {
         "dead-code-elimination"
     }
 
-    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
+    fn run(
+        &mut self,
+        pool: &mut OptPool<'a>,
+        ctx: &mut PassContext,
+    ) -> PassResult {
         let mut result = PassResult::default();
         let mut used = FxHashSet::default();
 

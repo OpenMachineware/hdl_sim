@@ -15,7 +15,11 @@ impl<'a> Pass<'a> for DeadAssignElim {
         "dead-assign-elim"
     }
 
-    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
+    fn run(
+        &mut self,
+        pool: &mut OptPool<'a>,
+        ctx: &mut PassContext,
+    ) -> PassResult {
         let mut result = PassResult::default();
 
         // 1. 收集每个符号被哪些节点读取（除 Assign lhs 外）
