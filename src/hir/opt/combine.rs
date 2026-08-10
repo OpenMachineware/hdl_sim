@@ -9,40 +9,70 @@ use crate::hir::opt::licm::LicsPass;
 use crate::hir::opt::simplify::SimplifyPass;
 use crate::hir::opt::value_numbering::GVNPass;
 use crate::hir::opt::{Pass, PassContext, PassResult};
-use crate::vhir::IRPool;
+use crate::vhir::OptPool;
 
+/// 组合优化器，存储所有 Pass 的具体实例（避免 trait object 的 lifetime 问题）
 pub struct Combiner {
-    passes: Vec<Box<dyn Pass>>,
+    const_prop: ConstProp,
+    simplify: SimplifyPass,
+    copy_prop: CopyProp,
+    cond_const_prop: CondConstProp,
+    dce: DCEPass,
+    dead_assign: DeadAssignElim,
+    licm: LicsPass,
+    gvn: GVNPass,
 }
 
 impl Combiner {
     pub fn new() -> Self {
-        let mut combiner = Combiner { passes: Vec::new() };
-        // 按优化顺序排列
-        combiner.passes.push(Box::new(ConstProp));
-        combiner.passes.push(Box::new(SimplifyPass));
-        combiner.passes.push(Box::new(CopyProp));
-        combiner.passes.push(Box::new(CondConstProp));
-        combiner.passes.push(Box::new(DCEPass));
-        combiner.passes.push(Box::new(DeadAssignElim));
-        combiner.passes.push(Box::new(LicsPass));
-        combiner.passes.push(Box::new(GVNPass));
-        combiner
+        Combiner {
+            const_prop: ConstProp,
+            simplify: SimplifyPass,
+            copy_prop: CopyProp,
+            cond_const_prop: CondConstProp,
+            dce: DCEPass,
+            dead_assign: DeadAssignElim,
+            licm: LicsPass,
+            gvn: GVNPass,
+        }
     }
 
-    pub fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    pub fn run<'a>(
+        &mut self,
+        pool: &mut OptPool<'a>,
+        ctx: &PassContext,
+    ) -> PassResult {
         let mut total = PassResult::default();
         let max_iter = 3;
 
         for _ in 0..max_iter {
             let mut any_changed = false;
-            for pass in &mut self.passes {
-                let r = pass.run(pool, ctx);
-                if r.changed {
-                    any_changed = true;
-                }
-                total.accumulate(r);
-            }
+
+            let r = self.const_prop.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+            let r = self.simplify.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+            let r = self.copy_prop.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+            let r = self.cond_const_prop.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+            let r = self.dce.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+            let r = self.dead_assign.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+            let r = self.licm.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+            let r = self.gvn.run(pool, ctx);
+            any_changed |= r.changed;
+            total.accumulate(r);
+
             if !any_changed {
                 break;
             }

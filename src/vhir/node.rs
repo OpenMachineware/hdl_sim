@@ -286,10 +286,14 @@ pub enum IRKind {
 
     // ===== 层次路径 =====
     /// 层次路径引用: top.u1.sig
-    /// data_in: [] (HIR 阶段展开)
+    /// data_in: [HierPathSegment(top), HierPathSegment(u1), HierPathSegment(sig)]
+    /// 每个 segment 是一个 HierPathSegment 节点。
     HierPath {
-        segments: Vec<SymbolId>,
         ty: TypeId,
+    },
+    /// 层次路径的一个分段（符号名）。
+    HierPathSegment {
+        symbol: SymbolId,
     },
 
     // ===== 事件推导占位 =====

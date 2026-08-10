@@ -9,15 +9,15 @@
 use crate::base::TypeId;
 use crate::hir::cfg::BasicBlockId;
 use crate::hir::ssa::{PhiInfo, SSAInfo, SSAValueId};
-use crate::vhir::{ConstValue, IRKind, IRPool, NodeId};
+use crate::vhir::{ConstValue, IRKind, NodeId, OptPool};
 use rustc_hash::FxHashMap;
 
 // ============================================================================
 // UnSSA 构建器
 // ============================================================================
 
-pub struct UnSSABuilder<'a> {
-    pool: &'a mut IRPool,
+pub struct UnSSABuilder<'p, 'a> {
+    pool: &'p mut OptPool<'a>,
     ssa_info: &'a SSAInfo,
     /// 块总数
     block_count: u32,
@@ -27,9 +27,9 @@ pub struct UnSSABuilder<'a> {
     value_to_node: FxHashMap<SSAValueId, NodeId>,
 }
 
-impl<'a> UnSSABuilder<'a> {
+impl<'p, 'a> UnSSABuilder<'p, 'a> {
     pub fn new(
-        pool: &'a mut IRPool,
+        pool: &'p mut OptPool<'a>,
         ssa_info: &'a SSAInfo,
         block_count: u32,
     ) -> Self {

@@ -862,17 +862,18 @@ impl<'b, 'a> VHIRBuilder<'b, 'a> {
                 &[],
             ),
             AstExpr::HierarchicalPath { segments, .. } => {
-                // 获取最后一个 segment 的类型（暂用 int 占位）
-                #[allow(unused_variables)]
-                let last_seg =
-                    segments.last().copied().unwrap_or(SymbolId::INVALID);
-                // 保留完整路径，交给 HIR 展开
-                let segments_vec: Vec<SymbolId> = segments.to_vec();
-                self.pool.alloc_node(
-                    IRKind::HierPath { segments: segments_vec, ty },
-                    &[],
-                    &[],
-                )
+                // 每个 segment 创建 HierPathSegment 节点，通过 data_in 连接
+                let seg_ids: Vec<NodeId> = segments
+                    .iter()
+                    .map(|&sym| {
+                        self.pool.alloc_node(
+                            IRKind::HierPathSegment { symbol: sym },
+                            &[],
+                            &[],
+                        )
+                    })
+                    .collect();
+                self.pool.alloc_node(IRKind::HierPath { ty }, &[], &seg_ids)
             }
             AstExpr::UnaryOp { op, operand, .. } => {
                 let o = self.build_expression(operand);

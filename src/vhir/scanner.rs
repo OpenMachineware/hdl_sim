@@ -6,7 +6,7 @@
 
 use crate::base::SymbolId;
 use crate::vhir::node::{IRKind, NodeId};
-use crate::vhir::pool::IRPool;
+use crate::vhir::pool::PoolReader;
 use rustc_hash::FxHashMap;
 
 /// 模块层次结构
@@ -45,11 +45,11 @@ pub struct SignalInfo {
 
 /// 层次结构扫描器
 pub struct HierarchyScanner<'a> {
-    pool: &'a IRPool,
+    pool: &'a PoolReader,
 }
 
 impl<'a> HierarchyScanner<'a> {
-    pub fn new(pool: &'a IRPool) -> Self {
+    pub fn new(pool: &'a PoolReader) -> Self {
         HierarchyScanner { pool }
     }
 

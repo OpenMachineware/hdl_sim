@@ -15,7 +15,8 @@ fn build_cfg(src: &str) -> CFGInfo {
     );
 
     let pool = out.vhir_pool;
-    let mut scanner = HIRScanner::new(&pool);
+    let reader = pool.view();
+    let mut scanner = HIRScanner::new(&reader);
     let (_hierarchy, cfg_infos) = scanner.scan();
     assert!(!cfg_infos.is_empty(), "应有 CFG");
     cfg_infos.into_iter().next().unwrap()

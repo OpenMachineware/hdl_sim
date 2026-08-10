@@ -15,9 +15,11 @@ fn run_simplify(
         out.parse_errors(),
         out.sema_errors()
     );
-    let mut pool = out.vhir_pool;
+    let pool = out.vhir_pool;
+    let (reader, mut proc) = pool.into_test_opt();
+    let mut opt_pool = hdlsim::vhir::OptPool::new(&reader, &mut proc);
 
-    let mut scanner = HIRScanner::new(&pool);
+    let mut scanner = HIRScanner::new(&reader);
     let (_hierarchy, cfg_infos) = scanner.scan();
 
     let mut total = hdlsim::hir::opt::PassResult::default();
@@ -26,9 +28,9 @@ fn run_simplify(
             cfg_info.blocks.iter().map(|b| (b.id, b.all_node_ids())).collect();
         let ctx = PassContext { block_nodes, ssa_info: None };
         let mut pass = SimplifyPass;
-        total.accumulate(pass.run(&mut pool, &ctx));
+        total.accumulate(pass.run(&mut opt_pool, &ctx));
     }
-    (pool, total)
+    (hdlsim::vhir::IRPool::from_test_opt(proc), total)
 }
 
 // ================================================================

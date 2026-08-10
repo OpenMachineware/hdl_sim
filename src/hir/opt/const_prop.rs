@@ -4,17 +4,17 @@
 
 use crate::base::{SymbolId, TypeId};
 use crate::hir::opt::{Pass, PassContext, PassResult};
-use crate::vhir::{ConstValue, IRKind, IRPool, NodeId};
+use crate::vhir::{ConstValue, IRKind, NodeId, OptPool};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct ConstProp;
 
-impl Pass for ConstProp {
+impl<'a> Pass<'a> for ConstProp {
     fn name(&self) -> &str {
         "constant-propagation"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
 
         // 符号 → 常量值 的映射
@@ -95,7 +95,7 @@ impl Pass for ConstProp {
 
 /// 试着把 RHS 节点解析为一个常量值
 fn resolve_const(
-    pool: &IRPool,
+    pool: &OptPool,
     rhs: NodeId,
     sym_const: &FxHashMap<SymbolId, ConstValue>,
 ) -> Option<ConstValue> {
@@ -111,7 +111,7 @@ fn resolve_const(
 
 /// 递归扫描 data_in 子树，收集所有可替换的 Ref 节点
 fn collect_replacements(
-    pool: &IRPool,
+    pool: &OptPool,
     node: NodeId,
     sym_const: &FxHashMap<SymbolId, ConstValue>,
     replacements: &mut Vec<(NodeId, usize, ConstValue, TypeId)>,

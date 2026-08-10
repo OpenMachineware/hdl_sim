@@ -12,7 +12,8 @@ fn build_cfg(src: &str) -> CFGInfo {
         out.sema_errors()
     );
     let pool = out.vhir_pool;
-    let mut scanner = HIRScanner::new(&pool);
+    let reader = pool.view();
+    let mut scanner = HIRScanner::new(&reader);
     let (_hierarchy, cfg_infos) = scanner.scan();
     assert!(!cfg_infos.is_empty(), "应有 CFG");
     cfg_infos.into_iter().next().unwrap()
@@ -122,7 +123,8 @@ fn two_processes_in_module() {
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let pool = out.vhir_pool;
-    let mut scanner = HIRScanner::new(&pool);
+    let reader = pool.view();
+    let mut scanner = HIRScanner::new(&reader);
     let (_hierarchy, cfg_infos) = scanner.scan();
 
     // 应有 2 个 process 的 CFG
@@ -145,7 +147,8 @@ fn always_and_initial() {
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let pool = out.vhir_pool;
-    let mut scanner = HIRScanner::new(&pool);
+    let reader = pool.view();
+    let mut scanner = HIRScanner::new(&reader);
     let (_hierarchy, cfg_infos) = scanner.scan();
     assert!(
         cfg_infos.len() >= 2,

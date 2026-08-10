@@ -3,17 +3,17 @@
 //! 检测语义相同的计算，用同一节点替代。
 
 use crate::hir::opt::{Pass, PassContext, PassResult};
-use crate::vhir::{ConstValue, IRKind, IRPool, NodeId};
+use crate::vhir::{ConstValue, IRKind, NodeId, OptPool};
 use rustc_hash::FxHashMap;
 
 pub struct GVNPass;
 
-impl Pass for GVNPass {
+impl<'a> Pass<'a> for GVNPass {
     fn name(&self) -> &str {
         "gvn"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
         let mut value_map: FxHashMap<u64, NodeId> = FxHashMap::default();
 
@@ -82,7 +82,7 @@ fn hash_kind(kind: &IRKind) -> u64 {
     h.finish()
 }
 
-fn replace_all_refs(pool: &mut IRPool, old: NodeId, replacement: NodeId) {
+fn replace_all_refs(pool: &mut OptPool, old: NodeId, replacement: NodeId) {
     let mut to_replace = Vec::new();
     for (node_id, _) in pool.iter() {
         if pool.is_dead(node_id) {

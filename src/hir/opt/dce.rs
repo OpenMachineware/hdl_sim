@@ -3,17 +3,17 @@
 //! 从根集出发标记可达节点，清除不可达节点。
 
 use crate::hir::opt::{Pass, PassContext, PassResult};
-use crate::vhir::{IRKind, IRPool, NodeId};
+use crate::vhir::{IRKind, NodeId, OptPool};
 use rustc_hash::FxHashSet;
 
 pub struct DCEPass;
 
-impl Pass for DCEPass {
+impl<'a> Pass<'a> for DCEPass {
     fn name(&self) -> &str {
         "dead-code-elimination"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
         let mut used = FxHashSet::default();
 
@@ -77,7 +77,7 @@ fn is_side_effectful(kind: &IRKind) -> bool {
     )
 }
 
-fn mark_reachable(pool: &IRPool, node: NodeId, used: &mut FxHashSet<NodeId>) {
+fn mark_reachable(pool: &OptPool, node: NodeId, used: &mut FxHashSet<NodeId>) {
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
         if !used.insert(n) || pool.is_dead(n) {

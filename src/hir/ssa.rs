@@ -9,7 +9,7 @@
 
 use crate::base::{SymbolId, TypeId};
 use crate::hir::cfg::BasicBlockId;
-use crate::vhir::{IRKind, IRPool, NodeId};
+use crate::vhir::{IRKind, NodeId, OptPool};
 use rustc_hash::FxHashMap;
 
 // ============================================================================
@@ -78,11 +78,11 @@ pub struct SSAInfo {
 // SSA 构建器
 // ============================================================================
 
-pub struct SSABuilder<'a, F>
+pub struct SSABuilder<'p, 'a, F>
 where
     F: Fn(BasicBlockId) -> Option<Vec<NodeId>>,
 {
-    pool: &'a mut IRPool,
+    pool: &'p mut OptPool<'a>,
 
     /// 获取块的节点列表
     get_block_nodes: F,
@@ -108,12 +108,12 @@ where
         FxHashMap<BasicBlockId, FxHashMap<SymbolId, SSAValueId>>,
 }
 
-impl<'a, F> SSABuilder<'a, F>
+impl<'p, 'a, F> SSABuilder<'p, 'a, F>
 where
     F: Fn(BasicBlockId) -> Option<Vec<NodeId>>,
 {
     pub fn new(
-        pool: &'a mut IRPool,
+        pool: &'p mut OptPool<'a>,
         get_block_nodes: F,
         block_count: u32,
         preds_map: FxHashMap<BasicBlockId, Vec<BasicBlockId>>,

@@ -24,7 +24,10 @@ pub use node::{
     IRKind, IRNode, JoinKind, JumpKind, LangTag, LoopKind, NodeId,
     PortDirection, ProcessKind, UnaryOpKind,
 };
-pub use pool::IRPool;
+pub use pool::{
+    IRPool, OptPool, PoolReader, ProcessSubPool, resolve_control_in,
+    resolve_data_in, resolve_is_dead, resolve_kind,
+};
 pub use scanner::{
     HierarchyScanner, InstanceInfo, ModuleHierarchy, PortInfo, SignalInfo,
 };

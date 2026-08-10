@@ -14,14 +14,16 @@ fn run_combiner(src: &str) -> (hdlsim::vhir::IRPool, PassResult) {
         out.parse_errors(),
         out.sema_errors()
     );
-    let mut pool = out.vhir_pool;
+    let pool = out.vhir_pool;
+    let (reader, mut proc) = pool.into_test_opt();
 
     let cfg_infos = {
-        let mut scanner = HIRScanner::new(&pool);
+        let mut scanner = HIRScanner::new(&reader);
         let (_hierarchy, infos) = scanner.scan();
         infos
     };
 
+    let mut opt_pool = hdlsim::vhir::OptPool::new(&reader, &mut proc);
     let mut total = PassResult::default();
     for cfg_info in &cfg_infos {
         let preds_map = cfg_info.preds_map();
@@ -34,7 +36,7 @@ fn run_combiner(src: &str) -> (hdlsim::vhir::IRPool, PassResult) {
             };
         let ssa_info = {
             let mut ssa_builder = SSABuilder::new(
-                &mut pool,
+                &mut opt_pool,
                 get_nodes,
                 cfg_info.block_count(),
                 preds_map,
@@ -47,9 +49,9 @@ fn run_combiner(src: &str) -> (hdlsim::vhir::IRPool, PassResult) {
             ssa_info: Some(&ssa_info),
         };
         let mut combiner = Combiner::new();
-        total.accumulate(combiner.run(&mut pool, &ctx));
+        total.accumulate(combiner.run(&mut opt_pool, &ctx));
     }
-    (pool, total)
+    (hdlsim::vhir::IRPool::from_test_opt(proc), total)
 }
 
 // ================================================================

@@ -4,17 +4,17 @@
 //! 将其移到循环前置块中执行。
 
 use crate::hir::opt::{Pass, PassContext, PassResult};
-use crate::vhir::{IRKind, IRPool};
+use crate::vhir::{IRKind, OptPool};
 use rustc_hash::FxHashSet;
 
 pub struct LicsPass;
 
-impl Pass for LicsPass {
+impl<'a> Pass<'a> for LicsPass {
     fn name(&self) -> &str {
         "licm"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
         let result = PassResult::default();
 
         // 检测循环：扫描所有 Loop 节点，找到循环 header

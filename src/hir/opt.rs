@@ -25,7 +25,7 @@ pub use value_numbering::GVNPass;
 // 公共 Pass 接口
 use crate::hir::cfg::BasicBlockId;
 use crate::hir::ssa::SSAInfo;
-use crate::vhir::{IRPool, NodeId};
+use crate::vhir::{NodeId, OptPool};
 
 /// 优化 Pass 共享的上下文
 pub struct PassContext<'a> {
@@ -35,9 +35,9 @@ pub struct PassContext<'a> {
     pub ssa_info: Option<&'a SSAInfo>,
 }
 
-pub trait Pass {
+pub trait Pass<'a> {
     fn name(&self) -> &str;
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult;
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult;
 }
 
 #[derive(Debug, Clone, Default)]

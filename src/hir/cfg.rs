@@ -7,7 +7,7 @@
 //! EventControl、Fork/Join、Block。
 
 use crate::vhir::node::LoopKind;
-use crate::vhir::{IRKind, IRPool, NodeId};
+use crate::vhir::{IRKind, NodeId, PoolReader};
 use rustc_hash::FxHashMap;
 
 // ============================================================================
@@ -113,7 +113,7 @@ impl BasicBlock {
 // ============================================================================
 
 pub struct CFGBuilder<'a> {
-    pool: &'a IRPool,
+    pool: &'a PoolReader,
     /// 当前正在处理的 Process 节点
     current_process: NodeId,
     /// 基本块存储
@@ -129,7 +129,7 @@ pub struct CFGBuilder<'a> {
 }
 
 impl<'a> CFGBuilder<'a> {
-    pub fn new(pool: &'a IRPool) -> Self {
+    pub fn new(pool: &'a PoolReader) -> Self {
         CFGBuilder {
             pool,
             current_process: NodeId::INVALID,

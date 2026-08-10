@@ -13,9 +13,11 @@ fn build_ssa(src: &str) -> (IRPool, hdlsim::hir::SSAInfo) {
         out.parse_errors(),
         out.sema_errors()
     );
-    let mut pool = out.vhir_pool;
+    let pool = out.vhir_pool;
+    let (reader, mut proc) = pool.into_test_opt();
+    let mut opt_pool = hdlsim::vhir::OptPool::new(&reader, &mut proc);
 
-    let mut scanner = HIRScanner::new(&pool);
+    let mut scanner = HIRScanner::new(&reader);
     let (_hierarchy, cfg_infos) = scanner.scan();
     assert!(!cfg_infos.is_empty(), "应有 CFG");
 
@@ -28,7 +30,7 @@ fn build_ssa(src: &str) -> (IRPool, hdlsim::hir::SSAInfo) {
 
     let ssa_info = {
         let mut builder = SSABuilder::new(
-            &mut pool,
+            &mut opt_pool,
             get_nodes,
             cfg_info.block_count(),
             preds_map,
@@ -36,7 +38,7 @@ fn build_ssa(src: &str) -> (IRPool, hdlsim::hir::SSAInfo) {
         builder.build_ssa()
     };
 
-    (pool, ssa_info)
+    (IRPool::from_test_opt(proc), ssa_info)
 }
 
 // ================================================================

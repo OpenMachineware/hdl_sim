@@ -5,18 +5,18 @@
 use crate::base::TypeId;
 use crate::hir::opt::{Pass, PassContext, PassResult};
 use crate::vhir::{
-    BinaryOpKind, ConstValue, IRKind, IRPool, NodeId, UnaryOpKind,
+    BinaryOpKind, ConstValue, IRKind, NodeId, OptPool, UnaryOpKind,
 };
 use rustc_hash::FxHashMap;
 
 pub struct SimplifyPass;
 
-impl Pass for SimplifyPass {
+impl<'a> Pass<'a> for SimplifyPass {
     fn name(&self) -> &str {
         "algebraic-simplify"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
 
         // 阶段 1: 检测可化简节点（递归搜索 data_in 子树）
@@ -105,7 +105,7 @@ enum Replacement {
 }
 
 fn detect_simplify_binary(
-    pool: &IRPool,
+    pool: &OptPool,
     node: NodeId,
     op: BinaryOpKind,
     ty: TypeId,
@@ -167,7 +167,7 @@ fn is_all_ones(v: u64) -> bool {
 }
 
 fn detect_simplify_unary(
-    pool: &IRPool,
+    pool: &OptPool,
     node: NodeId,
     op: UnaryOpKind,
     ty: TypeId,
@@ -237,7 +237,7 @@ fn fold_const_binary(op: BinaryOpKind, l: u64, r: u64) -> Option<u64> {
 }
 
 fn collect_reachable(
-    pool: &IRPool,
+    pool: &OptPool,
     node: NodeId,
     result: &mut Vec<NodeId>,
     seen: &mut rustc_hash::FxHashSet<NodeId>,
@@ -251,7 +251,7 @@ fn collect_reachable(
     }
 }
 
-fn replace_all_refs(pool: &mut IRPool, old: NodeId, replacement: NodeId) {
+fn replace_all_refs(pool: &mut OptPool, old: NodeId, replacement: NodeId) {
     let mut to_replace = Vec::new();
 
     for (node_id, _) in pool.iter() {

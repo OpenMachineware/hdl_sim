@@ -5,17 +5,17 @@
 
 use crate::base::SymbolId;
 use crate::hir::opt::{Pass, PassContext, PassResult};
-use crate::vhir::{IRKind, IRPool, NodeId};
+use crate::vhir::{IRKind, NodeId, OptPool};
 use rustc_hash::FxHashMap;
 
 pub struct DeadAssignElim;
 
-impl Pass for DeadAssignElim {
+impl<'a> Pass<'a> for DeadAssignElim {
     fn name(&self) -> &str {
         "dead-assign-elim"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
 
         // 1. 收集每个符号被哪些节点读取（除 Assign lhs 外）

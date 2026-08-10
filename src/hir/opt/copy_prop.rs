@@ -4,17 +4,17 @@
 
 use crate::base::SymbolId;
 use crate::hir::opt::{Pass, PassContext, PassResult};
-use crate::vhir::{IRKind, IRPool, NodeId};
+use crate::vhir::{IRKind, NodeId, OptPool};
 use rustc_hash::FxHashMap;
 
 pub struct CopyProp;
 
-impl Pass for CopyProp {
+impl<'a> Pass<'a> for CopyProp {
     fn name(&self) -> &str {
         "copy-propagation"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
 
         // 符号级别的拷贝映射：SymbolId(lhs) → SymbolId(rhs)

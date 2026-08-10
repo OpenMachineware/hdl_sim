@@ -5,17 +5,17 @@
 use crate::hir::BasicBlock;
 use crate::hir::BasicBlockId;
 use crate::hir::cfg::CFGBuilder;
-use crate::vhir::IRPool;
+use crate::vhir::PoolReader;
 use crate::vhir::node::NodeId;
 use crate::vhir::{HierarchyScanner as VHIRScanner, ModuleHierarchy};
 
 pub struct HIRScanner<'a> {
-    pool: &'a IRPool,
+    pool: &'a PoolReader,
     vhir_scanner: VHIRScanner<'a>,
 }
 
 impl<'a> HIRScanner<'a> {
-    pub fn new(pool: &'a IRPool) -> Self {
+    pub fn new(pool: &'a PoolReader) -> Self {
         HIRScanner { pool, vhir_scanner: VHIRScanner::new(pool) }
     }
 

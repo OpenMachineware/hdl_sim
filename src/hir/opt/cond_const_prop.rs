@@ -3,16 +3,16 @@
 //! 利用 If 条件为常量时简化控制流。
 
 use crate::hir::opt::{Pass, PassContext, PassResult};
-use crate::vhir::{ConstValue, IRKind, IRPool};
+use crate::vhir::{ConstValue, IRKind, OptPool};
 
 pub struct CondConstProp;
 
-impl Pass for CondConstProp {
+impl<'a> Pass<'a> for CondConstProp {
     fn name(&self) -> &str {
         "cond-const-prop"
     }
 
-    fn run(&mut self, pool: &mut IRPool, ctx: &PassContext) -> PassResult {
+    fn run(&mut self, pool: &mut OptPool<'a>, ctx: &PassContext) -> PassResult {
         let mut result = PassResult::default();
 
         // 检查 If 节点，当条件为常量时折叠分支
