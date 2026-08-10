@@ -295,7 +295,8 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
                 // 创建 struct 类型本身
                 let ty_id = {
-                    let mut resolver = TypeResolver::new(
+                    #[allow(unused_variables)]
+                    let resolver = TypeResolver::new(
                         self.ctx.type_pool,
                         &mut self.ctx.errors,
                         &self.ctx.typedefs,

@@ -5,6 +5,7 @@ pub mod display;
 pub mod driver;
 pub mod hir;
 pub mod lex;
+pub mod mir;
 pub mod parser;
 pub mod sema;
 pub mod vhir;
@@ -31,6 +32,10 @@ pub use hir::{
 pub use lex::{
     CharStream, LexError, LexErrorKind, LexToken, Lexer, Preprocessor, Token,
     TokenKind, Trivia,
+};
+pub use mir::{
+    BlockId, CPPGenerator, Interpreter, MIRBlock, MIRBuilder, MIRFunction,
+    MIRInst, MIRModule, MIROptResult, MIROptimizer, ValueId, run_mir_pipeline,
 };
 pub use parser::{Parser, ParserError, ParserErrorKind};
 pub use sema::{
