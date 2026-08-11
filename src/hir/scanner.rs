@@ -2,7 +2,7 @@
 
 //! HIR 层次结构扫描器
 //!
-//! 遍历 IRPool，提取模块层次结构、端口、信号、实例化关系
+//! 遍历 HIRPool，提取模块层次结构、端口、信号、实例化关系
 
 use crate::base::SymbolId;
 use crate::hir::node::{IRKind, NodeId};

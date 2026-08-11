@@ -6,18 +6,24 @@
 //! - 层级扫描（scanner）
 //! - 线性指令序列（inst）
 //! - HIR → MIR 降级（builder）
+//! - MIRPool 容器（pool）
 
 pub mod builder;
 pub mod cfg;
 pub mod inst;
+pub mod pool;
 pub mod scanner;
 pub mod ssa;
 pub mod unssa;
 
 pub use builder::MIRBuilder;
 pub use inst::{BlockId, MIRBlock, MIRFunction, MIRInst, MIRModule, ValueId};
+pub use pool::MIRPool;
+
+use std::sync::Arc;
 
 use crate::base::SymbolId;
+use crate::base::global::GlobalContext;
 use crate::hir::OptPool;
 use crate::transform;
 
@@ -26,7 +32,8 @@ pub fn run_mir_pipeline(
     pool: &OptPool<'_>,
     cfg_infos: &[scanner::CFGInfo],
     ssa_info: Option<&ssa::SSAInfo>,
-) -> MIRModule {
+    ctx: Arc<GlobalContext>,
+) -> MIRPool {
     let mut module = MIRModule::new();
     let mut builder = MIRBuilder::new();
 
@@ -45,5 +52,5 @@ pub fn run_mir_pipeline(
     // 运行 MIR 优化
     transform::run_mir_passes(&mut module);
 
-    module
+    MIRPool::new(module, ctx)
 }

@@ -4,19 +4,24 @@
 //! AST 不能在 sema 后立即 drop（builder 要遍历 AST），必须等 hir 构建完。
 //!
 //! 内存模型：
-//! - arena / strings / symbols / types 是局部变量，pipeline 结束 move 出 owned 部分。
-//! - symbols 借用 strings（SymbolPool<'a>），故 symbols 必须先 drop 才能 move strings。
-//! - sema_ctx 借用 types，故 sema_ctx 必须先 drop 才能 move types。
-//! - 错误路径：先 drop sema_ctx + symbols，再用 DiagnosticEmitter 输出（emitter 借用 strings）。
+//! - arena / strings / symbols / types 是局部变量，
+//!   在 HIR 构建完成后移入 `Arc<GlobalContext>`。
+//! - symbols 借用 strings（SymbolPool<'a>），故 symbols 先 drop 才能 move strings。
+//! - sema_ctx 借用 types，故 sema_ctx 先 drop 才能 move types。
+//! - 错误路径：先 drop sema_ctx + symbols，再用 DiagnosticEmitter 输出。
+
+use std::sync::Arc;
 
 use crate::ast::node::AstNode;
+use crate::base::global::GlobalContext;
 use crate::base::{DroplessArena, StringPool, SymbolId, SymbolPool, TypePool};
 use crate::display::DiagnosticEmitter;
 use crate::driver::context::{CompileConfig, CompileCtx, OptLevel};
-use crate::hir::{HIRBuilder, IRPool, NodeId, OptPool};
+use crate::hir::{HIRBuilder, HIRPool, NodeId, OptPool};
 use crate::lex::LexToken;
 use crate::mir::builder::MIRBuilder;
 use crate::mir::inst::{BlockId, MIRModule};
+use crate::mir::pool::MIRPool;
 use crate::mir::scanner::MIRScanner;
 use crate::mir::ssa::SSABuilder;
 use crate::parser::Parser;
@@ -24,29 +29,20 @@ use crate::parser::error::ParserErrorCollector;
 use crate::sema::{SemaContext, SemaErrorCollector, SemaVisitor};
 use rayon::prelude::*;
 
-/// Pipeline 产物：owned 的 IR 内存池 + 顶层模块节点 ID。
+/// Pipeline 产物：HIRPool + 共享上下文。
 ///
-/// AST arena 已释放；IRPool 及后续 IR 常驻此结构。
-/// StringPool / TypePool 由 HIR 引用（ConstValue::String / TypeId），必须一起存活。
+/// `ctx` 包含 StringPool / TypePool / SourceDb，
+/// 供 MIR / LIR 层以 `Arc<GlobalContext>` 只读共享。
 pub struct PipelineResult {
-    /// HIR 节点池（Sea of Nodes）
-    pub hir_pool: IRPool,
-    /// 顶层 Module 节点 ID 列表
+    pub hir_pool: HIRPool,
     pub module_ids: Vec<NodeId>,
-    /// 类型池（HIR 节点内联的 TypeId 在此解析）
-    pub types: TypePool,
-    /// 字符串池（HIR ConstValue::String / SymbolId 名字解析依赖）
-    pub strings: StringPool,
+    pub ctx: Arc<GlobalContext>,
 }
 
 /// 运行完整编译流水线。
-///
-/// 成功返回 PipelineResult；失败（lex/parser/sema 任一有错）返回 Err，
-/// 错误已通过 DiagnosticEmitter 输出到 stderr。
 pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     let CompileCtx { config, mut db } = ctx;
 
-    // 配置并行线程数
     if let Some(threads) = config.parallel_threads {
         if threads > 0 {
             rayon::ThreadPoolBuilder::new()
@@ -60,7 +56,7 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
         format!("无法读取入口文件 {:?}: {}", config.input_path, e)
     })?;
 
-    // ----- 局部持有的 arena / pools -----
+    // ----- 局部 pools -----
     let arena = DroplessArena::new();
     let mut strings = StringPool::new();
     let mut types = TypePool::new();
@@ -74,12 +70,11 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
         let mut parser = Parser::new(lt, &arena);
         let units = parser.parse();
         let errors = parser.take_errors();
-        // parser / lt 在此 drop，释放对 symbols / db 的借用
         (units, errors)
     };
 
     // ================================================================
-    // Phase 2: sema（填注解池）
+    // Phase 2: sema
     // ================================================================
     let mut sema_ctx = SemaContext::new(&mut types);
     {
@@ -87,7 +82,6 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
         visitor.visit_ast(&units);
     }
 
-    // 错误检查：任一阶段有错即中止
     let has_parser_errors = !parser_errors.is_empty();
     let has_sema_errors = sema_ctx.errors.has_error();
     if has_parser_errors || has_sema_errors {
@@ -109,70 +103,58 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     }
 
     // ================================================================
-    // Phase 3: hir（吃注解池，构建 Sea of Nodes）
+    // Phase 3: hir（构建 Sea of Nodes，HIRPool 无需 ctx）
     // ================================================================
-    let mut hir_pool = IRPool::new();
+    let mut hir_pool = HIRPool::new();
     let module_ids = {
         let mut builder = HIRBuilder::new(&mut hir_pool, &sema_ctx);
-        let ids = builder.build_all(&units);
-        ids
+        builder.build_all(&units)
     };
 
     // ================================================================
-    // Phase 3.5: CFG + SSA（MIR 前置），条件性执行
+    // Phase 4: CFG + SSA（条件性执行）
     // ================================================================
     if config.opt_level != OptLevel::None {
         hir_pool = run_cfg_ssa_passes(hir_pool, &config);
     }
 
     // ================================================================
-    // Phase 4: 释放 AST + sema
+    // Phase 5: 释放 AST + sema + symbols
     // ================================================================
     drop(sema_ctx);
     drop(symbols);
     drop(units);
     drop(arena);
 
-    // ===== move 出 owned 部分 =====
-    Ok(PipelineResult { hir_pool, module_ids, types, strings })
+    // 现在 strings / types / db 已无借用，构建 GlobalContext
+    let gctx = Arc::new(GlobalContext::new(strings, types, db));
+
+    Ok(PipelineResult { hir_pool, module_ids, ctx: gctx })
 }
 
-/// 便捷入口：从配置运行。
 pub fn run_with_config(
     config: CompileConfig,
 ) -> Result<PipelineResult, String> {
     run(CompileCtx::with_config(config))
 }
 
-/// 运行 CFG + SSA 管线（MIR 的前置步骤）
-///
-/// 为每个 Process 构建 CFG 和 SSA，不进行 HIR 层优化。
-/// 优化统一在 MIR 层完成。
-pub fn run_cfg_ssa_passes(pool: IRPool, _config: &CompileConfig) -> IRPool {
+/// 运行 CFG + SSA 管线。
+pub fn run_cfg_ssa_passes(pool: HIRPool, _config: &CompileConfig) -> HIRPool {
     if pool.is_empty() {
         return pool;
     }
 
-    // ================================================================
-    // Step 1: 拆分子池
-    // ================================================================
     let (reader, mut processes) = pool.split();
-
     if processes.is_empty() {
-        return IRPool::merge(reader, processes);
+        return HIRPool::merge(reader, processes);
     }
 
-    // ================================================================
-    // Step 2: 扫描层次结构 + 构建 CFG
-    // ================================================================
     let mut scanner = MIRScanner::new(&reader);
     let (_hierarchy, cfg_infos) = scanner.scan();
-
     if cfg_infos.is_empty() {
-        return IRPool::merge(reader, processes);
+        return HIRPool::merge(reader, processes);
     }
 
-    // 构建 Process NodeId → CFGInfo 索引的映射
     let mut proc_to_cfg: Vec<Option<usize>> = vec![None; processes.len()];
     for (ci, cfg) in cfg_infos.iter().enumerate() {
         for (pi, proc) in processes.iter().enumerate() {
@@ -183,9 +165,6 @@ pub fn run_cfg_ssa_passes(pool: IRPool, _config: &CompileConfig) -> IRPool {
         }
     }
 
-    // ================================================================
-    // Step 3: 并行 SSA 构建
-    // ================================================================
     processes.par_iter_mut().enumerate().for_each(|(pi, proc)| {
         let ci = match proc_to_cfg[pi] {
             Some(c) => c,
@@ -194,8 +173,6 @@ pub fn run_cfg_ssa_passes(pool: IRPool, _config: &CompileConfig) -> IRPool {
         let cfg_info = &cfg_infos[ci];
         let mut opt_pool = OptPool::new(&reader, proc);
         let preds_map = cfg_info.preds_map();
-
-        // 构建 SSA
         let get_nodes = |bid: BlockId| -> Option<Vec<NodeId>> {
             cfg_info.get_block(bid).map(|b| b.all_node_ids())
         };
@@ -206,31 +183,24 @@ pub fn run_cfg_ssa_passes(pool: IRPool, _config: &CompileConfig) -> IRPool {
             preds_map,
         );
         let _ssa_info = ssa_builder.build_ssa();
-        // SSA 结果已写入 OptPool 内的 HIR 节点
     });
 
-    // ================================================================
-    // Step 4: 合并回单一 IRPool
-    // ================================================================
-    IRPool::merge(reader, processes)
+    HIRPool::merge(reader, processes)
 }
 
-/// 完整编译：源码 → MIR 模块
-///
-/// 包含 parse → sema → HIR → CFG → SSA → MIR 全流程。
-/// 用于并行仿真场景：每个输入文件编译为独立的 MIR 模块。
-pub fn compile_to_mir(ctx: CompileCtx) -> Result<MIRModule, String> {
+/// 完整编译：源码 → MIRPool
+pub fn compile_to_mir(ctx: CompileCtx) -> Result<MIRPool, String> {
     let result = run(ctx)?;
 
+    let gctx = result.ctx;
     let pool = result.hir_pool;
     let reader = pool.view();
     let mut scanner = MIRScanner::new(&reader);
     let (_hierarchy, cfg_infos) = scanner.scan();
 
     let mut module = MIRModule::new();
-
     if cfg_infos.is_empty() {
-        return Ok(module);
+        return Ok(MIRPool::new(module, gctx));
     }
 
     let (reader, mut processes) = pool.split();
@@ -269,5 +239,5 @@ pub fn compile_to_mir(ctx: CompileCtx) -> Result<MIRModule, String> {
         module.add_function(func);
     }
 
-    Ok(module)
+    Ok(MIRPool::new(module, gctx))
 }

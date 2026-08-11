@@ -4,6 +4,7 @@ pub mod arena;
 pub mod color;
 pub mod diagnostics;
 pub mod four_state;
+pub mod global;
 pub mod id;
 pub mod logger;
 pub mod source_db;
@@ -20,6 +21,7 @@ pub use diagnostics::{
     Diagnostic, DiagnosticBuilder, DiagnosticLevel, SpanLabel,
 };
 pub use four_state::FourStateValue;
+pub use global::GlobalContext;
 pub use id::SyntaxId;
 pub use source_db::{FileId, SourceDb, SourceFile};
 pub use span::{DUMMY_SPAN, Span, Spanned};

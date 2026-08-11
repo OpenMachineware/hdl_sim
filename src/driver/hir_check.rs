@@ -1,24 +1,24 @@
 //! HIR 测试入口（测试用，非稳定公开 API）
 //!
-//! 提供内存源 parse→sema→hir 流水线，返回 IRPool + TypePool + StringPool，
+//! 提供内存源 parse→sema→hir 流水线，返回 HIRPool + TypePool + StringPool，
 //! 便于集成测试遍历 Sea of Nodes 并断言结构。
 //!
 //! 与 `sema_check` 的区别：
-//! - 在 sema 之后继续构建 HIR，返回 IRPool 而非注解池
+//! - 在 sema 之后继续构建 HIR，返回 HIRPool 而非注解池
 //! - AST arena 在 hir 构建完成后释放
 
 use crate::ast::node::AstNode;
 use crate::base::{DroplessArena, SourceDb, StringPool, SymbolPool, TypePool};
-use crate::hir::{HIRBuilder, IRPool, NodeId};
+use crate::hir::{HIRBuilder, HIRPool, NodeId};
 use crate::lex::LexToken;
 use crate::parser::Parser;
 use crate::parser::error::ParserErrorCollector;
 use crate::sema::{SemaContext, SemaErrorCollector, SemaVisitor};
 use std::path::PathBuf;
 
-/// HIR 测试输出：IRPool + 顶层模块 + 类型/字符串池。
+/// HIR 测试输出：HIRPool + 顶层模块 + 类型/字符串池。
 pub struct HirTestOutput {
-    pub hir_pool: IRPool,
+    pub hir_pool: HIRPool,
     pub module_ids: Vec<NodeId>,
     pub types: TypePool,
     pub strings: StringPool,
@@ -93,7 +93,7 @@ pub fn hir_check(src: &str) -> HirTestOutput {
             .into_errors();
 
     // Phase 3: hir
-    let mut hir_pool = IRPool::new();
+    let mut hir_pool = HIRPool::new();
     let module_ids = {
         let mut builder = HIRBuilder::new(&mut hir_pool, &sema_ctx);
         let ids = builder.build_all(&units);

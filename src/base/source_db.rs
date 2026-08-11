@@ -57,6 +57,7 @@ impl std::fmt::Display for FileId {
 // ============================================================================
 
 /// Single source file — path + text + precomputed line-start offsets.
+#[derive(Debug, Clone)]
 pub struct SourceFile {
     path: PathBuf,
     text: String,
@@ -135,6 +136,7 @@ fn compute_line_starts(text: &str) -> Vec<usize> {
 // SourceDb
 // ============================================================================
 
+#[derive(Debug, Clone)]
 pub struct SourceDb {
     files: Vec<SourceFile>,
     path_index: HashMap<PathBuf, FileId>,

@@ -8,6 +8,7 @@ pub mod hir;
 pub mod ir;
 pub mod jit;
 pub mod lex;
+pub mod lir;
 pub mod mir;
 pub mod parser;
 pub mod sema;
@@ -21,7 +22,7 @@ pub use ast::{
     AstRange, AstStmt, AstStructField, AstStructLiteralField, AstType,
     AstUnionField,
 };
-pub use base::{SourceDb, StringPool, SymbolPool};
+pub use base::{GlobalContext, SourceDb, StringPool, SymbolPool};
 pub use diagnostics::{
     convert_lex_errors, convert_parser_errors, convert_sema_errors,
 };
@@ -29,7 +30,7 @@ pub use display::DiagnosticEmitter;
 pub use driver::{CompileConfig, CompileCtx, OptLevel, PipelineResult, run};
 pub use hir::{
     AssignKind, BinaryOpKind, CaseStyle, ConstValue, EdgeKind, EdgeRange,
-    HIRBuilder, IRKind, IRNode, IRPool, JoinKind, JumpKind, LangTag, LoopKind,
+    HIRBuilder, HIRPool, IRKind, IRNode, JoinKind, JumpKind, LangTag, LoopKind,
     NodeId, PortDirection, ProcessKind, UnaryOpKind,
 };
 pub use jit::Interpreter;
@@ -37,9 +38,20 @@ pub use lex::{
     CharStream, LexError, LexErrorKind, LexToken, Lexer, Preprocessor, Token,
     TokenKind, Trivia,
 };
+pub use lir::{
+    builder::LIRBuilder,
+    cell::{
+        BitRange, CellId, CellPort, LIRCell, LIRCellKind, ParamValue, WireId,
+    },
+    module::{
+        LIRInstance, LIRModule, LIRPort, LIRWire,
+        PortDirection as LIRPortDirection,
+    },
+    pool::LIRPool,
+};
 pub use mir::{
     BlockId, MIRBlock, MIRBuilder, MIRFunction, MIRInst, MIRModule, ValueId,
-    run_mir_pipeline,
+    pool::MIRPool, run_mir_pipeline,
 };
 pub use parser::{Parser, ParserError, ParserErrorKind};
 pub use sema::{

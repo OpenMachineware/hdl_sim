@@ -1,12 +1,12 @@
 //! HIR node definitions (Sea of Nodes style).
 //!
 //! Design:
-//! - Kinds hold NO NodeId; all edges go through IRPool's edge vectors.
+//! - Kinds hold NO NodeId; all edges go through HIRPool's edge vectors.
 //! - Each node stores two EdgeRanges: control_in (control flow) and
 //!   data_in (data flow / operands / structural children).
 //! - TypeId / SymbolId are Copy, so they are inlined in the Kind.
 //! - No span on nodes (IR is internal; sema already reported errors).
-//! - NodeId is the index into IRPool::nodes (Vec-backed).
+//! - NodeId is the index into HIRPool::nodes (Vec-backed).
 
 use crate::base::{SymbolId, TypeId};
 
@@ -19,7 +19,7 @@ pub use crate::ir::ops::{BinaryOpKind, ConstValue, UnaryOpKind};
 // IRNode
 // ============================================================================
 
-/// A HIR node. Its NodeId is its index in IRPool::nodes (not stored).
+/// A HIR node. Its NodeId is its index in HIRPool::nodes (not stored).
 #[derive(Debug, Clone)]
 pub struct IRNode {
     pub kind: IRKind,

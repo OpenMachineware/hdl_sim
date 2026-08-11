@@ -15,14 +15,14 @@ use crate::hir::node::{EdgeRange, IRKind, IRNode, NodeId};
 use rustc_hash::FxHashSet;
 
 // ============================================================================
-// IRPool — HIR 构造期（顺序构建用）
+// HHIRPool — HIR 构造期（顺序构建用）
 // ============================================================================
 
 /// HIR 节点池
 ///
 /// 拥有所有 HIR 节点与边。可整体 move（不绑定 Arena 生命周期）。
 #[derive(Clone)]
-pub struct IRPool {
+pub struct HIRPool {
     /// 节点表（NodeId = 下标）
     nodes: Vec<IRNode>,
     /// 全局控制边池
@@ -31,7 +31,7 @@ pub struct IRPool {
     data_edges: Vec<NodeId>,
 }
 
-impl IRPool {
+impl HIRPool {
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
@@ -41,7 +41,7 @@ impl IRPool {
     }
 
     pub fn new() -> Self {
-        IRPool {
+        HIRPool {
             nodes: Vec::with_capacity(1024),
             control_edges: Vec::with_capacity(4096),
             data_edges: Vec::with_capacity(4096),
@@ -158,7 +158,7 @@ impl IRPool {
         }
     }
 
-    /// 测试用：消耗 `IRPool` 并包装为单进程 `OptPool` 所需的 `(PoolReader, ProcessSubPool)`。
+    /// 测试用：消耗 `HIRPool` 并包装为单进程 `OptPool` 所需的 `(PoolReader, ProcessSubPool)`。
     ///
     /// reader 包含所有节点的拷贝（供扫描），ProcessSubPool 包含所有节点（供优化变异）。
     /// 代价：节点数据额外拷贝一次。仅测试使用。
@@ -183,7 +183,7 @@ impl IRPool {
         )
     }
 
-    /// 测试用：从 `into_test_opt` 的状态还原 `IRPool`。
+    /// 测试用：从 `into_test_opt` 的状态还原 `HIRPool`。
     /// 合并原始节点和扩展节点，重新编号。
     pub fn from_test_opt(proc: ProcessSubPool) -> Self {
         use rustc_hash::FxHashMap;
@@ -227,7 +227,7 @@ impl IRPool {
             }
         }
 
-        IRPool { nodes, control_edges: ctrl, data_edges: data }
+        HIRPool { nodes, control_edges: ctrl, data_edges: data }
     }
 
     // ——— 变异方法（仅 HIR 构造期使用）———
@@ -285,10 +285,10 @@ impl IRPool {
     }
 
     // ========================================================================
-    // split: 将 IRPool 按 Process 拆分为只读 + 可写子池
+    // split: 将 HIRPool 按 Process 拆分为只读 + 可写子池
     // ========================================================================
 
-    /// 消费 IRPool，按 Process 边界拆分为：
+    /// 消费 HIRPool，按 Process 边界拆分为：
     /// - `PoolReader`：统一只读视图
     /// - `Vec<ProcessSubPool>`：每个 Process 独立可变的子池
     ///
@@ -497,7 +497,7 @@ impl IRPool {
     }
 }
 
-impl Default for IRPool {
+impl Default for HIRPool {
     fn default() -> Self {
         Self::new()
     }
@@ -623,7 +623,7 @@ impl PoolReader {
 pub struct ProcessSubPool {
     /// 本子池对应的 Process 节点 ID（全局命名空间）
     pub process_node_id: NodeId,
-    /// 原始节点（从 IRPool 拆分得到，本地索引）
+    /// 原始节点（从 HIRPool 拆分得到，本地索引）
     nodes: Vec<IRNode>,
     /// 原始控制边（NodeId 值全局）
     control_edges: Vec<NodeId>,
@@ -958,7 +958,7 @@ pub fn resolve_is_dead(
 /// 优化 Pass 使用的统一池访问接口。
 ///
 /// 封装了 `&PoolReader`（共享只读）和 `&mut ProcessSubPool`（本 Process 可变），
-/// 提供与原始 `IRPool` 几乎一致的 API，使 Pass 代码无需大规模重写。
+/// 提供与原始 `HIRPool` 几乎一致的 API，使 Pass 代码无需大规模重写。
 pub struct OptPool<'a> {
     pub reader: &'a PoolReader,
     pub proc: &'a mut ProcessSubPool,
@@ -1109,7 +1109,7 @@ impl<'a> OptPool<'a> {
 }
 
 // ============================================================================
-// merge: 将拆分后的池合并回单一 IRPool
+// merge: 将拆分后的池合并回单一 HIRPool
 // ============================================================================
 
 impl ProcessSubPool {
@@ -1139,8 +1139,8 @@ impl ProcessSubPool {
     }
 }
 
-impl IRPool {
-    /// 将拆分后的子池重新合并为单一 `IRPool`。
+impl HIRPool {
+    /// 将拆分后的子池重新合并为单一 `HIRPool`。
     ///
     /// 合并策略：节点按 NodeId 排序放入连续数组，边统一重新编号。
     /// O(N+E) 复杂度，仅在管线末尾执行一次。
@@ -1248,7 +1248,7 @@ impl IRPool {
             nodes.push(node);
         }
 
-        IRPool { nodes, control_edges, data_edges }
+        HIRPool { nodes, control_edges, data_edges }
     }
 }
 
@@ -1273,7 +1273,7 @@ mod tests {
 
     #[test]
     fn test_alloc_and_index() {
-        let mut pool = IRPool::new();
+        let mut pool = HIRPool::new();
         let n0 = pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         let n1 = pool.alloc_node(dummy_module(SymbolId(1)), &[], &[]);
 
@@ -1285,7 +1285,7 @@ mod tests {
 
     #[test]
     fn test_edges() {
-        let mut pool = IRPool::new();
+        let mut pool = HIRPool::new();
         let a = pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         let b = pool.alloc_node(dummy_module(SymbolId(1)), &[], &[]);
         let c = pool.alloc_node(dummy_module(SymbolId(2)), &[a, b], &[a]);
@@ -1298,7 +1298,7 @@ mod tests {
 
     #[test]
     fn test_empty_edges() {
-        let mut pool = IRPool::new();
+        let mut pool = HIRPool::new();
         let n = pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         assert!(pool.control_in(n).is_empty());
         assert!(pool.data_in(n).is_empty());
@@ -1306,7 +1306,7 @@ mod tests {
 
     #[test]
     fn test_iter() {
-        let mut pool = IRPool::new();
+        let mut pool = HIRPool::new();
         pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         pool.alloc_node(dummy_module(SymbolId(1)), &[], &[]);
 
@@ -1317,7 +1317,7 @@ mod tests {
 
     #[test]
     fn test_split_no_process() {
-        let mut pool = IRPool::new();
+        let mut pool = HIRPool::new();
         pool.alloc_node(dummy_module(SymbolId(0)), &[], &[]);
         let (reader, subs) = pool.split();
         assert_eq!(reader.len(), 1);

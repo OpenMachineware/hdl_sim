@@ -266,6 +266,7 @@ pub enum SvType {
 // TypePool — 物理类型仓库
 // ============================================================================
 
+#[derive(Debug)]
 pub struct TypePool {
     // Type storage (append-only)
     types: Vec<SvType>,

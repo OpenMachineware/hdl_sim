@@ -6,7 +6,7 @@
 //! - 类型不再从 `AstType::type_id`（已删除）读取，而是通过
 //!   `SemaContext::type_of(syntax_id)` 查语义注解池；未覆盖的节点
 //!   fallback 到 `type_pool.int()`，不阻塞通路（后续 sema 增强 TODO）。
-//! - 节点无 NodeId 字段，所有结构/控制关系走 IRPool 的全局边池：
+//! - 节点无 NodeId 字段，所有结构/控制关系走 HIRPool 的全局边池：
 //!   `data_in` 放操作数与结构子节点，`control_in` 放控制流后继
 //!   （过程体、Block 子语句、Fork 分支等）。
 //! - 时间节点：Process / Delay / EventControl / Wait / Fork / Join 一等公民，
@@ -26,16 +26,16 @@ use crate::ast::{
 };
 use crate::base::{SymbolId, TypeId};
 use crate::hir::node::*;
-use crate::hir::pool::IRPool;
+use crate::hir::pool::HIRPool;
 use crate::sema::SemaContext;
 
 pub struct HIRBuilder<'b, 'a> {
-    pool: &'b mut IRPool,
+    pool: &'b mut HIRPool,
     ctx: &'b SemaContext<'a>,
 }
 
 impl<'b, 'a> HIRBuilder<'b, 'a> {
-    pub fn new(pool: &'b mut IRPool, ctx: &'b SemaContext<'a>) -> Self {
+    pub fn new(pool: &'b mut HIRPool, ctx: &'b SemaContext<'a>) -> Self {
         HIRBuilder { pool, ctx }
     }
 
