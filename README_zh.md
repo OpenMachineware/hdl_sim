@@ -150,6 +150,15 @@ match run(ctx) {
 
 欢迎贡献！请遵循以下规范：
 
+### 贡献者许可协议（CLA）
+
+所有贡献必须附带签署的贡献者许可协议（CLA），该协议授予维护者
+在 GPL-3.0 和商业许可下分发您的贡献的权利。请阅读完整文本：
+[`CLA_zh.md`](CLA_zh.md)。
+
+当您提交拉取请求时，会自动运行 CLA 检查。确认您的同意（例如在
+拉取请求上评论"+1"或"我同意"）即可通过检查。
+
 ### 代码风格
 
 - **代码和注释必须使用英文**。文档可以使用中文。
@@ -219,5 +228,11 @@ cargo test --test synth_integration
 
 ## 许可证
 
-本项目以 GNU General Public License v3 (GPL-3.0) 发布。详见
-[LICENSE](LICENSE) 文件。
+HDLSim 采用双许可证：
+
+- **开源版**：以 GNU General Public License v3 (GPL-3.0) 发布。
+  详见 [LICENSE](LICENSE) 文件。
+- **商业版**：希望在专有、闭源产品中使用 HDLSim 的公司可以购买
+  商业许可证。商业许可证允许闭源使用、修改和分发，不受 GPL-3.0
+  的 copyleft 义务约束。详见
+  [COMMERCIAL-LICENSE_zh](COMMERCIAL-LICENSE_zh.md) 文件。

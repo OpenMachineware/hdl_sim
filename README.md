@@ -158,6 +158,18 @@ match run(ctx) {
 
 Contributions are welcome! Please follow these guidelines:
 
+### Contributor License Agreement
+
+All contributions must be accompanied by a signed Contributor
+License Agreement (CLA), which grants the maintainer the right to
+distribute your contributions under both the GPL-3.0 and the
+commercial license. Please read the full text in
+[`CLA.md`](CLA.md).
+
+When you open a pull request, a CLA check will run automatically.
+Confirm your agreement (for example, by commenting "+1" or "I agree"
+on the pull request) to pass the check.
+
 ### Code Style
 
 - **All code and comments must be written in English.** Documentation
@@ -229,5 +241,12 @@ HDLSim, see:
 
 ## License
 
-This project is released under the GNU General Public License v3
-(GPL-3.0). See the [LICENSE](LICENSE) file for details.
+HDLSim is dual-licensed:
+
+- **Open source**: Released under the GNU General Public License v3
+  (GPL-3.0). See the [LICENSE](LICENSE) file for details.
+- **Commercial**: Companies that wish to use HDLSim in proprietary,
+  closed-source products can purchase a commercial license. The
+  commercial license permits closed-source use, modification, and
+  distribution without the copyleft obligations of the GPL-3.0. See
+  the [COMMERCIAL-LICENSE](COMMERCIAL-LICENSE.md) for details.

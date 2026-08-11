@@ -1,3 +1,11 @@
+// HDLSim - An HDL PreSynth Simulator
+//
+// Copyright (c) 2026 Jia Liu and HDLSim contributors.
+//
+// This project is dual-licensed under the GNU General Public License
+// version 3 (GPL-3.0) and the HDLSim Commercial License Agreement.
+// See the LICENSE and COMMERCIAL-LICENSE files for details.
+
 //! SIMD-accelerated batch 4-state operations
 //!
 //! Supports NEON (aarch64), AVX2 (x86_64), and generic fallback.
