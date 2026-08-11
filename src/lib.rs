@@ -5,7 +5,7 @@ pub mod diagnostics;
 pub mod display;
 pub mod driver;
 pub mod hir;
-pub mod ir;
+pub mod ir_common;
 pub mod jit;
 pub mod lex;
 pub mod lir;

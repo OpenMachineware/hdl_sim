@@ -11,9 +11,9 @@
 use crate::base::{SymbolId, TypeId};
 
 // Re-export shared types from crate::ir for backward compatibility.
-pub use crate::ir::ctrl::{AssignKind, JumpKind, LoopKind};
-pub use crate::ir::node::{EdgeRange, NodeId};
-pub use crate::ir::ops::{BinaryOpKind, ConstValue, UnaryOpKind};
+pub use crate::ir_common::ctrl::{AssignKind, JumpKind, LoopKind};
+pub use crate::ir_common::node::{EdgeRange, NodeId};
+pub use crate::ir_common::ops::{BinaryOpKind, ConstValue, UnaryOpKind};
 
 // ============================================================================
 // IRNode
