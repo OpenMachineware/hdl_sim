@@ -28,3 +28,46 @@ pub mod builder;
 pub mod cell;
 pub mod module;
 pub mod pool;
+
+use crate::mir;
+
+/// Netlist serialisation format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetlistFormat {
+    /// Yosys RTLIL text format
+    Rtlil,
+    /// Chisel/FIRRTL intermediate representation
+    Firrtl,
+}
+
+impl NetlistFormat {
+    /// Human-readable name.
+    pub fn name(&self) -> &'static str {
+        match self {
+            NetlistFormat::Rtlil => "RTLIL",
+            NetlistFormat::Firrtl => "FIRRTL",
+        }
+    }
+
+    /// Default file extension.
+    pub fn extension(&self) -> &'static str {
+        match self {
+            NetlistFormat::Rtlil => "il",
+            NetlistFormat::Firrtl => "fir",
+        }
+    }
+}
+
+/// Emit a MIR module as a netlist in the requested format.
+///
+/// Currently a stub — MIR→LIR lowering is not yet implemented.
+/// Returns `None` when the lowering chain is unavailable.
+pub fn emit_netlist(
+    _module: &mir::MIRModule,
+    _format: NetlistFormat,
+) -> Option<String> {
+    // TODO: MIR → LIR lowering
+    // TODO: LIR optimisation
+    // TODO: LIR → RTLIL / FIRRTL serialisation
+    None
+}

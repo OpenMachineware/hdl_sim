@@ -72,8 +72,8 @@ pub struct LIRModule {
     pub instances: Vec<LIRInstance>,
 
     // counters for ID allocation
-    next_wire_id: u32,
-    next_cell_id: u32,
+    pub(crate) next_wire_id: u32,
+    pub(crate) next_cell_id: u32,
 }
 
 impl LIRModule {
@@ -127,6 +127,13 @@ impl LIRModule {
 
     pub fn cell(&self, id: CellId) -> Option<&super::cell::LIRCell> {
         self.cells.get(id.0 as usize)
+    }
+
+    pub fn cell_mut(
+        &mut self,
+        id: CellId,
+    ) -> Option<&mut super::cell::LIRCell> {
+        self.cells.get_mut(id.0 as usize)
     }
 
     /// Number of wires.

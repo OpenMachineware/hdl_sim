@@ -39,10 +39,12 @@ pub use lex::{
     TokenKind, Trivia,
 };
 pub use lir::{
+    NetlistFormat,
     builder::LIRBuilder,
     cell::{
         BitRange, CellId, CellPort, LIRCell, LIRCellKind, ParamValue, WireId,
     },
+    emit_netlist,
     module::{
         LIRInstance, LIRModule, LIRPort, LIRWire,
         PortDirection as LIRPortDirection,
