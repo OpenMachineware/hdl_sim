@@ -78,7 +78,8 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     // ================================================================
     let mut sema_ctx = SemaContext::new(&mut types);
     {
-        let mut visitor = SemaVisitor::new(&mut sema_ctx);
+        let mut visitor = SemaVisitor::new(&mut sema_ctx)
+            .with_synthesis_mode(config.synthesis_mode);
         visitor.visit_ast(&units);
     }
 

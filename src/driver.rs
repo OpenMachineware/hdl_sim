@@ -26,4 +26,4 @@ pub use context::{CompileConfig, CompileCtx, OptLevel};
 pub use hir_check::{HirTestOutput, hir_check};
 pub use mir_check::{MirTestOutput, mir_check, mir_check_opt};
 pub use pipeline::{PipelineResult, run};
-pub use sema_check::{SemaTestOutput, sema_check};
+pub use sema_check::{SemaTestOutput, sema_check, sema_check_synth};

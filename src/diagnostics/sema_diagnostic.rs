@@ -131,6 +131,11 @@ impl SemaError {
                 Diagnostic::error(format!("not implemented: {}", feature))
                     .with_note("this feature is not yet supported")
             }
+            SemaErrorKind::NotSynthesizable { construct, note } => {
+                Diagnostic::error(format!("`{}` is not synthesizable", construct))
+                    .with_note(note)
+                    .with_help("use only synthesizable constructs for netlist output")
+            }
             SemaErrorKind::InternalError { message } => {
                 Diagnostic::bug(format!("internal error: {}", message))
                     .with_note("this is a compiler bug, please report it")

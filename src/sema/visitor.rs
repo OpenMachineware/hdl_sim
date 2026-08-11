@@ -31,13 +31,21 @@ use rustc_hash::FxHashMap;
 pub struct SemaVisitor<'a, 'ctx> {
     ctx: &'ctx mut SemaContext<'a>,
     scopes: Vec<FxHashMap<SymbolId, (SyntaxId, TypeId)>>,
+    /// 综合模式：检查不可综合的语句并报错
+    synthesis_mode: bool,
 }
 
 impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     pub fn new(ctx: &'ctx mut SemaContext<'a>) -> Self {
         let mut scopes = Vec::new();
         scopes.push(FxHashMap::default());
-        SemaVisitor { ctx, scopes }
+        SemaVisitor { ctx, scopes, synthesis_mode: false }
+    }
+
+    /// 设置综合模式（启用不可综合语句检查）
+    pub fn with_synthesis_mode(mut self, mode: bool) -> Self {
+        self.synthesis_mode = mode;
+        self
     }
 
     // ========================================================================
@@ -575,6 +583,27 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     // ========================================================================
     // Statements
     // ========================================================================
+
+    /// 综合模式检查：若当前在综合模式下，报 NotSynthesizable 错误。
+    fn check_synthesis(
+        &mut self,
+        syntax_id: SyntaxId,
+        span: Span,
+        construct: &str,
+        note: &str,
+    ) {
+        if self.synthesis_mode {
+            self.ctx.emit_error(
+                syntax_id,
+                span,
+                SemaErrorKind::NotSynthesizable {
+                    construct: construct.to_string(),
+                    note: note.to_string(),
+                },
+            );
+        }
+    }
+
     pub fn visit_stmt(&mut self, stmt: &AstStmt<'a>) {
         match stmt {
             AstStmt::Begin { syntax_id, label, items, .. } => {
@@ -590,7 +619,13 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
                 self.pop_scope();
             }
-            AstStmt::Fork { syntax_id, label, items, .. } => {
+            AstStmt::Fork { syntax_id, label, items, span, join_type: _ } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "fork",
+                    "fork...join is not synthesizable; use combinational or sequential always blocks instead",
+                );
                 if let Some(lbl) = label {
                     let lbl_ty = self.ctx.type_pool.event();
                     self.declare(*lbl, *syntax_id, lbl_ty);
@@ -601,14 +636,36 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
                 self.pop_scope();
             }
-            AstStmt::Always { event, body, .. } => {
+            AstStmt::Always { syntax_id, event, body, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "always",
+                    "plain `always` is not synthesizable; use `always_comb`, `always_ff`, or `always_latch` instead",
+                );
                 if let Some(event) = event {
                     self.visit_event(event);
                 }
                 self.visit_stmt(body);
             }
-            AstStmt::Initial { body, .. } => self.visit_stmt(body),
-            AstStmt::Final { body, .. } => self.visit_stmt(body),
+            AstStmt::Initial { syntax_id, body, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "initial",
+                    "initial blocks are simulation-only and cannot be synthesized to hardware",
+                );
+                self.visit_stmt(body);
+            }
+            AstStmt::Final { syntax_id, body, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "final",
+                    "final blocks are simulation-only and cannot be synthesized to hardware",
+                );
+                self.visit_stmt(body);
+            }
             AstStmt::AlwaysComb { body, .. } => self.visit_stmt(body),
             AstStmt::AlwaysFf { event, body, .. } => {
                 self.visit_event(event);
@@ -620,13 +677,30 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
                 self.visit_stmt(body);
             }
-            AstStmt::DelayControl { delay, body, .. } => {
+            AstStmt::DelayControl { syntax_id, delay, body, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "#delay",
+                    "timing delays (#N) are simulation-only; remove delay controls for synthesis",
+                );
                 self.visit_expr(delay);
                 self.visit_stmt(body);
             }
             AstStmt::ImmediateAssert {
-                cond, then_branch, else_branch, ..
+                syntax_id,
+                cond,
+                then_branch,
+                else_branch,
+                span,
+                ..
             } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "assert",
+                    "assertions are not synthesizable to hardware gates",
+                );
                 self.visit_expr(cond);
                 if let Some(stmt) = then_branch {
                     self.visit_stmt(stmt);
@@ -680,7 +754,15 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 self.visit_expr(count);
                 self.visit_stmt(body);
             }
-            AstStmt::Forever { body, .. } => self.visit_stmt(body),
+            AstStmt::Forever { syntax_id, body, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "forever",
+                    "`forever` loop without timing control is not synthesizable; use bounded loops with explicit termination",
+                );
+                self.visit_stmt(body);
+            }
             AstStmt::Foreach { array, body, .. } => {
                 self.visit_expr(array);
                 self.visit_stmt(body);
@@ -693,7 +775,12 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
             AstStmt::Disable { target, syntax_id, span } => {
                 match target {
                     DisableTarget::Fork => {
-                        // disable fork; — 无符号，无需处理
+                        self.check_synthesis(
+                            *syntax_id,
+                            *span,
+                            "disable fork",
+                            "`disable fork` is simulation-only and cannot be synthesized",
+                        );
                     }
                     DisableTarget::Label(lbl) => {
                         // block label：走同 lookup 路径（未找到 → undeclared）
@@ -712,12 +799,34 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 self.visit_expr(lhs);
                 self.visit_expr(rhs);
             }
-            AstStmt::Deassign { lhs, .. } => self.visit_expr(lhs),
-            AstStmt::Force { lhs, rhs, .. } => {
+            AstStmt::Deassign { lhs, syntax_id, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "deassign",
+                    "procedural `deassign` is not synthesizable",
+                );
+                self.visit_expr(lhs);
+            }
+            AstStmt::Force { lhs, rhs, syntax_id, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "force",
+                    "`force` statement is not synthesizable",
+                );
                 self.visit_expr(lhs);
                 self.visit_expr(rhs);
             }
-            AstStmt::Release { lhs, .. } => self.visit_expr(lhs),
+            AstStmt::Release { lhs, syntax_id, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "release",
+                    "`release` statement is not synthesizable",
+                );
+                self.visit_expr(lhs);
+            }
             AstStmt::BlockingAssign { lhs, rhs, .. } => {
                 self.visit_expr(lhs);
                 self.visit_expr(rhs);
@@ -726,17 +835,35 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 self.visit_expr(lhs);
                 self.visit_expr(rhs);
             }
-            AstStmt::EventControl { event, stmt, .. } => {
+            AstStmt::EventControl { syntax_id, event, stmt, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "@(event)",
+                    "standalone event control `@(...)` is not synthesizable; use sensitivity lists in `always_ff`/`always_latch` instead",
+                );
                 self.visit_expr(event);
                 self.visit_stmt(stmt);
             }
-            AstStmt::Wait { cond, stmt, .. } => {
+            AstStmt::Wait { syntax_id, cond, stmt, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "wait",
+                    "`wait` statement is not synthesizable; use level-sensitive always blocks instead",
+                );
                 self.visit_expr(cond);
                 if let Some(s) = stmt {
                     self.visit_stmt(s);
                 }
             }
-            AstStmt::WaitOrder { events, .. } => {
+            AstStmt::WaitOrder { syntax_id, events, span } => {
+                self.check_synthesis(
+                    *syntax_id,
+                    *span,
+                    "wait_order",
+                    "`wait_order` is not synthesizable",
+                );
                 for event in *events {
                     self.visit_expr(event);
                 }

@@ -144,6 +144,9 @@ impl SemaError {
             SemaErrorKind::ArrayBoundError { message } => {
                 format!("array bound error: {}", message)
             }
+            SemaErrorKind::NotSynthesizable { construct, note } => {
+                format!("`{}` is not synthesizable: {}", construct, note)
+            }
             SemaErrorKind::ModuleNotFound { name } => {
                 format!("module not found: {}", name)
             }
@@ -308,6 +311,15 @@ pub enum SemaErrorKind {
     // ========================================================================
     EventControlError {
         message: String,
+    },
+
+    // ========================================================================
+    // 综合错误
+    // ========================================================================
+    /// 不可综合的构造（仅在综合模式下报告）
+    NotSynthesizable {
+        construct: String,
+        note: String,
     },
 
     // ========================================================================

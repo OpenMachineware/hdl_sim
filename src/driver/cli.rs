@@ -76,6 +76,7 @@ fn run_compile(app: &AppConfig) -> i32 {
             opt_level: app.opt_level,
             simd_backend: app.simd_backend,
             parallel_threads: None,
+            synthesis_mode: false,
         });
         match driver::run(ctx) {
             Ok(_) => {
@@ -108,6 +109,7 @@ fn run_simulate(app: &AppConfig) -> i32 {
                 opt_level: app.opt_level,
                 simd_backend: app.simd_backend,
                 parallel_threads: None,
+                synthesis_mode: false,
             });
             match driver::run(ctx) {
                 Ok(result) => {
@@ -200,6 +202,7 @@ fn run_cpp(app: &AppConfig) -> i32 {
                 opt_level: app.opt_level,
                 simd_backend: app.simd_backend,
                 parallel_threads: None,
+                synthesis_mode: false,
             });
             match driver::run(ctx) {
                 Ok(result) => {
@@ -319,6 +322,7 @@ fn run_netlist(app: &AppConfig, format: crate::lir::NetlistFormat) -> i32 {
                 opt_level: app.opt_level,
                 simd_backend: app.simd_backend,
                 parallel_threads: None,
+                synthesis_mode: true,
             });
             match driver::run(ctx) {
                 Ok(result) => {

@@ -62,6 +62,29 @@ impl SemaTestOutput {
         })
     }
 
+    /// 便捷：是否有 NotSynthesizable 错误
+    pub fn has_not_synthesizable(&self) -> bool {
+        self.has_sema_error(|k| {
+            matches!(k, SemaErrorKind::NotSynthesizable { .. })
+        })
+    }
+
+    /// 获取所有 NotSynthesizable 错误的 construct 名称
+    pub fn not_synthesizable_constructs(&self) -> Vec<String> {
+        self.sema_errors
+            .iter()
+            .filter_map(|e| {
+                if let SemaErrorKind::NotSynthesizable { construct, .. } =
+                    &e.kind
+                {
+                    Some(construct.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// 已解析类型的节点数（syntax_to_type 表大小）
     pub fn num_types_resolved(&self) -> usize {
         self.syntax_to_type.len()
@@ -126,6 +149,57 @@ pub fn sema_check(src: &str) -> SemaTestOutput {
 
     // 释放 sema_ctx（解除 &mut types）→ symbols（解除 &mut strings）
     // → units / arena（AST 内存池释放）
+    drop(sema_ctx);
+    drop(symbols);
+    drop(units);
+    drop(arena);
+
+    SemaTestOutput {
+        parse_errors: parse_errors.into_errors(),
+        sema_errors,
+        types,
+        strings,
+        syntax_to_type,
+        symbol_to_def_syntax,
+        references,
+    }
+}
+
+/// 综合模式下的 sema 检查（parse→sema，启用不可综合语句报错）。
+///
+/// 与 `sema_check` 的区别：sema visitor 设置为 synthesis_mode=true。
+pub fn sema_check_synth(src: &str) -> SemaTestOutput {
+    let mut db = SourceDb::new();
+    let file_id = db.add_memory_file(PathBuf::from("test.sv"), src.to_string());
+
+    let arena = DroplessArena::new();
+    let mut strings = StringPool::new();
+    let mut types = TypePool::new();
+    let mut symbols = SymbolPool::new(&mut strings);
+
+    let (units, parse_errors): (Vec<AstNode>, ParserErrorCollector) = {
+        let lt = LexToken::new(&db, file_id, &mut symbols);
+        let mut parser = Parser::new(lt, &arena);
+        let units = parser.parse();
+        let errors = parser.take_errors();
+        (units, errors)
+    };
+
+    let mut sema_ctx = SemaContext::new(&mut types);
+    {
+        let mut visitor =
+            SemaVisitor::new(&mut sema_ctx).with_synthesis_mode(true);
+        visitor.visit_ast(&units);
+    }
+
+    let sema_errors: Vec<SemaError> =
+        std::mem::replace(&mut sema_ctx.errors, SemaErrorCollector::new())
+            .into_errors();
+    let syntax_to_type = std::mem::take(&mut sema_ctx.syntax_to_type);
+    let symbol_to_def_syntax =
+        std::mem::take(&mut sema_ctx.symbol_to_def_syntax);
+    let references = std::mem::take(&mut sema_ctx.references);
+
     drop(sema_ctx);
     drop(symbols);
     drop(units);

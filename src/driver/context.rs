@@ -34,6 +34,8 @@ pub struct CompileConfig {
     pub simd_backend: SimdBackend,
     /// 并行线程数（None = 自动，0 = 禁用）
     pub parallel_threads: Option<usize>,
+    /// 综合模式：为 true 时不可综合的语句将报错
+    pub synthesis_mode: bool,
 }
 
 impl Default for CompileConfig {
@@ -43,6 +45,7 @@ impl Default for CompileConfig {
             opt_level: OptLevel::None,
             simd_backend: SimdBackend::default(),
             parallel_threads: None,
+            synthesis_mode: false,
         }
     }
 }
