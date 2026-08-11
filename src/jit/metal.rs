@@ -1,27 +1,30 @@
-//! Apple Metal GPU 加速
+//! Apple Metal GPU acceleration
 //!
-//! 使用 Metal Shading Language (MSL) 在 GPU 上执行批量 FourStateValue 运算。
+//! Uses Metal Shading Language (MSL) to execute batch FourStateValue
+//! operations on the GPU.
 //!
-//! ## 适用场景
+//! ## Applicable scenarios
 //!
-//! Metal GPU 加速仅在以下场景有价值：
-//! - 非常宽的信号（> 4096 bit），即 > 64 个 FourStateValue 的向量
-//! - 大量独立信号对之间的并行批量运算
+//! Metal GPU acceleration is only beneficial for:
+//! - Very wide signals (> 4096 bits), i.e. vectors of > 64
+//!   FourStateValues
+//! - Parallel batch operations across many independent signal pairs
 //!
-//! 对于当前 u64 宽度（单 FourStateValue）的逐条指令执行，
-//! GPU dispatch 开销（> 0.01ms）远大于单次位运算（< 1ns），
-//! 使用 GPU 反而减慢速度。
+//! For the current u64 width (single FourStateValue) per-instruction
+//! execution, GPU dispatch overhead (> 0.01ms) far exceeds the cost of
+//! a single bitwise operation (< 1ns); using GPU would slow things down.
 //!
-//! ## 状态：Stub
+//! ## Status: Stub
 //!
-//! 当前为 stub 实现。未来完整实现需要：
-//! 1. 引入 `metal` crate 或使用 `objc` FFI 调用 Metal API
-//! 2. 编写 MSL 计算 kernel（存储在 src/jit/metal_kernels.metal）
-//! 3. 实现 MTLDevice → MTLComputePipelineState 的初始化
-//! 4. 实现 MTLBuffer 的创建和数据传输
-//! 5. 实现 MTLCommandBuffer 的提交和同步
+//! Currently a stub. Future full implementation requires:
+//! 1. Use the `metal` crate or `objc` FFI to call Metal API
+//! 2. Write MSL compute kernels (stored in
+//!    src/jit/metal_kernels.metal)
+//! 3. Implement MTLDevice → MTLComputePipelineState initialization
+//! 4. Implement MTLBuffer creation and data transfer
+//! 5. Implement MTLCommandBuffer submission and synchronization
 //!
-//! ## 参考架构
+//! ## Reference architecture
 //!
 //! ```ignore
 //! struct MetalAccelerator {
@@ -40,21 +43,21 @@
 //!         a: &[FourStateValue],
 //!         b: &[FourStateValue],
 //!     ) -> Result<(), MetalError> {
-//!         // 1. 创建 MTLBuffer (shared memory)
-//!         // 2. 写入 a, b
-//!         // 3. dispatch threadgroups
-//!         // 4. 等待完成
-//!         // 5. 从 dst buffer 读回
+//!         // 1. Create MTLBuffer (shared memory)
+//!         // 2. Write a, b
+//!         // 3. Dispatch threadgroups
+//!         // 4. Wait for completion
+//!         // 5. Read back from dst buffer
 //!     }
 //! }
 //! ```
 
-/// Metal 加速器 stub
+/// Metal accelerator stub
 pub struct MetalAccelerator {
     _private: (),
 }
 
-/// Metal 错误
+/// Metal error
 #[derive(Debug)]
 pub enum MetalError {
     NotSupported,
@@ -69,32 +72,35 @@ impl std::fmt::Display for MetalError {
         match self {
             MetalError::NotSupported => write!(
                 f,
-                "Metal GPU 加速当前为 stub，未实现。\
-                 当前平台的四态值运算已通过 u64 位并行优化，\
-                 Metal 加速仅在 > 4096 bit 的极宽信号场景有收益。"
+                "Metal GPU acceleration is currently a stub. \
+                 On current platforms 4-state ops are already \
+                 optimized via u64 bit-parallel; Metal acceleration \
+                 is only beneficial for very wide signals (> 4096 bit)."
             ),
-            MetalError::DeviceNotFound => write!(f, "未找到 Metal 设备"),
+            MetalError::DeviceNotFound => {
+                write!(f, "Metal device not found")
+            }
             MetalError::PipelineCreationFailed(s) => {
-                write!(f, "Metal pipeline 创建失败: {}", s)
+                write!(f, "Metal pipeline creation failed: {}", s)
             }
             MetalError::BufferAllocationFailed => {
-                write!(f, "Metal 缓冲区分配失败")
+                write!(f, "Metal buffer allocation failed")
             }
             MetalError::CommandExecutionFailed(s) => {
-                write!(f, "Metal 命令执行失败: {}", s)
+                write!(f, "Metal command execution failed: {}", s)
             }
         }
     }
 }
 
 impl MetalAccelerator {
-    /// 初始化 Metal 加速器
+    /// Initialize the Metal accelerator
     #[allow(clippy::new_without_default)]
     pub fn new() -> Result<Self, MetalError> {
         Err(MetalError::NotSupported)
     }
 
-    /// 检查当前平台是否支持 Metal
+    /// Check whether Metal is available on the current platform
     pub fn is_available() -> bool {
         false
     }

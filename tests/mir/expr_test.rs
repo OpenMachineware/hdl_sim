@@ -1,12 +1,13 @@
-//! MIR 表达式测试
+//! MIR expression tests
 //!
-//! 测试 SystemVerilog 各种表达式降级为 MIR 指令的正确性。
+//! Tests correctness of lowering various SystemVerilog expressions
+//! to MIR instructions.
 
 use hdlsim::driver::mir_check;
 use hdlsim::mir::inst::*;
 
 // ================================================================
-// 算术运算
+// Arithmetic operations
 // ================================================================
 
 #[test]
@@ -16,14 +17,17 @@ fn expr_add_constants() {
          always_comb x = 32'd1 + 32'd2;
          endmodule",
     );
-    assert!(out.ok(), "parse/sema 应无错");
-    assert!(out.has_inst(|i| matches!(i, MIRInst::Const { .. })), "应有 Const");
+    assert!(out.ok(), "parse/sema should have no errors");
+    assert!(
+        out.has_inst(|i| matches!(i, MIRInst::Const { .. })),
+        "Should have Const"
+    );
     assert!(
         out.has_inst(|i| matches!(
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::Add, .. }
         )),
-        "应有 Add"
+        "Should have Add"
     );
 }
 
@@ -38,7 +42,7 @@ fn expr_add_signals() {
     let adds = out.find_insts(|i| {
         matches!(i, MIRInst::BinaryOp { op: MIRBinaryOp::Add, .. })
     });
-    assert!(!adds.is_empty(), "应有 Add 指令");
+    assert!(!adds.is_empty(), "Should have Add instruction");
 }
 
 #[test]
@@ -114,13 +118,13 @@ fn expr_complex_arithmetic() {
     let subs = out.count_insts(|i| {
         matches!(i, MIRInst::BinaryOp { op: MIRBinaryOp::Sub, .. })
     });
-    assert!(adds >= 1, "应有 Add");
-    assert!(muls >= 1, "应有 Mul");
-    assert!(subs >= 1, "应有 Sub");
+    assert!(adds >= 1, "Should have Add");
+    assert!(muls >= 1, "Should have Mul");
+    assert!(subs >= 1, "Should have Sub");
 }
 
 // ================================================================
-// 移位运算
+// Shift operations
 // ================================================================
 
 #[test]
@@ -164,12 +168,12 @@ fn expr_arith_rshift() {
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::ArithRShift, .. }
         )),
-        "算术右移应生成 ArithRShift"
+        "Arithmetic right shift should produce ArithRShift"
     );
 }
 
 // ================================================================
-// 比较运算
+// Comparison operations
 // ================================================================
 
 #[test]
@@ -241,7 +245,7 @@ fn expr_le() {
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::Le, .. }
         )),
-        "应有 Le"
+        "Should have Le"
     );
 }
 
@@ -258,12 +262,12 @@ fn expr_ge() {
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::Ge, .. }
         )),
-        "应有 Ge"
+        "Should have Ge"
     );
 }
 
 // ================================================================
-// 逻辑运算
+// Logical operations
 // ================================================================
 
 #[test]
@@ -279,7 +283,7 @@ fn expr_logical_and() {
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::LogicalAnd, .. }
         )),
-        "应有 LogicalAnd"
+        "Should have LogicalAnd"
     );
 }
 
@@ -296,12 +300,12 @@ fn expr_logical_or() {
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::LogicalOr, .. }
         )),
-        "应有 LogicalOr"
+        "Should have LogicalOr"
     );
 }
 
 // ================================================================
-// 按位运算
+// Bitwise operations
 // ================================================================
 
 #[test]
@@ -317,7 +321,7 @@ fn expr_bit_and() {
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::BitAnd, .. }
         )),
-        "应有 BitAnd"
+        "Should have BitAnd"
     );
 }
 
@@ -334,7 +338,7 @@ fn expr_bit_or() {
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::BitOr, .. }
         )),
-        "应有 BitOr"
+        "Should have BitOr"
     );
 }
 
@@ -351,7 +355,7 @@ fn expr_bit_xor() {
             i,
             MIRInst::BinaryOp { op: MIRBinaryOp::BitXor, .. }
         )),
-        "应有 BitXor"
+        "Should have BitXor"
     );
 }
 
@@ -362,19 +366,19 @@ fn expr_bit_xnor() {
          always_comb x = ~(a ^ b);
          endmodule",
     );
-    // ~(a ^ b) 等价于 xnor
+    // ~(a ^ b) is equivalent to xnor
     assert!(out.ok());
     assert!(
         out.has_inst(|i| matches!(
             i,
             MIRInst::UnaryOp { op: MIRUnaryOp::BitNot, .. }
         )),
-        "应有 BitNot（XNOR 的否定）"
+        "Should have BitNot (negation of XNOR)"
     );
 }
 
 // ================================================================
-// 一元运算
+// Unary operations
 // ================================================================
 
 #[test]
@@ -385,7 +389,7 @@ fn expr_unary_plus() {
          endmodule",
     );
     assert!(out.ok());
-    // 一元 + 可能被优化掉了
+    // Unary + may be optimized away
     assert!(out.total_insts() > 0);
 }
 
@@ -397,7 +401,7 @@ fn expr_unary_minus() {
          endmodule",
     );
     assert!(out.ok());
-    // 一元负号
+    // Unary negation
     assert!(out.total_insts() > 0);
 }
 
@@ -428,12 +432,12 @@ fn expr_logical_not() {
             i,
             MIRInst::UnaryOp { op: MIRUnaryOp::Not, .. }
         )),
-        "应有 Not"
+        "Should have Not"
     );
 }
 
 // ================================================================
-// 条件表达式（三元）
+// Conditional expression (ternary)
 // ================================================================
 
 #[test]
@@ -446,7 +450,7 @@ fn expr_conditional() {
     assert!(out.ok());
     assert!(
         out.has_inst(|i| matches!(i, MIRInst::Conditional { .. })),
-        "应有 Conditional 指令"
+        "Should have Conditional instruction"
     );
 }
 
@@ -459,11 +463,15 @@ fn expr_nested_conditional() {
     );
     assert!(out.ok());
     let conds = out.count_insts(|i| matches!(i, MIRInst::Conditional { .. }));
-    assert!(conds >= 2, "嵌套三元应有至少 2 个 Conditional, 实为 {}", conds);
+    assert!(
+        conds >= 2,
+        "Nested ternary should have at least 2 Conditionals, got {}",
+        conds
+    );
 }
 
 // ================================================================
-// 拼接 {a, b}
+// Concatenation {a, b}
 // ================================================================
 
 #[test]
@@ -476,7 +484,7 @@ fn expr_concatenate_two() {
     assert!(out.ok());
     assert!(
         out.has_inst(|i| matches!(i, MIRInst::Concatenate { .. })),
-        "应有 Concatenate 指令"
+        "Should have Concatenate instruction"
     );
 }
 
@@ -489,11 +497,15 @@ fn expr_concatenate_multi() {
     );
     assert!(out.ok());
     let concats = out.count_insts(|i| matches!(i, MIRInst::Concatenate { .. }));
-    assert!(concats >= 1, "多元素拼接应有 Concatenate, 实为 {}", concats);
+    assert!(
+        concats >= 1,
+        "Multi-element concat should have Concatenate, got {}",
+        concats
+    );
 }
 
 // ================================================================
-// 复制 {{n{a}}}
+// Replication {{n{a}}}
 // ================================================================
 
 #[test]
@@ -506,12 +518,12 @@ fn expr_replicate() {
     assert!(out.ok());
     assert!(
         out.has_inst(|i| matches!(i, MIRInst::Replicate { .. })),
-        "应有 Replicate 指令"
+        "Should have Replicate instruction"
     );
 }
 
 // ================================================================
-// 位选择 a[3] 和位切片 a[3:0]
+// Bit select a[3] and part select a[3:0]
 // ================================================================
 
 #[test]
@@ -523,7 +535,7 @@ fn expr_bit_select() {
     );
     assert!(out.ok());
     assert!(out.total_insts() > 0);
-    // 位选择可能生成为 Slice 或 Extract
+    // Bit select may be generated as Slice or Extract
 }
 
 #[test]
@@ -538,7 +550,7 @@ fn expr_part_select() {
 }
 
 // ================================================================
-// 常量类型
+// Constant types
 // ================================================================
 
 #[test]
@@ -549,7 +561,10 @@ fn expr_const_decimal() {
          endmodule",
     );
     assert!(out.ok());
-    assert!(out.has_inst(|i| matches!(i, MIRInst::Const { .. })), "应有 Const");
+    assert!(
+        out.has_inst(|i| matches!(i, MIRInst::Const { .. })),
+        "Should have Const"
+    );
 }
 
 #[test]
@@ -582,12 +597,12 @@ fn expr_const_signed() {
          endmodule",
     );
     assert!(out.ok());
-    // 负常量
+    // Negative constant
     assert!(out.total_insts() > 0);
 }
 
 // ================================================================
-// 信号引用 Load
+// Signal reference Load
 // ================================================================
 
 #[test]
@@ -600,12 +615,12 @@ fn expr_load_signal() {
     assert!(out.ok());
     let loads = out.count_insts(|i| matches!(i, MIRInst::Load { .. }));
     let stores = out.count_insts(|i| matches!(i, MIRInst::Store { .. }));
-    assert!(loads >= 1, "应有 Load 读 a, 实为 {}", loads);
-    assert!(stores >= 1, "应有 Store 写 x, 实为 {}", stores);
+    assert!(loads >= 1, "Should have Load to read a, got {}", loads);
+    assert!(stores >= 1, "Should have Store to write x, got {}", stores);
 }
 
 // ================================================================
-// 内置系统调用
+// Built-in system calls
 // ================================================================
 
 #[test]
@@ -618,12 +633,12 @@ fn expr_system_call_clog2() {
     assert!(out.ok());
     assert!(
         out.has_inst(|i| matches!(i, MIRInst::SystemCall { .. })),
-        "应有 SystemCall 指令"
+        "Should have SystemCall instruction"
     );
 }
 
 // ================================================================
-// 边界情况
+// Edge cases
 // ================================================================
 
 #[test]
@@ -655,7 +670,8 @@ fn expr_empty_concat() {
          always_comb x = {a};
          endmodule",
     );
-    // 单元素拼接等同直接引用，应正常处理
+    // Single-element concat is equivalent to direct reference,
+    // should be handled normally
     assert!(out.ok());
 }
 
@@ -676,5 +692,8 @@ fn expr_chained_ops() {
     let muls = out.count_insts(|i| {
         matches!(i, MIRInst::BinaryOp { op: MIRBinaryOp::Mul, .. })
     });
-    assert!(adds >= 1 && subs >= 1 && muls >= 1, "链式组合运算应完整");
+    assert!(
+        adds >= 1 && subs >= 1 && muls >= 1,
+        "Chained combined operations should be complete"
+    );
 }

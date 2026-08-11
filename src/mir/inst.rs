@@ -1,15 +1,22 @@
 // src/mir/inst.rs
 
-//! MIR 指令定义
+//! MIR instruction definitions
 //!
-//! MIR 是 HIR（SSA CFG）的下游，采用扁平三地址码，尽可能直接驱动4态解释器和JIT。
+//! MIR is the downstream of HIR (SSA CFG), using flat three-address
+//! code to drive the 4-state interpreter and JIT as directly as possible.
 //!
-//! 设计目标（参考 `TODO_zh.md`）：
-//! 1. 三地址码（TAC）：每个操作 `dest = op lhs, rhs`（或一元 `dest = op src`）
-//! 2. SSA-like（非严格SSA）：每个 ValueId 只写入一次；Phi 在块开头
-//! 3. 显式 4 态：所有值使用 `FourStateValue`（0/1/X/Z），逻辑/算术运算携带 4 态语义
-//! 4. 控制流：基本块 + Terminator（Jump/Branch/Switch/Return/Fork/Join/EventControl/Delay/Wait/Block）
-//! 5. 可解释执行：结构足够简单，适合解释器和 JIT 编译
+//! Design goals (see `TODO_zh.md`):
+//! 1. Three-address code (TAC): each operation `dest = op lhs, rhs`
+//!    (or unary `dest = op src`)
+//! 2. SSA-like (not strict SSA): each ValueId is written once;
+//!    Phi is at the block head
+//! 3. Explicit 4-state: all values use `FourStateValue` (0/1/X/Z),
+//!    and logical/arithmetic operations carry 4-state semantics
+//! 4. Control flow: basic blocks + Terminator
+//!    (Jump/Branch/Switch/Return/Fork/Join/EventControl/
+//!    Delay/Wait/Block)
+//! 5. Interpretable execution: the structure is simple enough for
+//!    interpreters and JIT compilation
 
 use crate::base::FourStateValue;
 use crate::base::SymbolId;
@@ -17,10 +24,10 @@ use crate::base::TypeId;
 use rustc_hash::FxHashMap;
 
 // ============================================================================
-// 值 ID 和基本块 ID
+// Value ID and basic-block ID
 // ============================================================================
 
-/// 值 ID（MIR 层的寄存器/槽位）
+/// Value ID (a register/slot at the MIR level)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ValueId(pub u32);
 
@@ -28,7 +35,7 @@ impl ValueId {
     pub const INVALID: Self = ValueId(u32::MAX);
 }
 
-/// 基本块 ID
+/// Basic-block ID
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockId(pub u32);
 
@@ -37,25 +44,25 @@ impl BlockId {
 }
 
 // ============================================================================
-// MIR 指令
+// MIR instructions
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MIRInst {
-    // ---- 常量 ----
+    // ---- Constants ----
     Const {
         dest: ValueId,
         value: FourStateValue,
         ty: TypeId,
     },
 
-    // ---- 移动/复制 ----
+    // ---- Move / Copy ----
     Copy {
         dest: ValueId,
         src: ValueId,
     },
 
-    // ---- 二元运算（全四态语义） ----
+    // ---- Binary operations (full 4-state semantics) ----
     BinaryOp {
         dest: ValueId,
         op: MIRBinaryOp,
@@ -64,7 +71,7 @@ pub enum MIRInst {
         ty: TypeId,
     },
 
-    // ---- 一元运算 ----
+    // ---- Unary operations ----
     UnaryOp {
         dest: ValueId,
         op: MIRUnaryOp,
@@ -72,7 +79,7 @@ pub enum MIRInst {
         ty: TypeId,
     },
 
-    // ---- 条件选择 ----
+    // ---- Conditional selection ----
     Conditional {
         dest: ValueId,
         cond: ValueId,
@@ -81,7 +88,7 @@ pub enum MIRInst {
         ty: TypeId,
     },
 
-    // ---- 位切片 ----
+    // ---- Bit slice ----
     Slice {
         dest: ValueId,
         src: ValueId,
@@ -90,16 +97,16 @@ pub enum MIRInst {
         ty: TypeId,
     },
 
-    // ---- 位拼接 ----
+    // ---- Bit concatenation ----
     Concatenate {
         dest: ValueId,
         operands: Vec<ValueId>,
-        /// 每个操作数的位宽（从 HIR 子节点类型派生）
+        /// width of each operand (derived from HIR child types)
         widths: Vec<u32>,
         ty: TypeId,
     },
 
-    // ---- 位复制 ----
+    // ---- Bit replicate ----
     Replicate {
         dest: ValueId,
         count: ValueId,
@@ -107,7 +114,7 @@ pub enum MIRInst {
         ty: TypeId,
     },
 
-    // ---- 类型转换 ----
+    // ---- Type conversion / Cast ----
     Cast {
         dest: ValueId,
         src: ValueId,
@@ -115,7 +122,7 @@ pub enum MIRInst {
         to_ty: TypeId,
     },
 
-    // ---- 信号访问 ----
+    // ---- Signal access ----
     Load {
         dest: ValueId,
         symbol: SymbolId,
@@ -126,7 +133,7 @@ pub enum MIRInst {
         symbol: SymbolId,
     },
 
-    // ---- 函数调用 ----
+    // ---- Function calls ----
     Call {
         dest: ValueId,
         name: SymbolId,
@@ -140,14 +147,14 @@ pub enum MIRInst {
         ty: TypeId,
     },
 
-    // ---- Phi 节点 ----
+    // ---- Phi node ----
     Phi {
         dest: ValueId,
         sources: Vec<(BlockId, ValueId)>,
         ty: TypeId,
     },
 
-    // ===== 控制流 / 终止符 =====
+    // ===== Control flow / Terminators =====
     Jump {
         target: BlockId,
     },
@@ -185,7 +192,7 @@ pub enum MIRInst {
 }
 
 // ============================================================================
-// 二元/一元运算类型
+// Binary / unary operation types
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -228,7 +235,7 @@ pub enum MIRUnaryOp {
 }
 
 // ============================================================================
-// MIR 基本块
+// MIR basic block
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -259,7 +266,7 @@ impl MIRBlock {
 }
 
 // ============================================================================
-// MIR 函数
+// MIR function
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -304,7 +311,7 @@ impl MIRFunction {
 }
 
 // ============================================================================
-// MIR 模块
+// MIR module
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -338,7 +345,7 @@ impl MIRModule {
 }
 
 // ============================================================================
-// MIRInst 辅助方法
+// MIRInst helper methods
 // ============================================================================
 
 impl MIRInst {
@@ -429,10 +436,10 @@ impl MIRInst {
 }
 
 // ============================================================================
-// 四态算术外覆：适配 inst.rs 内部所需的函数名
+// 4-state arithmetic wrappers: internal function names for inst.rs
 // ============================================================================
 
-/// 对两个 FourStateValue 执行二元运算（使用现有的 FourStateValue 方法）
+/// Evaluate binary op on two FourStateValues (using existing methods)
 pub fn eval_binary_fourstate(
     op: MIRBinaryOp,
     lhs: FourStateValue,
@@ -451,7 +458,7 @@ pub fn eval_binary_fourstate(
         MIRBinaryOp::RShift => lhs.rshift(&rhs, None),
         MIRBinaryOp::ArithLShift => lhs.lshift(&rhs, None),
         MIRBinaryOp::ArithRShift => {
-            // 算术右移：保留符号位
+            // arithmetic right shift: preserve sign bit
             if lhs.xz_mask != 0 || rhs.xz_mask != 0 {
                 return FourStateValue::x();
             }
@@ -474,8 +481,9 @@ pub fn eval_binary_fourstate(
         MIRBinaryOp::CaseEq => FourStateValue::from_bool(lhs == rhs),
         MIRBinaryOp::CaseNeq => FourStateValue::from_bool(lhs != rhs),
         MIRBinaryOp::WildcardEq => {
-            // X/Z 作通配：仅比较 0/1 位，将 rhs 的 X/Z 位作为 don't-care
-            let care_bits = !rhs.xz_mask; // rhs 中非 X/Z 的位
+            // X/Z as wildcard: only compare 0/1 bits, treat rhs
+            // X/Z bits as don't-care
+            let care_bits = !rhs.xz_mask; // bits in rhs that are not X/Z
             let match_on_care =
                 (lhs.value & care_bits) == (rhs.value & care_bits);
             let no_conflict = (lhs.xz_mask & care_bits) == 0;
@@ -499,7 +507,7 @@ pub fn eval_binary_fourstate(
     }
 }
 
-/// 对 FourStateValue 执行一元运算
+/// Evaluate unary op on a FourStateValue
 pub fn eval_unary_fourstate(
     op: MIRUnaryOp,
     src: FourStateValue,
@@ -509,7 +517,7 @@ pub fn eval_unary_fourstate(
         MIRUnaryOp::BitNot => src.bit_not(),
         MIRUnaryOp::Neg => src.neg(),
         MIRUnaryOp::BitAnd => {
-            // 规约 &：所有位全 1 → 1，含 0 → 0，含 X/Z → X
+            // reduction &: all bits 1 → 1, any 0 → 0, any X/Z → X
             if src.xz_mask != 0 {
                 FourStateValue::x()
             } else if src.value == u64::MAX {
@@ -544,7 +552,7 @@ pub fn eval_unary_fourstate(
     }
 }
 
-/// 位切片: src[hi:lo]
+/// Bit slice: src[hi:lo]
 pub fn eval_slice(src: FourStateValue, hi: u64, lo: u64) -> FourStateValue {
     let width = hi.saturating_sub(lo) + 1;
     let shift = lo as u32;
@@ -555,7 +563,8 @@ pub fn eval_slice(src: FourStateValue, hi: u64, lo: u64) -> FourStateValue {
     }
 }
 
-/// 位拼接：{op0, op1, ...}，`widths` 为每个操作数的实际位宽
+/// Bit concatenation: {op0, op1, ...}; `widths` is the actual
+/// bit width of each operand
 pub fn eval_concatenate(
     operands: &[FourStateValue],
     widths: &[u32],
@@ -567,7 +576,8 @@ pub fn eval_concatenate(
         if shift >= 64 {
             break;
         }
-        let w = width.min(64 - shift); // 实际位宽，截断到剩余可用位
+        let w = width.min(64 - shift); // actual bit width, clamp to
+        // remaining available bits
         let mask = if w >= 64 { u64::MAX } else { (1u64 << w) - 1 };
         value |= (op.value & mask) << shift;
         xz_mask |= (op.xz_mask & mask) << shift;
@@ -576,7 +586,7 @@ pub fn eval_concatenate(
     FourStateValue { value, xz_mask }
 }
 
-/// 位复制：{count{operand}}
+/// Bit replicate: {count{operand}}
 pub fn eval_replicate(count: u64, operand: FourStateValue) -> FourStateValue {
     let mut value: u64 = 0;
     let mut xz_mask: u64 = 0;
@@ -587,7 +597,7 @@ pub fn eval_replicate(count: u64, operand: FourStateValue) -> FourStateValue {
     FourStateValue { value, xz_mask }
 }
 
-/// Cast：符号/零扩展 或 截断
+/// Cast: sign/zero extension or truncation
 pub fn eval_cast(
     src: FourStateValue,
     from_width: u32,
@@ -620,7 +630,7 @@ pub fn eval_cast(
 }
 
 // ============================================================================
-// 优化结果
+// Optimization results
 // ============================================================================
 
 #[derive(Debug, Default, Clone)]

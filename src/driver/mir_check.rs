@@ -1,7 +1,8 @@
-//! MIR 测试入口（测试用，非稳定公开 API）
+//! MIR test entry point (for testing, not a stable public API)
 //!
-//! 提供完整 parse→sema→HIR→MIR 流水线，返回 MIRModule + 错误信息，
-//! 便于集成测试遍历 MIR 指令并断言结构/行为。
+//! Provides a complete parse -> sema -> HIR -> MIR pipeline and returns
+//! a MIRModule + error information, so integration tests can walk the
+//! MIR instructions and assert on structure/behavior.
 
 use crate::base::SymbolId;
 use crate::driver::hir_check;
@@ -16,7 +17,8 @@ use crate::mir::{MIRFunction, MIRInst, MIRModule};
 // MirTestOutput
 // ============================================================================
 
-/// MIR 测试输出：MIRModule + 错误信息 + 便捷查询方法。
+/// MIR test output: MIRModule + error information + convenience
+/// query methods.
 pub struct MirTestOutput {
     pub module: MIRModule,
     parse_errors: Vec<String>,
@@ -24,7 +26,7 @@ pub struct MirTestOutput {
 }
 
 impl MirTestOutput {
-    /// parse + sema 全无错
+    /// No errors in parse + sema
     pub fn ok(&self) -> bool {
         self.parse_errors.is_empty() && self.sema_errors.is_empty()
     }
@@ -37,22 +39,23 @@ impl MirTestOutput {
         &self.sema_errors
     }
 
-    /// MIR 函数数量
+    /// Number of MIR functions
     pub fn func_count(&self) -> usize {
         self.module.functions.len()
     }
 
-    /// 按索引获取 MIR 函数
+    /// Get the MIR function by index
     pub fn get_func(&self, idx: usize) -> Option<&MIRFunction> {
         self.module.functions.get(idx)
     }
 
-    /// 第一个 MIR 函数
+    /// The first MIR function
     pub fn first_func(&self) -> Option<&MIRFunction> {
         self.module.functions.first()
     }
 
-    /// 查找第一个匹配谓词的 MIR 指令，返回 (func_idx, block_id, inst_idx)
+    /// Find the first MIR instruction matching the predicate,
+    /// returning (func_idx, block_id, inst_idx)
     pub fn find_inst(
         &self,
         p: impl Fn(&MIRInst) -> bool,
@@ -69,7 +72,7 @@ impl MirTestOutput {
         None
     }
 
-    /// 查找所有匹配谓词的 MIR 指令
+    /// Find all MIR instructions matching the predicate
     pub fn find_insts(
         &self,
         p: impl Fn(&MIRInst) -> bool,
@@ -87,7 +90,7 @@ impl MirTestOutput {
         result
     }
 
-    /// 统计匹配谓词的指令数量
+    /// Count the number of instructions matching the predicate
     pub fn count_insts(&self, p: impl Fn(&MIRInst) -> bool) -> usize {
         self.module
             .functions
@@ -98,7 +101,7 @@ impl MirTestOutput {
             .count()
     }
 
-    /// 所有 MIR 指令总数
+    /// Total number of MIR instructions
     pub fn total_insts(&self) -> usize {
         self.module
             .functions
@@ -108,32 +111,34 @@ impl MirTestOutput {
             .sum()
     }
 
-    /// 所有 MIR 基本块总数
+    /// Total number of MIR basic blocks
     pub fn total_blocks(&self) -> usize {
         self.module.functions.iter().map(|f| f.blocks.len()).sum()
     }
 
-    /// 检查是否存在匹配谓词的指令
+    /// Check whether an instruction matching the predicate exists
     pub fn has_inst(&self, p: impl Fn(&MIRInst) -> bool) -> bool {
         self.find_inst(p).is_some()
     }
 }
 
 // ============================================================================
-// mir_check — 完整流水线
+// mir_check — full pipeline
 // ============================================================================
 
-/// 从源码字符串运行完整 parse→sema→HIR→MIR 流水线，返回 MirTestOutput。
+/// Run the full parse -> sema -> HIR -> MIR pipeline from a source
+/// string and return a MirTestOutput.
 ///
-/// 默认不运行 MIR 优化（适合结构测试）。
-/// 需要优化后的 MIR 时调用 `mir_check_opt`。
+/// By default, MIR optimization is not run (suitable for structure
+/// testing). Call `mir_check_opt` when optimized MIR is needed.
 ///
-/// 测试专用，非稳定公开 API。
+/// For testing only, not a stable public API.
 pub fn mir_check(src: &str) -> MirTestOutput {
     mir_check_inner(src, false)
 }
 
-/// 从源码字符串运行完整流水线并执行 MIR 优化。
+/// Run the full pipeline from a source string and execute MIR
+/// optimization.
 pub fn mir_check_opt(src: &str) -> MirTestOutput {
     mir_check_inner(src, true)
 }
@@ -148,16 +153,16 @@ fn mir_check_inner(src: &str, optimize: bool) -> MirTestOutput {
 
     let pool = hir.hir_pool;
 
-    // Phase 1: CFG 扫描
+    // Phase 1: CFG scan
     let reader_for_scan = pool.view();
     let mut scanner = MIRScanner::new(&reader_for_scan);
     let (_hierarchy, cfg_infos) = scanner.scan();
 
-    // Phase 2: SSA + MIR 降级
+    // Phase 2: SSA + MIR lowering
     let (reader, mut proc) = pool.into_test_opt();
     let mut opt_pool = OptPool::new(&reader, &mut proc);
 
-    // 为每个 CFG 构建 SSA
+    // Build SSA for each CFG
     let mut ssa_infos: Vec<SSAInfo> = Vec::new();
     for cfg_info in &cfg_infos {
         let block_count = cfg_info.block_count();
@@ -171,7 +176,7 @@ fn mir_check_inner(src: &str, optimize: bool) -> MirTestOutput {
         ssa_infos.push(ssa_builder.build_ssa());
     }
 
-    // 构建 MIR
+    // Build MIR
     let mut builder = MIRBuilder::new();
     let mut module = MIRModule::new();
     for (i, cfg_info) in cfg_infos.iter().enumerate() {
@@ -182,7 +187,7 @@ fn mir_check_inner(src: &str, optimize: bool) -> MirTestOutput {
         module.add_function(func);
     }
 
-    // MIR 优化（可选）
+    // MIR optimization (optional)
     if optimize {
         crate::transform::run_mir_passes(&mut module);
     }

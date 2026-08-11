@@ -1,10 +1,11 @@
-//! package / import 测试
+//! package / import tests
 //!
-//! 覆盖：package 声明、package 内部类型/函数、参数、import::*
+//! Coverage: package declarations, package-internal types/functions,
+//! parameters, import ::*
 
 use hdlsim::driver::sema_check;
 
-// ── 基础 package ──────────────────────────────────────
+// ── basic package ───────────────────────────────────────
 
 #[test]
 fn basic_package_with_typedef() {
@@ -64,7 +65,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── import 通配符 ─────────────────────────────────────
+// ── import wildcard ─────────────────────────────────────
 
 #[test]
 fn import_wildcard_from_package() {
@@ -99,7 +100,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 多个 import ───────────────────────────────────────
+// ── multiple imports ────────────────────────────────────
 
 #[test]
 fn multiple_imports() {
@@ -122,7 +123,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 负例 ──────────────────────────────────────────────
+// ── negative tests ──────────────────────────────────────
 
 #[test]
 fn import_nonexistent_package() {

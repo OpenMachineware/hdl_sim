@@ -1,18 +1,19 @@
-//! Driver - 编译流水线入口
+//! Driver - compiler pipeline entry point
 //!
-//! 串起 parse → sema → hir → drop(AST)，输出 owned 的 IR 内存池。
+//! Chains parse → sema → hir → drop(AST), producing an owned IR pool.
 //!
-//! v1 最小实现：
-//! - 单文件输入
-//! - 错误：parser/sema 任一有错即中止并经 DiagnosticEmitter 输出
-//! - 成功：返回 PipelineResult（HIRPool + GlobalContext + module_ids）
-//! - AST arena 在 pipeline 结束时整体释放，HIR 及后续 IR 常驻独立内存池
+//! v1 minimal implementation:
+//! - Single file input
+//! - Errors: abort on parser/sema failure, output via DiagnosticEmitter
+//! - Success: return PipelineResult (HIRPool + GlobalContext + module_ids)
+//! - AST arena is released at pipeline end; HIR and downstream IRs live
+//!   in an independent memory pool
 //!
-//! 可演进项（TODO）：
-//! - 多文件 / include 依赖
-//! - 拆双 arena（lexer/parser 改造后可早释放 AST）
-//! - 增量编译、缓存
-//! - OptLevel 实际生效（v1 仅占位）
+//! Future work (TODO):
+//! - Multi-file / include dependencies
+//! - Split dual arena (early AST release after lexer/parser rework)
+//! - Incremental compilation, caching
+//! - OptLevel actually taking effect (v1 is placeholder only)
 
 pub mod cli;
 pub mod context;

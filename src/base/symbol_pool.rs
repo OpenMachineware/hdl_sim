@@ -7,7 +7,7 @@ use std::fmt;
 // SymbolId
 // ============================================================================
 
-/// 符号 ID - 全局唯一标识符
+/// Symbol ID - globally unique identifier
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SymbolId(pub u32);
 
@@ -26,10 +26,10 @@ impl fmt::Display for SymbolId {
 }
 
 // ============================================================================
-// SymbolKind - 符号的种类
+// SymbolKind - kinds of symbols
 // ============================================================================
 
-/// 符号的种类（编译早期使用）
+/// Symbol kind (used in early compilation stages)
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
@@ -58,10 +58,10 @@ pub enum SymbolError {
 }
 
 // ============================================================================
-// SymbolData - 符号的元数据
+// SymbolData - symbol metadata
 // ============================================================================
 
-/// 符号元数据（轻量级，仅包含基本信息）
+/// Symbol metadata (lightweight, contains only basic info)
 #[derive(Debug, Clone, Copy)]
 pub struct SymbolData {
     pub name_id: StringId,
@@ -84,62 +84,63 @@ impl SymbolData {
 // SymbolPool
 // ============================================================================
 
-/// 符号池
+/// Symbol pool
 ///
-/// 特性：
-/// 1. 符号驻留：相同名称的符号共享 ID
-/// 2. 作用域支持：嵌套作用域
-/// 3. 快速查找：通过名称或 ID 查找
-/// 4. 符号遍历：支持遍历当前作用域所有符号
-/// 5. 与 StringPool 集成
+/// Features:
+/// 1. Symbol interning: symbols with the same name share an ID
+/// 2. Scope support: nested scopes
+/// 3. Fast lookup: by name or ID
+/// 4. Symbol traversal: iterate all symbols in current scope
+/// 5. Integration with StringPool
 pub struct SymbolPool<'a> {
-    /// 字符串池（用于获取符号名称）
+    /// string pool (for retrieving symbol names)
     strings: &'a mut StringPool,
 
-    /// 从符号 ID 到数据的映射
+    /// map from symbol ID to data
     symbols: Vec<SymbolData>,
 
-    /// 从名称到符号 ID 的映射（用于快速查找）
+    /// map from name to symbol ID (for fast lookup)
     name_to_id: FxHashMap<StringId, SymbolId>,
 
-    /// 作用域栈（每个作用域包含符号 ID 列表）
+    /// scope stack (each scope contains a list of symbol IDs)
     scopes: Vec<Vec<SymbolId>>,
 
-    /// 当前作用域中符号名称到 ID 的映射（用于快速检测重复）
+    /// current scope name-to-ID map (for fast duplicate detection)
     scope_names: FxHashMap<StringId, SymbolId>,
 }
 
 impl<'a> SymbolPool<'a> {
-    /// 创建新的符号池
+    /// Create a new symbol pool
     pub fn new(strings: &'a mut StringPool) -> Self {
         SymbolPool {
             strings,
             symbols: Vec::with_capacity(1024),
             name_to_id: FxHashMap::default(),
-            scopes: vec![Vec::with_capacity(256)], // 全局作用域
+            scopes: vec![Vec::with_capacity(256)], // global scope
             scope_names: FxHashMap::default(),
         }
     }
 
     // ========================================================================
-    // 符号创建
+    // Symbol creation
     // ========================================================================
 
-    /// 创建新符号（在当前作用域）
+    /// Create a new symbol (in the current scope)
     pub fn create_symbol(&mut self, name: &str, kind: SymbolKind) -> SymbolId {
         let name_id = self.strings.intern(name);
         self.create_symbol_with_id(name_id, kind)
     }
 
-    /// 使用已有的 StringId 创建符号
+    /// Create a symbol using an existing StringId
     pub fn create_symbol_with_id(
         &mut self,
         name_id: StringId,
         kind: SymbolKind,
     ) -> SymbolId {
-        // 检查当前作用域是否已存在同名符号
+        // check if the same name already exists in current scope
         if let Some(&existing) = self.scope_names.get(&name_id) {
-            // 这里可以报告重复符号错误，但先返回已存在的
+            // could report duplicate symbol error, but just return
+            // existing one for now
             return existing;
         }
 
@@ -149,39 +150,40 @@ impl<'a> SymbolPool<'a> {
         self.symbols.push(data);
         self.name_to_id.insert(name_id, id);
 
-        // 添加到当前作用域
+        // add to current scope
         if let Some(scope) = self.scopes.last_mut() {
             scope.push(id);
-            // 重要：同步更新 scope_names
+            // important: sync scope_names
             self.scope_names.insert(name_id, id);
         }
 
         id
     }
 
-    /// 创建未确定类型的符号
+    /// Create a symbol of unknown kind
     pub fn create_unknown_symbol(&mut self, name: &str) -> SymbolId {
         self.create_symbol(name, SymbolKind::Unknown)
     }
 
-    /// 字符串驻留：如果字符串已存在则返回已有SymbolId，否则创建新符号
+    /// Intern a string as a symbol: return existing SymbolId if
+    /// the name already exists, otherwise create a new symbol
     pub fn intern(&mut self, name: &str, kind: SymbolKind) -> SymbolId {
         if let Some(id) = self.lookup_no_intern(name) {
-            id // 已有同名符号，直接返回
+            id // same-name symbol already exists, return it
         } else {
-            self.create_symbol(name, kind) // 不存在，创建新符号
+            self.create_symbol(name, kind) // does not exist, create new
         }
     }
 
     // ------------------------------------------------------------
-    // 定义类型名字（typedef）
+    // Define a type name (typedef)
     // ------------------------------------------------------------
     pub fn define_type(
         &mut self,
         name_id: StringId,
         ty: TypeId,
     ) -> Result<SymbolId, SymbolError> {
-        // 当前作用域查重（用你已有的 lookup_current_scope）
+        // check duplicate in current scope
         if self.lookup_current_scope_by_id(name_id).is_some() {
             return Err(SymbolError::Redefinition);
         }
@@ -194,7 +196,7 @@ impl<'a> SymbolPool<'a> {
     }
 
     // ------------------------------------------------------------
-    // 查找类型名字
+    // Look up a type name
     // ------------------------------------------------------------
     pub fn lookup_type(&self, name_id: StringId) -> Option<TypeId> {
         self.lookup_by_id(name_id)
@@ -203,14 +205,14 @@ impl<'a> SymbolPool<'a> {
     }
 
     // ------------------------------------------------------------
-    // 获取符号绑定的类型（elaborate 用）
+    // Get the type bound to a symbol (for elaboration)
     // ------------------------------------------------------------
     pub fn get_type(&self, sym: SymbolId) -> Option<TypeId> {
         self.symbols.get(sym.0 as usize).and_then(|data| data.type_id)
     }
 
     // ------------------------------------------------------------
-    // 类型参数
+    // Type parameter
     // ------------------------------------------------------------
     pub fn define_type_param(
         &mut self,
@@ -227,30 +229,30 @@ impl<'a> SymbolPool<'a> {
     }
 
     // ========================================================================
-    // 符号查找
+    // Symbol lookup
     // ========================================================================
 
-    /// 通过名称查找符号（在当前作用域及祖先作用域）
+    /// Look up a symbol by name (in current scope and ancestor scopes)
     pub fn lookup(&mut self, name: &str) -> Option<SymbolId> {
         let name_id = self.strings.intern(name);
         self.lookup_by_id(name_id)
     }
 
-    /// 纯查找（不 intern）
+    /// Pure lookup (no interning)
     pub fn lookup_no_intern(&self, name: &str) -> Option<SymbolId> {
-        // 需要 StringPool 提供 get_id 方法
+        // need StringPool to provide a get_id method
         let name_id = self.strings.get_id(name)?;
         self.lookup_by_id(name_id)
     }
 
-    /// 通过 StringId 查找符号
+    /// Look up a symbol by StringId
     pub fn lookup_by_id(&self, name_id: StringId) -> Option<SymbolId> {
-        // 先从当前作用域的快速映射中查找
+        // first, check the fast map of current scope
         if let Some(&id) = self.scope_names.get(&name_id) {
             return Some(id);
         }
 
-        // 如果当前作用域没找到，遍历祖先作用域（从内到外）
+        // if not found in current scope, walk ancestors (innermost first)
         for scope in self.scopes.iter().rev().skip(1) {
             for &id in scope {
                 if let Some(data) = self.symbols.get(id.0 as usize) {
@@ -264,10 +266,10 @@ impl<'a> SymbolPool<'a> {
         None
     }
 
-    /// 在当前作用域内查找（不包括祖先）
+    /// Look up within the current scope only (excludes ancestors)
     pub fn lookup_current_scope(&mut self, name: &str) -> Option<SymbolId> {
         let name_id = self.strings.intern(name);
-        // 直接使用 scope_names，它已经维护了当前作用域的映射
+        // use scope_names directly, it already tracks the current scope
         self.scope_names.get(&name_id).copied()
     }
 
@@ -280,12 +282,12 @@ impl<'a> SymbolPool<'a> {
         self.scope_names.get(&name_id).copied()
     }
 
-    /// 获取符号数据
+    /// Get symbol data
     pub fn get(&self, id: SymbolId) -> Option<&SymbolData> {
         self.symbols.get(id.0 as usize)
     }
 
-    /// 获取符号名称
+    /// Get symbol name
     pub fn get_name(&self, id: SymbolId) -> &str {
         self.symbols
             .get(id.0 as usize)
@@ -293,7 +295,7 @@ impl<'a> SymbolPool<'a> {
             .unwrap_or("")
     }
 
-    /// 获取符号的名称 ID
+    /// Get the name ID of a symbol
     pub fn get_name_id(&self, id: SymbolId) -> Option<StringId> {
         self.symbols.get(id.0 as usize).map(|data| data.name_id)
     }
@@ -306,34 +308,35 @@ impl<'a> SymbolPool<'a> {
     }
 
     // ========================================================================
-    // 作用域管理
+    // Scope management
     // ========================================================================
 
-    /// 进入新作用域
+    /// Enter a new scope
     pub fn push_scope(&mut self) {
         self.scopes.push(Vec::with_capacity(64));
-        // 重要：进入新作用域时，清空当前作用域的快速映射
-        // 因为新作用域是空的
+        // important: on entering a new scope, clear the current
+        // scope's fast map because the new scope is empty
         self.scope_names.clear();
-        // 注意：新作用域还没有符号，所以 scope_names 应该是空的
-        // 但是之前的 scope_names 可能还保留着旧作用域的符号，所以需要清空
+        // note: the new scope has no symbols yet, so scope_names
+        // should be empty; previous scope_names may still hold
+        // old-scope symbols, so we must clear
     }
 
-    /// 离开当前作用域（返回上一级）
+    /// Leave the current scope (return to parent)
     pub fn pop_scope(&mut self) -> Option<Vec<SymbolId>> {
         if self.scopes.len() <= 1 {
-            return None; // 不能离开全局作用域
+            return None; // cannot leave global scope
         }
 
         let scope = self.scopes.pop()?;
 
-        // 重建当前作用域的 scope_names
+        // rebuild current scope's scope_names
         self.rebuild_scope_names();
 
         Some(scope)
     }
 
-    /// 重建当前作用域的快速映射
+    /// Rebuild the current scope's fast map
     fn rebuild_scope_names(&mut self) {
         self.scope_names.clear();
         if let Some(scope) = self.scopes.last() {
@@ -345,35 +348,35 @@ impl<'a> SymbolPool<'a> {
         }
     }
 
-    /// 获取当前作用域深度
+    /// Get current scope depth
     pub fn scope_depth(&self) -> usize {
         self.scopes.len()
     }
 
-    /// 获取当前作用域中的所有符号
+    /// Get all symbols in the current scope
     pub fn current_scope_symbols(&self) -> &[SymbolId] {
         self.scopes.last().map(|s| s.as_slice()).unwrap_or(&[])
     }
 
     // ========================================================================
-    // 符号操作
+    // Symbol operations
     // ========================================================================
 
-    /// 设置符号的 kind
+    /// Set the kind of a symbol
     pub fn set_kind(&mut self, id: SymbolId, kind: SymbolKind) {
         if let Some(data) = self.symbols.get_mut(id.0 as usize) {
             data.kind = kind;
         }
     }
 
-    /// 标记符号为已解析
+    /// Mark a symbol as resolved
     pub fn mark_resolved(&mut self, id: SymbolId) {
         if let Some(data) = self.symbols.get_mut(id.0 as usize) {
             data.resolved = true;
         }
     }
 
-    /// 检查符号是否已解析
+    /// Check if a symbol has been resolved
     pub fn is_resolved(&self, id: SymbolId) -> bool {
         self.symbols
             .get(id.0 as usize)
@@ -381,7 +384,7 @@ impl<'a> SymbolPool<'a> {
             .unwrap_or(false)
     }
 
-    /// 重命名符号（谨慎使用）
+    /// Rename a symbol (use with caution)
     pub fn rename(&mut self, id: SymbolId, new_name: &str) -> bool {
         let new_name_id = self.strings.intern(new_name);
 
@@ -396,7 +399,7 @@ impl<'a> SymbolPool<'a> {
             self.name_to_id.remove(&old_name_id);
             self.name_to_id.insert(new_name_id, id);
 
-            // 只更新当前作用域的快速映射
+            // only update the current scope's fast map
             self.scope_names.remove(&old_name_id);
             self.scope_names.insert(new_name_id, id);
 
@@ -407,20 +410,20 @@ impl<'a> SymbolPool<'a> {
     }
 
     // ========================================================================
-    // 遍历和统计
+    // Iteration and stats
     // ========================================================================
 
-    /// 获取所有符号的数量
+    /// Get total number of symbols
     pub fn num_symbols(&self) -> usize {
         self.symbols.len()
     }
 
-    /// 遍历所有符号的迭代器
+    /// Iterator over all symbols
     pub fn iter(&self) -> impl Iterator<Item = &SymbolData> + '_ {
         self.symbols.iter()
     }
 
-    /// 遍历所有 (ID, 数据) 对的迭代器
+    /// Iterator over all (ID, data) pairs
     pub fn iter_with_ids(
         &self,
     ) -> impl Iterator<Item = (SymbolId, &SymbolData)> + '_ {
@@ -430,7 +433,7 @@ impl<'a> SymbolPool<'a> {
             .map(|(id, data)| (SymbolId(id as u32), data))
     }
 
-    /// 按种类过滤符号
+    /// Filter symbols by kind
     pub fn symbols_by_kind(&self, kind: SymbolKind) -> Vec<SymbolId> {
         self.symbols
             .iter()
@@ -441,14 +444,14 @@ impl<'a> SymbolPool<'a> {
             .collect()
     }
 
-    /// 获取内部的 StringPool 引用（用于创建 StringId）
+    /// Get the inner StringPool reference (for creating StringIds)
     pub fn strings(&mut self) -> &mut StringPool {
         self.strings
     }
 }
 
 // ============================================================================
-// 测试
+// Tests
 // ============================================================================
 
 #[cfg(test)]
@@ -499,30 +502,30 @@ mod tests {
         let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
-        // 全局作用域创建符号 x
+        // create symbol x in global scope
         let global_x = symbols.create_symbol("x", SymbolKind::Variable);
 
-        // 进入新作用域
+        // enter a new scope
         symbols.push_scope();
-        // 在当前作用域创建同名的 x（遮蔽）
+        // create same-named x in current scope (shadowing)
         let local_x = symbols.create_symbol("x", SymbolKind::Variable);
         let local_y = symbols.create_symbol("y", SymbolKind::Variable);
 
-        // 当前作用域查找：应该找到 local_x
+        // current-scope lookup: should find local_x
         assert_eq!(symbols.lookup_current_scope("x"), Some(local_x));
         assert_eq!(symbols.lookup_current_scope("y"), Some(local_y));
-        // 验证当前作用域查找不会返回 global_x
+        // verify that current-scope lookup does not return global_x
         assert_ne!(symbols.lookup_current_scope("x"), Some(global_x));
 
-        // 完整查找（包括祖先）：应该优先返回 local_x
+        // full lookup (including ancestors): should find local_x first
         assert_eq!(symbols.lookup("x"), Some(local_x));
         assert_ne!(global_x, local_x);
 
-        // 离开作用域
+        // leave scope
         let popped = symbols.pop_scope().unwrap();
-        assert_eq!(popped.len(), 2); // local_x 和 local_y
+        assert_eq!(popped.len(), 2); // local_x and local_y
 
-        // 现在查找 x 应该回到全局
+        // now looking up x should find the global one
         assert_eq!(symbols.lookup("x"), Some(global_x));
         assert_eq!(symbols.lookup("y"), None);
     }
@@ -551,11 +554,11 @@ mod tests {
 
         let x = symbols.create_symbol("old_name", SymbolKind::Variable);
 
-        // 重命名成功
+        // rename succeeds
         assert!(symbols.rename(x, "new_name"));
         assert_eq!(symbols.get_name(x), "new_name");
 
-        // 重命名失败（名称已被占用）
+        // rename fails (name already taken)
         symbols.create_symbol("taken", SymbolKind::Variable);
         assert!(!symbols.rename(x, "taken"));
     }
@@ -582,43 +585,43 @@ mod tests {
         let mut strings = StringPool::new();
         let mut symbols = SymbolPool::new(&mut strings);
 
-        // 全局作用域
+        // global scope
         let global_a = symbols.create_symbol("a", SymbolKind::Variable);
 
-        // 作用域1
+        // scope 1
         symbols.push_scope();
         let scope1_b = symbols.create_symbol("b", SymbolKind::Variable);
 
-        // 作用域2
+        // scope 2
         symbols.push_scope();
         let scope2_c = symbols.create_symbol("c", SymbolKind::Variable);
 
         assert_eq!(symbols.scope_depth(), 3);
 
-        // 从最内层查找：应该找到所有符号
+        // from innermost: should find all symbols
         assert_eq!(symbols.lookup("c"), Some(scope2_c));
         assert_eq!(symbols.lookup("b"), Some(scope1_b));
         assert_eq!(symbols.lookup("a"), Some(global_a));
 
-        // 离开作用域2
+        // leave scope 2
         let popped = symbols.pop_scope().unwrap();
-        assert_eq!(popped.len(), 1); // 只有 c
+        assert_eq!(popped.len(), 1); // only c
 
         assert_eq!(symbols.scope_depth(), 2);
 
-        // c 应该不可见了
+        // c should no longer be visible
         assert_eq!(symbols.lookup("c"), None);
-        // b 和 a 仍然可见
+        // b and a are still visible
         assert_eq!(symbols.lookup("b"), Some(scope1_b));
         assert_eq!(symbols.lookup("a"), Some(global_a));
 
-        // 离开作用域1
+        // leave scope 1
         let popped2 = symbols.pop_scope().unwrap();
-        assert_eq!(popped2.len(), 1); // 只有 b
+        assert_eq!(popped2.len(), 1); // only b
 
         assert_eq!(symbols.scope_depth(), 1);
 
-        // b 和 c 都不可见，只有 a
+        // b and c are both invisible, only a remains
         assert_eq!(symbols.lookup("b"), None);
         assert_eq!(symbols.lookup("c"), None);
         assert_eq!(symbols.lookup("a"), Some(global_a));
@@ -626,10 +629,10 @@ mod tests {
 }
 
 // ============================================================================
-// 辅助宏（可选）
+// Helper macros (optional)
 // ============================================================================
 
-/// 创建符号的便捷宏（用于快速原型）
+/// Convenience macro for creating symbols (for fast prototyping)
 #[macro_export]
 macro_rules! sym {
     ($pool:expr, $name:literal) => {
@@ -640,6 +643,6 @@ macro_rules! sym {
     };
 }
 
-// 使用示例：
+// Usage examples:
 // let x = sym!(symbols, "x");
 // let y = sym!(symbols, "y", SymbolKind::Variable);

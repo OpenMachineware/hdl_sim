@@ -1,12 +1,13 @@
-//! 宏高级边界测试：空体/无参/嵌套括号/递归保护/重定义
-//! 对应 SV-2017 22.5 节
+//! Advanced macro edge tests: empty body / no-param /
+//! nested parens / recursion guard / redefinition
+//! Corresponds to SV-2017 section 22.5
 
 mod common;
 use common::*;
 use hdlsim::lex::error::LexErrorKind;
 
 // ============================================================================
-// 空宏体
+// Empty macro body
 // ============================================================================
 
 #[test]
@@ -45,7 +46,7 @@ wire `EMPTY a `EMPTY;
 }
 
 // ============================================================================
-// 无参宏：调用时带不带括号
+// No-param macro: called with or without parentheses
 // ============================================================================
 
 #[test]
@@ -67,12 +68,13 @@ wire [`SIMPLE()-1:0] a;
 ";
     let t = lex_simple(src);
     t.assert_no_errors();
-    // SIMPLE 没有参数，空括号也应视为无参调用，展开为 1
+    // SIMPLE has no params; empty parens treated as no-param
+    // call and expands to 1
     t.assert_last_is_eof();
 }
 
 // ============================================================================
-// 带参宏：嵌套括号
+// Param macros: nested parentheses
 // ============================================================================
 
 #[test]
@@ -111,12 +113,12 @@ wire b;
 }
 
 // ============================================================================
-// 递归宏定义检测（MacroRecursiveDef）
+// Recursive macro detection (MacroRecursiveDef)
 // ============================================================================
 
 #[test]
 fn test_direct_recursive_macro_detected_on_define() {
-    // `define RECUR `RECUR → 定义阶段就检测到自递归
+    // `define RECUR `RECUR → self-recursion detected at define time
     let src = "
 `define RECUR `RECUR
 wire a;
@@ -125,13 +127,14 @@ wire a;
     t.assert_has_error_kind(&LexErrorKind::MacroRecursiveDef {
         name: "RECUR".to_string(),
     });
-    // RECUR 仍然会被定义，但不展开递归
+    // RECUR is still defined, but will not be expanded recursively
     t.assert_last_is_eof();
 }
 
 #[test]
 fn test_indirect_recursive_macro_detected_on_define() {
-    // A 引用 B，B 引用 A → 各自定义时未必检测到递归，但都应能正常展开
+    // A references B, B references A → recursion may not be caught
+    // at define time, but both should expand normally
     let src = "
 `define A `B
 `define B 42
@@ -144,15 +147,16 @@ wire [`A:0] x;
 
 #[test]
 fn test_direct_recursive_macro_expands_once() {
-    // 自递归宏展开一次后，展开文本中的 `RECUR 被 lexer 当作普通 token，
-    // 不会再次触发预处理展开
+    // Self-recursive macro: after one expansion, `RECUR in the
+    // expanded text is treated as a normal token by the lexer;
+    // no further preprocessor expansion occurs
     let src = "
 `define RECUR `RECUR
 `RECUR
 wire a;
 ";
     let t = lex_simple(src);
-    // MacroRecursiveDef 在定义时已检测
+    // MacroRecursiveDef already detected at define time
     t.assert_has_error_kind(&LexErrorKind::MacroRecursiveDef {
         name: "RECUR".to_string(),
     });
@@ -161,7 +165,8 @@ wire a;
 
 #[test]
 fn test_macro_expansion_depth_guarded() {
-    // 多次调用同一宏不会触发溢出（每次展开后栈正确弹出）
+    // Multiple calls to the same macro won't trigger overflow
+    // (stack is properly popped after each expansion)
     let repeated = "`A ".repeat(10);
     let src = format!("`define A 1\n{}\nwire x;\n", repeated);
     let t = lex_simple(&src);
@@ -170,7 +175,7 @@ fn test_macro_expansion_depth_guarded() {
 }
 
 // ============================================================================
-// 宏重定义
+// Macro redefinition
 // ============================================================================
 
 #[test]
@@ -202,7 +207,7 @@ wire a;
 }
 
 // ============================================================================
-// `define 在非活跃分支中
+// `define inside an inactive branch
 // ============================================================================
 
 #[test]
@@ -215,7 +220,7 @@ fn test_define_inside_inactive_ifdef_not_defined() {
 wire a;
 ";
     let t = lex_simple(src);
-    // Y 没有被定义，`Y 作为未定义宏产生了错误
+    // Y was not defined, `Y as undefined macro produced an error
     t.assert_has_error_kind(&LexErrorKind::UndefinedMacro {
         name: "Y".to_string(),
     });
@@ -223,7 +228,7 @@ wire a;
 }
 
 // ============================================================================
-// `undef 未定义宏
+// `undef an undefined macro
 // ============================================================================
 
 #[test]
@@ -238,7 +243,7 @@ wire a;
 }
 
 // ============================================================================
-// 宏定义带注释
+// Macro definition with comment
 // ============================================================================
 
 #[test]
@@ -253,7 +258,7 @@ wire [`A-1:0] a;
 }
 
 // ============================================================================
-// 未定义宏
+// Undefined macro
 // ============================================================================
 
 #[test]

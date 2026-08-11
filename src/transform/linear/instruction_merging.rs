@@ -1,4 +1,4 @@
-//! 指令合并
+//! Instruction merging
 
 use crate::mir::MIRModule;
 use crate::mir::inst::*;

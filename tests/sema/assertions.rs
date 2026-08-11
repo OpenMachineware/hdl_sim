@@ -1,6 +1,8 @@
-//! 立即断言：assert / assume / cover
+//! Immediate assertions: assert / assume / cover
 //!
-//! SystemVerilog 立即断言在过程块中使用，sema 应解析并做条件表达式类型检查。
+//! SystemVerilog immediate assertions are used inside procedural blocks;
+//! sema should parse them and perform conditional expression type
+//! checking.
 
 use hdlsim::driver::sema_check;
 
@@ -94,7 +96,7 @@ fn test_immediate_assert_complex_cond() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_immediate_assert_undeclared_cond() {

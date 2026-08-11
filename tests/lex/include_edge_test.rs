@@ -32,14 +32,15 @@ fn test_nested_include_3levels() {
             tokens.assert_no_errors();
             tokens.assert_last_is_eof();
 
-            // 验证所有 token 都有有效的 span 且来自不同文件
+            // verify all tokens have valid spans from different files
             let file_ids: std::collections::HashSet<_> = tokens
                 .tokens
                 .iter()
                 .filter_map(|t| t.as_ref().ok())
                 .map(|t| t.span.file)
                 .collect();
-            // 至少应该有 4 个不同的 file_id（main + level1 + level2 + level3）
+            // expect at least 4 distinct file_ids
+            // (main + level1 + level2 + level3)
             assert!(
                 file_ids.len() >= 4,
                 "Expected at least 4 different files, got {}",
@@ -64,7 +65,7 @@ endmodule
         tokens.assert_no_errors();
         tokens.assert_last_is_eof();
 
-        // 验证宏展开后产出了预期的 token 种类
+        // verify that expected token kinds appear after macro expansion
         let has_module = tokens.tokens.iter().any(|t| matches!(t, Ok(t) if t.kind == hdlsim::lex::token::TokenKind::KwModule));
         let has_reg = tokens.tokens.iter().any(|t| matches!(t, Ok(t) if t.kind == hdlsim::lex::token::TokenKind::KwReg));
         let has_endmodule = tokens.tokens.iter().any(|t| matches!(t, Ok(t) if t.kind == hdlsim::lex::token::TokenKind::KwEndmodule));
@@ -89,7 +90,7 @@ x = 1;"#;
         src,
         &[("../shared/defs.sv", defs_content)],
         |lt, path_to_id| {
-            // resolver 直接用原始路径匹配（注册时就用同样的 key）
+            // resolver matches by raw path (registered with the same key)
             let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
             tokens.assert_no_errors();
             tokens.assert_last_is_eof();
@@ -109,7 +110,7 @@ y = 2;
     with_lexer(src, &[("sub.sv", "z = 3;")], |lt, path_to_id| {
         let tokens = Tokens::collect(lt, |p| path_to_id.get(p).copied());
 
-        // 用 Debug，不碰 Display
+        // use Debug, don't touch Display
         for e in &tokens.errors {
             eprintln!("{:?}", e);
         }

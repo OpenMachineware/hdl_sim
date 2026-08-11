@@ -1,18 +1,20 @@
-//! 性能计时
+//! Performance timing
 //!
-//! 按阶段记录耗时，用于评估优化收益。通过 `--timing` 命令行参数开启。
+//! Records elapsed time per phase, for evaluating optimization impact.
+//! Enabled via `--timing` command-line flag.
 //!
-//! # 使用方式
+//! # Usage
 //! ```ignore
 //! timing::init();
 //! {
 //!     let _t = timing::span("compile");
-//!     // ... 执行被计时的代码 ...
+//!     // ... code being timed ...
 //! }
-//! timing::report();  // 打印报告并重置
+//! timing::report();  // print report and reset
 //! ```
 //!
-//! 当 `init()` 未被调用时，`span()` 返回零开销 SpanGuard（不调用 Instant::now()）。
+//! When `init()` has not been called, `span()` returns a zero-overhead
+//! SpanGuard (no `Instant::now()` call).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -21,7 +23,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 // ============================================================
-// 全局状态
+// Global state
 // ============================================================
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -29,18 +31,20 @@ static RECORDS: Mutex<BTreeMap<&'static str, Duration>> =
     Mutex::new(BTreeMap::new());
 
 // ============================================================
-// 公开 API
+// Public API
 // ============================================================
 
-/// 开启计时。
+/// Enable timing.
 pub fn init() {
     ENABLED.store(true, Ordering::Release);
 }
 
-/// 创建一个计时段。
+/// Create a timing span.
 ///
-/// 计时未开启时，返回零开销 SpanGuard（不调用 Instant::now()）。
-/// 计时开启时，SpanGuard 在 drop 时自动记录从创建到 drop 的耗时。
+/// When timing is disabled, returns a zero-overhead SpanGuard
+/// (no `Instant::now()` call).
+/// When timing is enabled, the SpanGuard auto-records the elapsed
+/// time from creation to drop.
 #[inline]
 pub fn span(label: &'static str) -> SpanGuard {
     if ENABLED.load(Ordering::Relaxed) {
@@ -50,10 +54,11 @@ pub fn span(label: &'static str) -> SpanGuard {
     }
 }
 
-/// 计时段 RAII guard。
+/// Timing span RAII guard.
 ///
-/// 当计时开启时，drop 自动将耗时累加到对应 label。
-/// 当计时未开启时，drop 是 no-op。
+/// When timing is enabled, drop automatically accumulates the
+/// elapsed time under the corresponding label.
+/// When timing is disabled, drop is a no-op.
 pub struct SpanGuard {
     label: Option<&'static str>,
     start: Option<Instant>,
@@ -71,7 +76,7 @@ impl Drop for SpanGuard {
     }
 }
 
-/// 打印计时报告并重置。
+/// Print the timing report and reset.
 pub fn report() {
     ENABLED.store(false, Ordering::Release);
 
@@ -109,7 +114,7 @@ pub fn report() {
 }
 
 // ============================================================
-// 测试
+// Tests
 // ============================================================
 
 #[cfg(test)]
@@ -119,12 +124,12 @@ mod tests {
 
     #[test]
     fn test_disabled_no_call() {
-        // 未 init 时，span 不应记录任何内容
+        // when not initialized, span should record nothing
         {
             let _t = span("disabled_test");
             thread::sleep(Duration::from_micros(100));
         }
-        // report 不应 panic
+        // report should not panic
         report();
     }
 

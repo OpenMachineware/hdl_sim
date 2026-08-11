@@ -1,4 +1,4 @@
-//! Copy 传播（MIR 层）
+//! Copy propagation (MIR level)
 
 use crate::mir::MIRModule;
 use crate::mir::inst::*;
@@ -23,7 +23,7 @@ fn propagate_function(func: &mut MIRFunction) -> usize {
     let mut propagated = 0;
     let mut copy_map: FxHashMap<ValueId, ValueId> = FxHashMap::default();
 
-    // 收集 Copy 指令
+    // Collect the Copy instructions
     for block in &func.blocks {
         for inst in &block.insts {
             if let MIRInst::Copy { dest, src } = inst {
@@ -32,7 +32,7 @@ fn propagate_function(func: &mut MIRFunction) -> usize {
         }
     }
 
-    // 传播
+    // Propagate
     for block in &mut func.blocks {
         for inst in &mut block.insts {
             if matches!(inst, MIRInst::Copy { .. }) {

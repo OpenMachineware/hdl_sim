@@ -1,4 +1,5 @@
-//! 图级复制传播：如果所有数据输入相同，用该源替换节点。
+//! Graph-level copy propagation: if all data inputs are identical,
+//! replace the node with that source.
 
 use super::{GraphPass, GraphPassContext, GraphPassResult, redirect_uses};
 use crate::hir::node::{IRKind, NodeId};

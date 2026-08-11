@@ -1,44 +1,44 @@
-//! SystemVerilog Token 定义（完整标准）
+//! SystemVerilog Token definitions (complete standard)
 
 use crate::base::{Span, StringId, SymbolId};
 
 // ============================================================================
-// TokenKind — 所有 token 类型
+// TokenKind — all token types
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // ========================================================================
-    // 标识符和字面量
+    // Identifiers and literals
     // ========================================================================
-    /// 普通标识符 (e.g., `my_signal`)
+    /// Ordinary identifier (e.g., `my_signal`)
     Identifier(SymbolId),
-    /// 转义标识符 (e.g., `\my signal `)
+    /// Escaped identifier (e.g., `\my signal `)
     EscapedIdentifier(SymbolId),
-    /// 系统任务/函数名 (e.g., `$display`, `$time`)
+    /// System task/function name (e.g., `$display`, `$time`)
     SystemName(SymbolId),
 
-    /// 整数字面量 (e.g., `42`, `'h1A`, `8'b1010_1010`)
+    /// Integer literal (e.g., `42`, `'h1A`, `8'b1010_1010`)
     IntegerLiteral(IntegerValue),
-    /// 实数字面量 (e.g., `3.14`, `1.2e-5`)
+    /// Real literal (e.g., `3.14`, `1.2e-5`)
     RealLiteral(f64),
-    /// 字符串字面量 (e.g., `"hello"`)
+    /// String literal (e.g., `"hello"`)
     StringLiteral(StringId),
-    /// 未闭合字符串 (错误)
+    /// Unclosed string (error)
     UnclosedString(StringId),
-    /// 时间字面量 (e.g., `10ns`, `1.2us`)
+    /// Time literal (e.g., `10ns`, `1.2us`)
     TimeLiteral(TimeValue),
 
-    /// 空白字符 (通常跳过)
+    /// Whitespace (usually skipped)
     Whitespace,
-    /// 注释
+    /// Comment
     Comment(StringId),
 
     // ========================================================================
-    // 关键字 (全部 100+ 个)
+    // Keywords (all 100+)
     // ========================================================================
 
-    // ----- 模块/设计关键字 -----
+    // ----- Module/design keywords -----
     KwModule,
     KwEndmodule,
     KwMacromodule,
@@ -55,7 +55,7 @@ pub enum TokenKind {
     KwCell,
     KwBind, // bind
 
-    // ----- 数据类型关键字 -----
+    // ----- Data type keywords -----
     KwBit,
     KwLogic,
     KwReg,
@@ -76,7 +76,7 @@ pub enum TokenKind {
     KwMailbox,
     KwSemaphore,
 
-    // ----- 结构化关键字 -----
+    // ----- Structured keywords -----
     KwStruct,
     KwUnion,
     KwEnum,
@@ -89,7 +89,7 @@ pub enum TokenKind {
     KwTagged,
     KwGenvar,
 
-    // ----- 过程块关键字 -----
+    // ----- Procedural block keywords -----
     KwAlways,
     KwAlwaysComb,
     KwAlwaysLatch,
@@ -132,7 +132,7 @@ pub enum TokenKind {
     KwDeassign,
     KwAssign,
 
-    // ----- OOP 关键字 -----
+    // ----- OOP keywords -----
     KwClass,
     KwEndclass,
     KwExtends,
@@ -162,7 +162,7 @@ pub enum TokenKind {
     KwPreRandomize,
     KwOn,
 
-    // ----- 模块/端口关键字 -----
+    // ----- Module/port keywords -----
     KwInput,
     KwOutput,
     KwInout,
@@ -175,7 +175,7 @@ pub enum TokenKind {
     KwParameter,
     KwLocalparam,
 
-    // ----- 函数/任务关键字 -----
+    // ----- Function/task keywords -----
     KwFunction,
     KwEndfunction,
     KwTask,
@@ -184,7 +184,7 @@ pub enum TokenKind {
     KwPure,
     KwExtern,
 
-    // ----- 断言关键字 -----
+    // ----- Assertion keywords -----
     KwAssert,
     KwAssume,
     KwCover,
@@ -198,7 +198,7 @@ pub enum TokenKind {
     KwProperty,
     KwEndproperty,
 
-    // ----- 覆盖率关键字 -----
+    // ----- Coverage keywords -----
     KwCovergroup,
     KwEndgroup,
     KwCoverpoint,
@@ -209,7 +209,7 @@ pub enum TokenKind {
     KwWith,
     KwSample,
 
-    // ----- 其他关键字 -----
+    // ----- Other keywords -----
     KwSpecify,
     KwEndspecify,
     KwPulldown,
@@ -235,7 +235,7 @@ pub enum TokenKind {
     KwSet,
     KwTypeOption,
 
-    // ----- 外部/DPI 关键字 -----
+    // ----- External/DPI keywords -----
     KwDpi,
     KwC,
     KwCpp,
@@ -245,10 +245,10 @@ pub enum TokenKind {
     KwContext,
 
     // ========================================================================
-    // 运算符 (全部)
+    // Operators (all)
     // ========================================================================
 
-    // ----- 赋值运算符 -----
+    // ----- Assignment operators -----
     OpAssign,            // =
     OpPlusAssign,        // +=
     OpMinusAssign,       // -=
@@ -263,7 +263,7 @@ pub enum TokenKind {
     OpArithLshiftAssign, // <<<=
     OpArithRshiftAssign, // >>>=
 
-    // ----- 关系运算符 -----
+    // ----- Relational operators -----
     OpEq,              // ==
     OpNeq,             // !=  !~
     OpWildcardEq,      // ==?
@@ -274,32 +274,32 @@ pub enum TokenKind {
     OpGe,              // >=
     OpCaseEq,          // ===
     OpCaseNeq,         // !==
-    OpWildcardCaseEq,  // ==?=   (SV 特有的)
-    OpWildcardCaseNeq, // !=?=   (SV 特有的)
+    OpWildcardCaseEq,  // ==?=   (SV-specific)
+    OpWildcardCaseNeq, // !=?=   (SV-specific)
 
-    // ----- 逻辑运算符 -----
+    // ----- Logical operators -----
     OpLogicalAnd, // &&
     OpLogicalOr,  // ||
     OpLogicalNot, // !
     OpImpl,       // ->    (implication)
     OpEquiv,      // <->   (equivalence)
 
-    // ----- 位运算符 -----
+    // ----- Bitwise operators -----
     OpBitAnd,  // &
     OpBitOr,   // |
     OpBitXor,  // ^
-    OpBitXnor, // ^~ 或 ~^
+    OpBitXnor, // ^~ or ~^
     OpBitNot,  // ~
     OpBitNand, // ~&
     OpBitNor,  // ~|
 
-    // ----- 移位运算符 -----
+    // ----- Shift operators -----
     OpLshift,      // <<
     OpRshift,      // >>
     OpArithLshift, // <<<
     OpArithRshift, // >>>
 
-    // ----- 算数运算符 -----
+    // ----- Arithmetic operators -----
     OpPlus,    // +
     OpMinus,   // -
     OpStar,    // *
@@ -307,7 +307,7 @@ pub enum TokenKind {
     OpPercent, // %
     OpPower,   // **
 
-    // ----- 其它运算符 -----
+    // ----- Other operators -----
     OpConcatenate, // {}
     OpReplicate,   // { }
     OpCast,        // '
@@ -316,19 +316,19 @@ pub enum TokenKind {
     OpConditional, // ?:
     OpDelay,       // ##
 
-    // ----- 增量运算符 -----
+    // ----- Increment operators -----
     OpIncrement,  // ++
     OpDecrement,  // --
     OpPlusPlus,   // ++
     OpMinusMinus, // --
 
-    // ----- 成员运算符 -----
+    // ----- Member operators -----
     OpDot,        // .
     OpArrow,      // ->   (for class pointers)
     OpColonColon, // ::   (scope resolution)
 
     // ========================================================================
-    // 分隔符 / 标点符号
+    // Separators / punctuation
     // ========================================================================
     Semicolon,   // ;
     Comma,       // ,
@@ -350,7 +350,7 @@ pub enum TokenKind {
     DoubleQuote, // "   (string)
 
     // ========================================================================
-    // 预处理指令 (特殊 token)
+    // Preprocessor directives (special tokens)
     // ========================================================================
     PreprocessorDefine,             // `define
     PreprocessorUndef,              // `undef
@@ -372,37 +372,37 @@ pub enum TokenKind {
     PreprocessorNounconnectedDrive, // `nounconnected_drive
     PreprocessorPragma,             // `pragma
 
-    // 宏调用 (e.g., `WIDTH)
+    // Macro call (e.g., `WIDTH)
     MacroCall(SymbolId),
 
     // ========================================================================
-    // 特殊 token
+    // Special tokens
     // ========================================================================
-    /// 文件结束
+    /// End of file
     Eof,
-    /// 错误 token (无法识别的字符)
+    /// Error token (unrecognized character)
     Error,
 }
 
 // ============================================================================
-// 字面量值类型
+// Literal value types
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IntegerValue {
-    pub width: Option<u64>, // None 表示未指定位宽
+    pub width: Option<u64>, // None means no explicit width
     pub signed: bool,
     pub base: IntegerBase,
-    pub digits: String, // 原始数字字符串，已去除下划线，? 保留
+    pub digits: String, // raw digit string, underscores removed, ? kept
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntegerBase {
     Binary,  // 'b
     Octal,   // 'o
-    Decimal, // 'd (默认)
+    Decimal, // 'd (default)
     Hex,     // 'h
-    Unbased, // 无前缀
+    Unbased, // no prefix
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -423,7 +423,7 @@ pub enum TimeUnit {
 }
 
 // ============================================================================
-// Token — 带位置信息的 Token
+// Token — a token with position information
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -442,7 +442,7 @@ pub enum Trivia {
 }
 
 // ============================================================================
-// Token 辅助方法
+// Token helper methods
 // ============================================================================
 
 impl Token {

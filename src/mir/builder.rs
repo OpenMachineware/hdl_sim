@@ -1,9 +1,9 @@
 // src/mir/builder.rs
 
-//! HIR → MIR 降级
+//! HIR → MIR lowering
 //!
-//! 将 CFG + SSA 转换为 MIR 的扁平三地址码。
-//! 每个 Process 对应一个 MIRFunction。
+//! Converts a CFG + SSA into MIR's flat three-address code.
+//! Each Process corresponds to one MIRFunction.
 
 use crate::base::{FourStateValue, SymbolId, TypeId};
 use crate::hir::{
@@ -17,17 +17,17 @@ use rustc_hash::FxHashMap;
 use std::marker::PhantomData;
 
 // ============================================================================
-// 降级构建器
+// Lowering builder
 // ============================================================================
 
 pub struct MIRBuilder<'a> {
-    /// 当前正在构建的 MIR 函数
+    /// The MIR function currently being built
     current_func: MIRFunction,
-    /// HIR node -> MIR ValueId 映射
+    /// HIR node -> MIR ValueId mapping
     value_map: FxHashMap<NodeId, ValueId>,
-    /// CFG block -> MIR block 映射
+    /// CFG block -> MIR block mapping
     block_map: FxHashMap<BlockId, BlockId>,
-    /// 累积的 phi 信息
+    /// Accumulated phi info
     pending_phis: Vec<(NodeId, BlockId)>,
     _phantom: PhantomData<&'a ()>,
 }
@@ -44,10 +44,10 @@ impl<'a> MIRBuilder<'a> {
     }
 
     // ========================================================================
-    // 公共接口
+    // Public interface
     // ========================================================================
 
-    /// 将一个 Process 的 CFG 降级为 MIRFunction
+    /// Lower the CFG of a Process into a MIRFunction
     pub fn build_from_cfg(
         &mut self,
         pool: &OptPool<'a>,
@@ -55,7 +55,7 @@ impl<'a> MIRBuilder<'a> {
         ssa_info: Option<&SSAInfo>,
         proc_name: SymbolId,
     ) -> MIRFunction {
-        // 初始化当前函数
+        // Initialize the current function
         self.current_func = MIRFunction::new(proc_name);
         self.value_map.clear();
         self.block_map.clear();
@@ -63,24 +63,25 @@ impl<'a> MIRBuilder<'a> {
 
         let entry = cfg_info.entry_block;
 
-        // 第一遍：为所有 HIR 块预分配 MIR 块
+        // First pass: pre-allocate MIR blocks for all HIR blocks
         for bb in &cfg_info.blocks {
             let mir_id = self.current_func.alloc_block();
             self.block_map.insert(bb.id, mir_id);
         }
 
-        // 确保入口块存在
+        // Ensure the entry block exists
         if !self.block_map.contains_key(&entry) {
             let mir_id = self.current_func.alloc_block();
             self.block_map.insert(entry, mir_id);
         }
         self.current_func.entry = self.block_map[&entry];
 
-        // 第二遍：构建每个块的内容 + 终止符
+        // Second pass: build each block's contents + terminator
         for bb in &cfg_info.blocks {
             let mir_id = self.block_map[&bb.id];
             let mut insts = self.build_block(pool, bb.id, &bb.nodes, ssa_info);
-            // 从 CFG 读取终止符，生成对应的 MIR 控制流指令
+            // Read the terminator from the CFG and emit the
+            // corresponding MIR control-flow instruction
             if let Some(ref term) = bb.terminator {
                 self.emit_terminator(pool, term, &mut insts);
             }
@@ -88,10 +89,10 @@ impl<'a> MIRBuilder<'a> {
             block.insts = insts;
         }
 
-        // 传播 preds/succs
+        // Propagate preds/succs
         self.propagate_cf_edges();
 
-        // 解析 Phi 节点
+        // Resolve Phi nodes
         if let Some(ssa) = ssa_info {
             self.resolve_all_phis(pool, ssa);
         }
@@ -100,7 +101,7 @@ impl<'a> MIRBuilder<'a> {
     }
 
     // ========================================================================
-    // 块构建
+    // Block building
     // ========================================================================
 
     fn build_block(
@@ -112,7 +113,7 @@ impl<'a> MIRBuilder<'a> {
     ) -> Vec<MIRInst> {
         let mut insts: Vec<MIRInst> = Vec::new();
 
-        // 第一步：收集 HIRPhi 节点（它们在块头出现）
+        // Step 1: collect HIRPhi nodes (they appear at the block head)
         let mut phi_nodes: Vec<NodeId> = Vec::new();
         for &node in nodes {
             if pool.is_dead(node) {
@@ -123,7 +124,7 @@ impl<'a> MIRBuilder<'a> {
             }
         }
 
-        // 为 phi 节点预分配值槽
+        // Pre-allocate value slots for phi nodes
         for &phi in &phi_nodes {
             let _ty = match pool.kind(phi) {
                 IRKind::HIRPhi { ty } => *ty,
@@ -131,34 +132,36 @@ impl<'a> MIRBuilder<'a> {
             };
             let vid = self.current_func.alloc_value();
             self.value_map.insert(phi, vid);
-            // 记录到 pending_phis，后续 resolve_all_phis 阶段处理
+            // Record into pending_phis, handled later in resolve_all_phis
             let mir_id = self.block_map[&hir_block];
             self.pending_phis.push((phi, mir_id));
         }
 
-        // 第二步：构建普通节点
+        // Step 2: build ordinary nodes
         for &node in nodes {
             if pool.is_dead(node) {
                 continue;
             }
             if matches!(pool.kind(node), IRKind::HIRPhi { .. }) {
-                continue; // phi 已在上面处理
+                continue; // phi already handled above
             }
             self.build_node(pool, node, &mut insts);
         }
 
-        // 第三步：构建终止符（从 block_nodes / terminator 推断）
-        // 终止符由以下节点自动处理：If, Case, Loop, Fork, Join, Wait, Event, Delay
-        // 如果最后一个节点没有生成终止符，检查是否需要默认终止符
+        // Step 3: build the terminator (inferred from block_nodes / terminator)
+        // The terminator is handled automatically by the following nodes:
+        // If, Case, Loop, Fork, Join, Wait, Event, Delay
+        // If the last node did not produce a terminator, check whether a
+        // default terminator is needed.
 
         insts
     }
 
     // ========================================================================
-    // 终止符转换
+    // Terminator conversion
     // ========================================================================
 
-    /// 将 HIR CFG 的 Terminator 转换为 MIR 控制流指令
+    /// Convert a HIR CFG Terminator into a MIR control-flow instruction
     fn emit_terminator(
         &mut self,
         pool: &OptPool<'a>,
@@ -280,7 +283,8 @@ impl<'a> MIRBuilder<'a> {
         }
     }
 
-    /// 解析控制信号节点（EventControl / Delay / Wait）的表达式值
+    /// Resolve the expression value of a control-signal node
+    /// (EventControl / Delay / Wait)
     fn resolve_control_signal(
         &mut self,
         pool: &OptPool<'a>,
@@ -290,7 +294,7 @@ impl<'a> MIRBuilder<'a> {
         let kind = pool.kind(node);
         match kind {
             IRKind::EventControl { .. } | IRKind::SeqDelay | IRKind::Wait => {
-                // 这些节点在 data_in 中持有实际的表达式操作数
+                // These nodes hold the actual expression operand in data_in
                 let data = pool.data_in(node).to_vec();
                 if let Some(&op) = data.first() {
                     self.get_or_create_value(pool, op, insts)
@@ -305,14 +309,14 @@ impl<'a> MIRBuilder<'a> {
                 }
             }
             _ => {
-                // 直接作为普通值节点处理
+                // Handle directly as an ordinary value node
                 self.get_or_create_value(pool, node, insts)
             }
         }
     }
 
     // ========================================================================
-    // 单节点构建
+    // Single-node building
     // ========================================================================
 
     fn build_node(
@@ -351,7 +355,8 @@ impl<'a> MIRBuilder<'a> {
             IRKind::SystemCall { name, ty } => {
                 self.build_system_call(pool, node, name, ty, insts)
             }
-            // 以下控制流节点由 CFG Terminator 统一处理，不在块节点列表中
+            // The control-flow nodes below are handled uniformly by the
+            // CFG Terminator and are not in the block node list
             IRKind::If
             | IRKind::Case { .. }
             | IRKind::Fork
@@ -362,7 +367,7 @@ impl<'a> MIRBuilder<'a> {
             IRKind::Block => {
                 insts.push(MIRInst::Block);
             }
-            // 跳过的节点类型
+            // Skipped node kinds
             IRKind::HIRPhi { .. }
             | IRKind::WaitFork
             | IRKind::WaitOrder
@@ -373,17 +378,18 @@ impl<'a> MIRBuilder<'a> {
             | IRKind::DistItem
             | IRKind::ContinuousAssign
             | IRKind::Process { .. } => {
-                // 这些节点由块结构或终止符隐式处理
+                // These nodes are handled implicitly by the block
+                // structure or the terminator
             }
             _ => {
-                // 未知节点类型，忽略
+                // Unknown node kind; ignore
                 eprintln!("[MIRBuilder] unknown node kind: {:?}", kind);
             }
         }
     }
 
     // ========================================================================
-    // 表达式构建
+    // Expression building
     // ========================================================================
 
     fn build_assign(
@@ -401,12 +407,12 @@ impl<'a> MIRBuilder<'a> {
 
         let rhs_val = self.get_or_create_value(pool, rhs, insts);
 
-        // 检查左侧是否为 Ref（信号赋值）
+        // Check whether the left side is a Ref (signal assignment)
         if let IRKind::Ref { symbol, .. } = pool.kind(lhs) {
             let sym = *symbol;
-            // 信号存储
+            // Signal store
             insts.push(MIRInst::Store { dest: rhs_val, symbol: sym });
-            // 同时 Load 使后续引用可见
+            // Also Load so later references are visible
             let dest = self.current_func.alloc_value();
             insts.push(MIRInst::Load {
                 dest,
@@ -415,7 +421,7 @@ impl<'a> MIRBuilder<'a> {
             });
             self.value_map.insert(lhs, dest);
         } else {
-            // 非信号目标（SSA 临时）：直接 Copy
+            // Non-signal target (SSA temp): direct Copy
             let dest = self.current_func.alloc_value();
             insts.push(MIRInst::Copy { dest, src: rhs_val });
             self.value_map.insert(lhs, dest);
@@ -465,7 +471,7 @@ impl<'a> MIRBuilder<'a> {
         if let Some(mir_op) = map_unary_op(op) {
             insts.push(MIRInst::UnaryOp { dest, op: mir_op, src: src_val, ty });
         } else {
-            // 不支持的一元运算：用 Copy 代替
+            // Unsupported unary operation: use Copy instead
             insts.push(MIRInst::Copy { dest, src: src_val });
         }
         self.value_map.insert(node, dest);
@@ -495,7 +501,8 @@ impl<'a> MIRBuilder<'a> {
             _ => return,
         };
 
-        // 如果已经映射（例如 Assign 的 LHS 已经创建了 Load），直接返回
+        // If already mapped (e.g. the LHS of an Assign already created a
+        // Load), return directly
         if self.value_map.contains_key(&node) {
             return;
         }
@@ -514,7 +521,7 @@ impl<'a> MIRBuilder<'a> {
         insts: &mut Vec<MIRInst>,
     ) {
         let data = pool.data_in(node).to_vec();
-        // Conditional 的 data_in: [cond, true_val, false_val]
+        // Conditional data_in: [cond, true_val, false_val]
         let cond = self.get_or_create_value(
             pool,
             data.get(0).copied().unwrap_or(NodeId::INVALID),
@@ -549,7 +556,7 @@ impl<'a> MIRBuilder<'a> {
         insts: &mut Vec<MIRInst>,
     ) {
         let data = pool.data_in(node).to_vec();
-        // 从 HIR 子节点类型中提取每个操作数的位宽
+        // Extract the bit width of each operand from the HIR child kinds
         let widths: Vec<u32> = data
             .iter()
             .map(|&child| match pool.kind(child) {
@@ -565,7 +572,7 @@ impl<'a> MIRBuilder<'a> {
                 | IRKind::Call { ty: cty, .. }
                 | IRKind::SystemCall { ty: cty, .. }
                 | IRKind::HIRPhi { ty: cty, .. } => (cty.0 & 0xFF) as u32,
-                _ => 64, // 未知节点默认 64 位
+                _ => 64, // unknown node defaults to 64 bits
             })
             .collect();
         let operands: Vec<ValueId> = data
@@ -669,11 +676,12 @@ impl<'a> MIRBuilder<'a> {
     }
 
     // ========================================================================
-    // 辅助方法
+    // Helper methods
     // ========================================================================
 
-    /// 获取或创建 HIR 节点对应的 MIR ValueId。
-    /// 如果该节点还没有映射，会生成对应的 MIR 指令。
+    /// Get or create the MIR ValueId for a HIR node.
+    /// If the node has not yet been mapped, generate the corresponding
+    /// MIR instruction.
     fn get_or_create_value(
         &mut self,
         pool: &OptPool<'a>,
@@ -681,7 +689,7 @@ impl<'a> MIRBuilder<'a> {
         insts: &mut Vec<MIRInst>,
     ) -> ValueId {
         if node == NodeId::INVALID {
-            // 返回一个零常量
+            // Return a zero constant
             let dest = self.current_func.alloc_value();
             insts.push(MIRInst::Const {
                 dest,
@@ -695,7 +703,7 @@ impl<'a> MIRBuilder<'a> {
             return existing;
         }
 
-        // 需要生成指令
+        // An instruction needs to be generated
         let kind = pool.kind(node).clone();
         match kind {
             IRKind::Const { value, ty } => {
@@ -727,16 +735,17 @@ impl<'a> MIRBuilder<'a> {
                 dest
             }
             _ => {
-                // 递归构建复合节点（Conditional, UnaryOp, Concatenate 等）
+                // Recursively build a compound node
+                // (Conditional, UnaryOp, Concatenate, etc.)
                 let mut tmp = Vec::new();
                 self.build_node(pool, node, &mut tmp);
-                // 将所有子指令推入 insts
+                // Push all child instructions into insts
                 insts.append(&mut tmp);
-                // 从 value_map 中获取 build_node 设置的 dest
+                // Fetch the dest set by build_node from value_map
                 if let Some(&d) = self.value_map.get(&node) {
                     d
                 } else {
-                    // fallback：不应该走到这里
+                    // fallback: should not reach here
                     let dest = self.current_func.alloc_value();
                     insts.push(MIRInst::Const {
                         dest,
@@ -750,7 +759,7 @@ impl<'a> MIRBuilder<'a> {
         }
     }
 
-    /// 推断节点的类型
+    /// Infer the type of a node
     fn infer_ty(&self, pool: &OptPool<'a>, node: NodeId) -> TypeId {
         match pool.kind(node) {
             IRKind::BinaryOp { ty, .. }
@@ -769,7 +778,7 @@ impl<'a> MIRBuilder<'a> {
         }
     }
 
-    /// 传播控制流边（preds/succs）
+    /// Propagate control-flow edges (preds/succs)
     fn propagate_cf_edges(&mut self) {
         let mut succs_map: FxHashMap<BlockId, Vec<BlockId>> =
             FxHashMap::default();
@@ -783,13 +792,13 @@ impl<'a> MIRBuilder<'a> {
             }
         }
 
-        // 写回 succs
+        // Write back succs
         for (block_id, succs) in &succs_map {
             let block = self.current_func.get_block_mut(*block_id);
             block.succs = succs.clone();
         }
 
-        // 从 succs 推导 preds
+        // Derive preds from succs
         let mut preds_map: FxHashMap<BlockId, Vec<BlockId>> =
             FxHashMap::default();
         for (block_id, succs) in &succs_map {
@@ -804,13 +813,13 @@ impl<'a> MIRBuilder<'a> {
         }
     }
 
-    /// 解析所有 Phi 节点
+    /// Resolve all Phi nodes
     fn resolve_all_phis(&mut self, pool: &OptPool<'a>, ssa_info: &SSAInfo) {
-        // 建立 SSAValueId -> SSAValue 索引
+        // Build a SSAValueId -> SSAValue index
         let value_by_id: FxHashMap<SSAValueId, &SSAValue> =
             ssa_info.values.iter().map(|v| (v.id, v)).collect();
 
-        // 建立 NodeId -> PhiInfo 索引
+        // Build a NodeId -> PhiInfo index
         let phi_by_node: FxHashMap<NodeId, &PhiInfo> =
             ssa_info.phis.iter().map(|p| (p.phi_node, p)).collect();
 
@@ -829,7 +838,7 @@ impl<'a> MIRBuilder<'a> {
                 continue;
             }
 
-            // 转换操作数：BlockId, SSAValueId -> MIR ValueId
+            // Convert operands: BlockId, SSAValueId -> MIR ValueId
             let sources: Vec<(BlockId, ValueId)> = ssa_val
                 .phi_operands
                 .iter()
@@ -857,7 +866,7 @@ impl<'a> MIRBuilder<'a> {
                 continue;
             }
 
-            // 在 MIR 块开头插入 Phi
+            // Insert the Phi at the start of the MIR block
             let block = self.current_func.get_block_mut(mir_block);
             block.insts.insert(0, MIRInst::Phi { dest, sources, ty });
         }
@@ -865,7 +874,7 @@ impl<'a> MIRBuilder<'a> {
 }
 
 // ============================================================================
-// 类型映射
+// Type mapping
 // ============================================================================
 
 fn map_binary_op(op: BinaryOpKind) -> MIRBinaryOp {
@@ -908,7 +917,7 @@ fn map_unary_op(op: UnaryOpKind) -> Option<MIRUnaryOp> {
         UnaryOpKind::BitAnd => Some(MIRUnaryOp::BitAnd),
         UnaryOpKind::BitOr => Some(MIRUnaryOp::BitOr),
         UnaryOpKind::BitXor => Some(MIRUnaryOp::BitXor),
-        // 不支持的一元运算：返回 None
+        // Unsupported unary operation: return None
         _ => None,
     }
 }
@@ -917,7 +926,7 @@ fn const_to_fourstate(value: ConstValue) -> FourStateValue {
     match value {
         ConstValue::Int(v) => FourStateValue::from_u64(v),
         ConstValue::Real(f) => {
-            // 将 f64 转为 bit pattern
+            // Convert the f64 into a bit pattern
             FourStateValue::from_u64(f.to_bits())
         }
         ConstValue::Undefined | ConstValue::X => FourStateValue::x(),

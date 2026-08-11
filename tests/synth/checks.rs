@@ -1,4 +1,5 @@
-//! 综合检查测试 — 验证不可综合语句在综合模式下报错，仿真模式下不报错。
+//! Synthesis check tests — verify that non-synthesizable constructs
+//! error in synth mode but not in simulation mode.
 
 use hdlsim::driver::sema_check::{sema_check, sema_check_synth};
 
@@ -372,7 +373,7 @@ fn test_immediate_assert_synth() {
 }
 
 // ================================================================
-// 边界条件：多个不可综合语句同时出现
+// Edge case: multiple non-synthesizable constructs at once
 // ================================================================
 
 #[test]
@@ -391,7 +392,7 @@ fn test_multiple_non_synth_constructs() {
     "#;
     let result = sema_check_synth(src);
     assert!(result.has_not_synthesizable());
-    // 至少应该报 initial、#delay、@(event)、forever
+    // at minimum should report: initial, #delay, @(event), forever
     let constructs = result.not_synthesizable_constructs();
     assert!(
         constructs.len() >= 4,
@@ -402,7 +403,7 @@ fn test_multiple_non_synth_constructs() {
 }
 
 // ================================================================
-// 边界条件：空模块
+// Edge case: empty module
 // ================================================================
 
 #[test]
@@ -416,7 +417,7 @@ fn test_empty_module_synth_ok() {
 }
 
 // ================================================================
-// 边界条件：纯组合逻辑
+// Edge case: pure combinational logic
 // ================================================================
 
 #[test]
@@ -431,7 +432,7 @@ fn test_pure_combinational_synth_ok() {
 }
 
 // ================================================================
-// 边界条件：纯时序逻辑
+// Edge case: pure sequential logic
 // ================================================================
 
 #[test]
@@ -446,7 +447,7 @@ fn test_pure_sequential_synth_ok() {
 }
 
 // ================================================================
-// 边界条件：always_comb 在综合模式下不报错
+// Edge case: always_comb should not error in synth mode
 // ================================================================
 
 #[test]
@@ -466,7 +467,7 @@ fn test_always_comb_with_if_synth_ok() {
 }
 
 // ================================================================
-// 边界条件：always_ff 在综合模式下不报错
+// Edge case: always_ff should not error in synth mode
 // ================================================================
 
 #[test]

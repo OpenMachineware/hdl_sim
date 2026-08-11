@@ -1,4 +1,4 @@
-//! Lex 阶段 - 完整的 SystemVerilog 词法分析
+//! Lex phase - complete SystemVerilog lexical analysis
 
 pub mod char_stream;
 pub mod error;

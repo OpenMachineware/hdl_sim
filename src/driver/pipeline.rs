@@ -1,14 +1,18 @@
 //! Pipeline - parse → sema → hir → drop(AST)
 //!
-//! 关键顺序：parse → sema → hir → drop。
-//! AST 不能在 sema 后立即 drop（builder 要遍历 AST），必须等 hir 构建完。
+//! Key order: parse -> sema -> hir -> drop.
+//! The AST cannot be dropped immediately after sema (the builder
+//! walks the AST); it must wait until HIR construction finishes.
 //!
-//! 内存模型：
-//! - arena / strings / symbols / types 是局部变量，
-//!   在 HIR 构建完成后移入 `Arc<GlobalContext>`。
-//! - symbols 借用 strings（SymbolPool<'a>），故 symbols 先 drop 才能 move strings。
-//! - sema_ctx 借用 types，故 sema_ctx 先 drop 才能 move types。
-//! - 错误路径：先 drop sema_ctx + symbols，再用 DiagnosticEmitter 输出。
+//! Memory model:
+//! - arena / strings / symbols / types are local variables that are
+//!   moved into an `Arc<GlobalContext>` after HIR construction.
+//! - symbols borrows strings (SymbolPool<'a>), so symbols must be
+//!   dropped before strings can be moved.
+//! - sema_ctx borrows types, so sema_ctx must be dropped before
+//!   types can be moved.
+//! - Error path: drop sema_ctx + symbols first, then emit diagnostics
+//!   with DiagnosticEmitter.
 
 use std::sync::Arc;
 
@@ -29,17 +33,17 @@ use crate::parser::error::ParserErrorCollector;
 use crate::sema::{SemaContext, SemaErrorCollector, SemaVisitor};
 use rayon::prelude::*;
 
-/// Pipeline 产物：HIRPool + 共享上下文。
+/// Pipeline output: HIRPool + shared context.
 ///
-/// `ctx` 包含 StringPool / TypePool / SourceDb，
-/// 供 MIR / LIR 层以 `Arc<GlobalContext>` 只读共享。
+/// `ctx` contains the StringPool / TypePool / SourceDb and is shared
+/// read-only by the MIR / LIR layers as an `Arc<GlobalContext>`.
 pub struct PipelineResult {
     pub hir_pool: HIRPool,
     pub module_ids: Vec<NodeId>,
     pub ctx: Arc<GlobalContext>,
 }
 
-/// 运行完整编译流水线。
+/// Run the full compilation pipeline.
 pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     let CompileCtx { config, mut db } = ctx;
 
@@ -48,15 +52,15 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
             rayon::ThreadPoolBuilder::new()
                 .num_threads(threads)
                 .build_global()
-                .map_err(|e| format!("无法创建线程池: {}", e))?;
+                .map_err(|e| format!("failed to create thread pool: {}", e))?;
         }
     }
 
     let file_id = db.add_disk_file(&config.input_path).map_err(|e| {
-        format!("无法读取入口文件 {:?}: {}", config.input_path, e)
+        format!("failed to read entry file {:?}: {}", config.input_path, e)
     })?;
 
-    // ----- 局部 pools -----
+    // ----- local pools -----
     let arena = DroplessArena::new();
     let mut strings = StringPool::new();
     let mut types = TypePool::new();
@@ -104,7 +108,7 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     }
 
     // ================================================================
-    // Phase 3: hir（构建 Sea of Nodes，HIRPool 无需 ctx）
+    // Phase 3: hir (build Sea of Nodes, HIRPool needs no ctx)
     // ================================================================
     let mut hir_pool = HIRPool::new();
     let module_ids = {
@@ -113,21 +117,21 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     };
 
     // ================================================================
-    // Phase 4: CFG + SSA（条件性执行）
+    // Phase 4: CFG + SSA (conditional execution)
     // ================================================================
     if config.opt_level != OptLevel::None {
         hir_pool = run_cfg_ssa_passes(hir_pool, &config);
     }
 
     // ================================================================
-    // Phase 5: 释放 AST + sema + symbols
+    // Phase 5: release AST + sema + symbols
     // ================================================================
     drop(sema_ctx);
     drop(symbols);
     drop(units);
     drop(arena);
 
-    // 现在 strings / types / db 已无借用，构建 GlobalContext
+    // strings / types / db no longer have borrows, build GlobalContext
     let gctx = Arc::new(GlobalContext::new(strings, types, db));
 
     Ok(PipelineResult { hir_pool, module_ids, ctx: gctx })
@@ -139,7 +143,7 @@ pub fn run_with_config(
     run(CompileCtx::with_config(config))
 }
 
-/// 运行 CFG + SSA 管线。
+/// Run the CFG + SSA pipeline.
 pub fn run_cfg_ssa_passes(pool: HIRPool, _config: &CompileConfig) -> HIRPool {
     if pool.is_empty() {
         return pool;
@@ -189,7 +193,7 @@ pub fn run_cfg_ssa_passes(pool: HIRPool, _config: &CompileConfig) -> HIRPool {
     HIRPool::merge(reader, processes)
 }
 
-/// 完整编译：源码 → MIRPool
+/// Full compilation: source -> MIRPool
 pub fn compile_to_mir(ctx: CompileCtx) -> Result<MIRPool, String> {
     let result = run(ctx)?;
 

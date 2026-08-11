@@ -1,4 +1,4 @@
-//! Sema 阶段错误到诊断的转换
+//! Sema-phase error to diagnostic conversion
 
 use crate::base::Diagnostic;
 use crate::sema::error::{SemaError, SemaErrorKind};
@@ -156,7 +156,7 @@ impl SemaError {
             diag = diag.with_note(note);
         }
 
-        // with_secondary 不存在，用 with_label 替代
+        // with_secondary does not exist, use with_label instead
         if let Some(secondary) = self.context.secondary_span {
             diag = diag.with_label(crate::base::SpanLabel::secondary(
                 secondary,

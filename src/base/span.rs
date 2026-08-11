@@ -1,9 +1,9 @@
-//! 代码位置 - 表示代码范围
+//! Source location - represents a range of source code
 //!
-//! # 设计
-//! - Span 表示一个代码范围 (FileId + 起始/结束偏移)
-//! - 支持合并、扩展、转换
-//! - 用于错误报告、代码生成、调试信息
+//! # Design
+//! - Span represents a code range (FileId + start/end offset)
+//! - Supports merge, extend, and conversion
+//! - Used for error reporting, code generation, and debug info
 
 use crate::base::source_db::{FileId, SourceDb};
 use std::fmt;
@@ -12,56 +12,56 @@ use std::fmt;
 // Span
 // ============================================================================
 
-/// 代码范围
+/// Source code range
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
-    /// 文件 ID
+    /// file ID
     pub file: FileId,
-    /// 起始字节偏移
+    /// start byte offset
     pub start: usize,
-    /// 结束字节偏移 (exclusive)
+    /// end byte offset (exclusive)
     pub end: usize,
 }
 
 impl Span {
-    /// 创建新的 Span
+    /// Create a new Span
     #[inline]
     pub fn new(file: FileId, start: usize, end: usize) -> Self {
         debug_assert!(start <= end, "Span start must be <= end");
         Span { file, start, end }
     }
 
-    /// 创建空 Span (位置在文件开头)
+    /// Create an empty Span (position at file start)
     #[inline]
     pub fn empty(file: FileId) -> Self {
         Span { file, start: 0, end: 0 }
     }
 
-    /// 创建单个字节的 Span
+    /// Create a single-byte Span
     #[inline]
     pub fn byte(file: FileId, offset: usize) -> Self {
         Span { file, start: offset, end: offset + 1 }
     }
 
-    /// 检查 Span 是否为空
+    /// Check if Span is empty
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.start == self.end
     }
 
-    /// 检查 Span 是否有效
+    /// Check if Span is valid
     #[inline]
     pub fn is_valid(&self) -> bool {
         self.file.is_valid() && self.start <= self.end
     }
 
-    /// 获取 Span 的长度
+    /// Get the length of this Span
     #[inline]
     pub fn len(&self) -> usize {
         self.end - self.start
     }
 
-    /// 合并两个 Span (必须在同一文件)
+    /// Merge two Spans (must be in the same file)
     #[inline]
     pub fn merge(&self, other: &Span) -> Option<Span> {
         if self.file != other.file {
@@ -74,7 +74,7 @@ impl Span {
         })
     }
 
-    /// 扩展 Span 到包含指定的偏移
+    /// Extend Span to include the given offset
     #[inline]
     pub fn extend_to(&self, offset: usize) -> Span {
         Span {
@@ -84,8 +84,8 @@ impl Span {
         }
     }
 
-    /// 通过 SourceDb 获取行号和列号 (0-based)。
-    /// INVALID file → None。
+    /// Get line and column (0-based) via SourceDb.
+    /// INVALID file → None.
     pub fn line_col(&self, db: &SourceDb) -> Option<(usize, usize)> {
         if !self.file.is_valid() {
             return None;
@@ -93,17 +93,17 @@ impl Span {
         db.line_col(self.file, self.start)
     }
 
-    /// 通过 SourceDb 获取起止行号
+    /// Get start line via SourceDb
     pub fn start_line(&self, db: &SourceDb) -> Option<usize> {
         self.line_col(db).map(|(line, _)| line)
     }
 
-    /// 通过 SourceDb 获取起止列号
+    /// Get start column via SourceDb
     pub fn start_col(&self, db: &SourceDb) -> Option<usize> {
         self.line_col(db).map(|(_, col)| col)
     }
 
-    /// 获取结束位置的行列
+    /// Get end line and column
     pub fn end_line_col(&self, db: &SourceDb) -> Option<(usize, usize)> {
         if !self.file.is_valid() {
             return None;
@@ -111,7 +111,7 @@ impl Span {
         db.line_col(self.file, self.end)
     }
 
-    /// 获取 Span 所在的文件路径
+    /// Get the file path of this Span
     pub fn file_path<'a>(
         &self,
         db: &'a SourceDb,
@@ -122,7 +122,7 @@ impl Span {
         Some(db.path(self.file))
     }
 
-    /// 获取 Span 所在文件的显示名称
+    /// Get the display name of the file containing this Span
     pub fn file_display_name<'a>(&self, db: &'a SourceDb) -> Option<&'a str> {
         if !self.file.is_valid() {
             return None;
@@ -130,13 +130,13 @@ impl Span {
         Some(db.display_name(self.file))
     }
 
-    /// 获取 Span 所在的行内容
+    /// Get the line content that contains this Span
     pub fn line_content<'a>(&self, db: &'a SourceDb) -> Option<&'a str> {
         let (line, _) = self.line_col(db)?;
         db.line(self.file, line)
     }
 
-    /// 获取 Span 的代码片段
+    /// Get the source snippet of this Span
     pub fn snippet<'a>(&self, db: &'a SourceDb) -> Option<&'a str> {
         if !self.file.is_valid() {
             return None;
@@ -157,17 +157,17 @@ impl fmt::Display for Span {
 }
 
 // ============================================================================
-// 常用 Span 常量
+// Common Span constants
 // ============================================================================
 
-/// 无效 Span
+/// Invalid Span
 pub const DUMMY_SPAN: Span = Span { file: FileId::INVALID, start: 0, end: 0 };
 
 // ============================================================================
-// Spanned - 带位置的信息
+// Spanned - data with location info
 // ============================================================================
 
-/// 带 Span 的包装类型
+/// Wrapper type with a Span
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spanned<T> {
     pub inner: T,
@@ -196,7 +196,7 @@ impl<T> std::ops::Deref for Spanned<T> {
 }
 
 // ============================================================================
-// 测试
+// Tests
 // ============================================================================
 
 #[cfg(test)]
@@ -252,20 +252,20 @@ mod tests {
         assert_eq!(line, 0);
         assert_eq!(col, 0);
 
-        // 测试结束位置
+        // test end position
         let end_line = span.end_line_col(&db).unwrap();
-        assert_eq!(end_line, (0, 5)); // "module" 在第0行，结束于第5列
+        assert_eq!(end_line, (0, 5)); // "module" at line 0, ends at col 5
     }
 
     #[test]
     fn test_span_snippet() {
         let (db, span) = setup();
 
-        // span 是 0..5，内容是 "modul"
+        // span is 0..5, content is "modul"
         let snippet = span.snippet(&db).unwrap();
         assert_eq!(snippet, "modul");
 
-        // 测试完整的 "module"
+        // test the full "module"
         let full_span = Span::new(span.file, 0, 6);
         let full_snippet = full_span.snippet(&db).unwrap();
         assert_eq!(full_snippet, "module");

@@ -1,23 +1,26 @@
-//! 边界条件测试：Function / Task 声明的 HIR 结构。
+//! Edge-case tests: HIR structure for Function / Task declarations.
 //!
-//! 目标：
-//! 1. Function 产生 `IRKind::Function`，Task 同样（return_ty == INVALID）。
-//! 2. 形参前部节点为 `IRKind::Param`，可通过 param_cnt 区分。
-//! 3. 函数体语句正常出现在 data_in 中。
-//! 4. 空参数 / 空函数体 / 多函数 / 嵌套调用。
+//! Goals:
+//! 1. Function produces `IRKind::Function`, Task likewise (return_ty == INVALID).
+//! 2. Formal parameter front nodes are `IRKind::Param`, distinguishable by param_cnt.
+//! 3. Function body statements appear normally in data_in.
+//! 4. Empty params / empty body / multiple functions / nested calls.
 
 use hdlsim::base::TypeId;
 use hdlsim::driver::hir_check;
 use hdlsim::hir::{IRKind, PortDirection};
 
-// ─── Function ────────────────────────────────────────────────────────
+// --- Function ------------------------------------------------------------
 
 #[test]
 fn func_empty_body() {
     let out = hir_check("module t; function int f(); endfunction endmodule");
     assert!(out.ok());
     let f = out.find(|k| matches!(k, IRKind::Function { .. }));
-    assert!(f.is_some(), "空函数体也应生成 Function 节点");
+    assert!(
+        f.is_some(),
+        "Empty function body should still produce a Function node"
+    );
 }
 
 #[test]
@@ -29,7 +32,7 @@ fn func_no_params() {
     let f = out.find(|k| matches!(k, IRKind::Function { .. })).unwrap();
     let kind = out.hir_pool.kind(f);
     if let IRKind::Function { param_cnt, .. } = kind {
-        assert_eq!(*param_cnt, 0, "无形参时 param_cnt == 0");
+        assert_eq!(*param_cnt, 0, "param_cnt == 0 when no formal params");
     } else {
         unreachable!();
     }
@@ -55,7 +58,7 @@ fn func_one_param() {
     let p = out.hir_pool.kind(children[0]);
     assert!(
         matches!(p, IRKind::Param { direction: PortDirection::Input, .. }),
-        "第一个子节点应为 Param(Input)"
+        "First child should be Param(Input)"
     );
 }
 
@@ -69,7 +72,7 @@ fn func_multi_param() {
     let f = out.find(|k| matches!(k, IRKind::Function { .. })).unwrap();
     let kind = out.hir_pool.kind(f);
     if let IRKind::Function { param_cnt, .. } = kind {
-        assert_eq!(*param_cnt, 3, "3 个形参");
+        assert_eq!(*param_cnt, 3, "3 formal params");
     } else {
         unreachable!();
     }
@@ -89,7 +92,7 @@ fn func_output_param() {
     let p1 = out.hir_pool.kind(children[1]);
     assert!(
         matches!(p1, IRKind::Param { direction: PortDirection::Output, .. }),
-        "output 参数应有 Output 方向"
+        "output param should have Output direction"
     );
 }
 
@@ -106,7 +109,7 @@ fn func_return_ty_int() {
         assert_ne!(
             *return_ty,
             TypeId::INVALID,
-            "int 函数 return_ty 不为 INVALID"
+            "int function return_ty should not be INVALID"
         );
     }
 }
@@ -123,7 +126,7 @@ fn func_void_return() {
     if let IRKind::Function { return_ty, .. } = kind {
         assert!(
             return_ty.is_valid(),
-            "void 函数返回真实的 void 类型（不是 INVALID）"
+            "void function returns the real void type (not INVALID)"
         );
     }
 }
@@ -138,11 +141,11 @@ fn func_automatic() {
     let f = out.find(|k| matches!(k, IRKind::Function { .. })).unwrap();
     let kind = out.hir_pool.kind(f);
     if let IRKind::Function { automatic, .. } = kind {
-        assert!(*automatic, "automatic 函数 automatic == true");
+        assert!(*automatic, "automatic function automatic == true");
     }
 }
 
-// ─── Task ────────────────────────────────────────────────────────────
+// --- Task ----------------------------------------------------------------
 
 #[test]
 fn task_basic() {
@@ -152,7 +155,7 @@ fn task_basic() {
     let f = out.find(|k| matches!(k, IRKind::Function { .. })).unwrap();
     let kind = out.hir_pool.kind(f);
     if let IRKind::Function { return_ty, param_cnt, .. } = kind {
-        assert_eq!(*return_ty, TypeId::INVALID, "task 的 return_ty == INVALID");
+        assert_eq!(*return_ty, TypeId::INVALID, "task return_ty == INVALID");
         assert_eq!(*param_cnt, 0);
     }
 }
@@ -189,7 +192,7 @@ fn task_with_params() {
     assert!(matches!(p, IRKind::Param { .. }));
 }
 
-// ─── 多函数 / 多任务 ─────────────────────────────────────────────────
+// --- Multiple functions / multiple tasks ---------------------------------
 
 #[test]
 fn multiple_funcs() {
@@ -203,7 +206,7 @@ fn multiple_funcs() {
     assert!(out.ok());
 
     let funcs = out.find_all(|k| matches!(k, IRKind::Function { .. }));
-    assert_eq!(funcs.len(), 3, "3 个 Function 节点");
+    assert_eq!(funcs.len(), 3, "3 Function nodes");
 }
 
 #[test]
@@ -217,7 +220,7 @@ fn mixed_func_task() {
     assert!(out.ok());
 
     let funcs = out.find_all(|k| matches!(k, IRKind::Function { .. }));
-    assert_eq!(funcs.len(), 2, "1 function + 1 task == 2 Function 节点");
+    assert_eq!(funcs.len(), 2, "1 function + 1 task == 2 Function nodes");
 }
 
 #[test]
@@ -235,13 +238,13 @@ fn func_with_local_var() {
 
     let f = out.find(|k| matches!(k, IRKind::Function { .. })).unwrap();
     let children = out.hir_pool.data_in(f);
-    // 2 params + local var decl + assign + return = 至少 5 个节点
+    // 2 params + local var decl + assign + return = at least 4 nodes
     assert!(children.len() >= 4, "params + local var decl + assign + return");
 
     let has_assign = children
         .iter()
         .any(|&id| matches!(out.hir_pool.kind(id), IRKind::Assign { .. }));
-    assert!(has_assign, "函数体内应有 Assign 节点");
+    assert!(has_assign, "Function body should have Assign node");
 }
 
 #[test]
@@ -254,10 +257,10 @@ fn func_with_return_jump() {
     let jumps = out.find_all(|k| {
         matches!(k, IRKind::Jump { kind: hdlsim::hir::JumpKind::Return, .. })
     });
-    assert!(!jumps.is_empty(), "应有 Jump::Return 节点");
+    assert!(!jumps.is_empty(), "Should have Jump::Return node");
 }
 
-// ─── 空参数边界 ──────────────────────────────────────────────────────
+// --- Empty param edge cases ----------------------------------------------
 
 #[test]
 fn func_param_default_direction() {
@@ -272,7 +275,7 @@ fn func_param_default_direction() {
         let p0 = out.hir_pool.kind(children[0]);
         assert!(
             matches!(p0, IRKind::Param { direction: PortDirection::Input, .. }),
-            "无 direction 默认为 Input"
+            "No direction defaults to Input"
         );
     }
 }
@@ -283,14 +286,15 @@ fn func_param_no_type() {
         "module t; function int f(input a); return a; endfunction endmodule",
     );
     assert!(out.ok());
-    // 不 crash 即为 pass
+    // Not crashing is pass
 }
 
-// ─── 其他边界 ────────────────────────────────────────────────────────
+// --- Other edge cases ----------------------------------------------------
 
 #[test]
 fn func_call_within_module_body() {
-    // 函数在模块体中被调用（非过程内调用，此处仅验证 sema 不报错）
+    // Function called in module body (non-procedural call, just verify sema
+    // does not error)
     let out = hir_check(
         "module t;
             function int addf(input int a, input int b);
@@ -302,13 +306,13 @@ fn func_call_within_module_body() {
     );
     assert!(out.ok());
     let calls = out.find_all(|k| matches!(k, IRKind::Call { .. }));
-    assert!(!calls.is_empty(), "函数调用应生成 Call 节点");
+    assert!(!calls.is_empty(), "Function call should produce Call node");
 }
 
 #[test]
 fn func_no_body_at_all() {
-    // 空函数声明（extern 风格，可能被当作 forward declaration）
-    // 此处只验证不会 panic
+    // Empty function declaration (extern style, may be treated as forward
+    // declaration). Only verify no panic.
     let out = hir_check("module t; function int f(); endfunction endmodule");
     assert!(out.ok());
 
@@ -318,7 +322,7 @@ fn func_no_body_at_all() {
 
 #[test]
 fn task_automatic() {
-    // 自动存储 class task
+    // Automatic storage class task
     let out = hir_check("module t; task automatic show(); endtask endmodule");
     assert!(out.ok());
 
@@ -331,7 +335,7 @@ fn task_automatic() {
 
 #[test]
 fn func_in_class() {
-    // 类方法（可能有不同的 sema 路径）
+    // Class method (may go through a different sema path)
     let out = hir_check(
         "module t;
             class Foo;
@@ -341,7 +345,7 @@ fn func_in_class() {
             endclass
         endmodule",
     );
-    // 类内部的函数声明在 class_item 路径中，不一定进入 build_decl
-    // 至少确保不 crash
-    assert!(!out.hir_pool.iter().next().is_none(), "至少有模块节点");
+    // Function declaration inside a class is on the class_item path,
+    // may not enter build_decl. At least ensure no crash.
+    assert!(!out.hir_pool.iter().next().is_none(), "At least a module node");
 }

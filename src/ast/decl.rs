@@ -1,4 +1,4 @@
-//! SystemVerilog 声明 AST
+//! SystemVerilog declaration AST
 
 use crate::ast::expr::{AstEvent, AstExpr};
 use crate::ast::stmt::{AstGenCaseItem, AstStmt};
@@ -8,11 +8,11 @@ use crate::ast::r#type::{
 use crate::base::{Span, StringId, SymbolId, SyntaxId};
 use crate::lex::token::TimeValue;
 
-/// 声明节点（带生命周期，在 Arena 中分配）
+/// Declaration node (with a lifetime, allocated in the Arena)
 #[derive(Debug, Clone)]
 pub enum AstDecl<'a> {
     // ========================================================================
-    // 设计单元
+    // Design units
     // ========================================================================
     Module {
         syntax_id: SyntaxId,
@@ -59,8 +59,8 @@ pub enum AstDecl<'a> {
         syntax_id: SyntaxId,
         module: SymbolId,                   // sub_module
         name: SymbolId,                     // inst
-        params: &'a [AstInstanceParam<'a>], // 参数重载 #(.W(8))，这里暂时为空
-        conns: &'a [AstPortConnection<'a>], // 端口连接
+        params: &'a [AstInstanceParam<'a>], // parameter overrides #(.W(8))
+        conns: &'a [AstPortConnection<'a>], // port connections
         span: Span,
     },
     Import {
@@ -72,16 +72,16 @@ pub enum AstDecl<'a> {
 
     Bind {
         syntax_id: SyntaxId,
-        target: SymbolId,   // 被绑定的模块/实例名
-        module: SymbolId,   // 要绑进去的模块名
-        instance: SymbolId, // 绑定实例名
+        target: SymbolId, // the module/instance name to bind to
+        module: SymbolId, // the module name to bind in
+        instance: SymbolId, // the bound instance name
         params: &'a [AstInstanceParam<'a>],
         conns: &'a [AstPortConnection<'a>],
         span: Span,
     },
 
     // ========================================================================
-    // 类
+    // Classes
     // ========================================================================
     Class {
         syntax_id: SyntaxId,
@@ -95,7 +95,7 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
-    // 函数 / 任务
+    // Functions / tasks
     // ========================================================================
     Function {
         syntax_id: SyntaxId,
@@ -120,7 +120,7 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
-    // 数据类型定义
+    // Data type definitions
     // ========================================================================
     Typedef {
         syntax_id: SyntaxId,
@@ -153,7 +153,7 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
-    // 变量 / 端口 / 参数
+    // Variables / ports / parameters
     // ========================================================================
     Var {
         syntax_id: SyntaxId,
@@ -186,7 +186,7 @@ pub enum AstDecl<'a> {
     Constraint {
         syntax: SyntaxId,
         name: SymbolId,
-        body: &'a [&'a AstExpr<'a>], // 约束表达式列表，每个以分号结尾
+        body: &'a [&'a AstExpr<'a>], // constraint exprs, each ending with ';'
         span: Span,
     },
     Let {
@@ -197,7 +197,7 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
-    // 断言
+    // Assertions
     // ========================================================================
     Assert {
         syntax_id: SyntaxId,
@@ -225,7 +225,7 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
-    // 并发断言 (property)
+    // Concurrent assertions (property)
     // ========================================================================
     AssertProperty {
         syntax_id: SyntaxId,
@@ -247,7 +247,7 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
-    // 序列 / 属性定义
+    // Sequence / property definitions
     // ========================================================================
     Sequence {
         syntax_id: SyntaxId,
@@ -267,11 +267,11 @@ pub enum AstDecl<'a> {
     // ========================================================================
     DpiImport {
         syntax_id: SyntaxId,
-        spec: StringId, // "DPI-C" 字符串字面量的 symbol
-        context_: bool, // context 修饰符（暂时 false，以后加 KwContext 再开）
-        pure: bool,     // pure 修饰符
+        spec: StringId, // symbol of the "DPI-C" string literal
+        context_: bool, // context modifier (false; add with KwContext)
+        pure: bool,     // pure modifier
         is_task: bool,  // true = task, false = function
-        return_ty: Option<&'a AstType<'a>>, // task 为 None
+        return_ty: Option<&'a AstType<'a>>, // None for tasks
         name: SymbolId,
         params: &'a [AstParam<'a>],
         span: Span,
@@ -279,13 +279,13 @@ pub enum AstDecl<'a> {
     DpiExport {
         syntax_id: SyntaxId,
         spec: StringId,          // "DPI-C"
-        name: SymbolId,          // SV 侧名字
-        alias: Option<SymbolId>, // C 侧别名（export "DPI-C" foo = bar;）
+        name: SymbolId,          // the SV-side name
+        alias: Option<SymbolId>, // the C-side alias (export "DPI-C" foo = bar;)
         span: Span,
     },
 
     // ========================================================================
-    // 覆盖率
+    // Coverage
     // ========================================================================
     Covergroup {
         syntax_id: SyntaxId,
@@ -295,7 +295,7 @@ pub enum AstDecl<'a> {
     },
 
     // ========================================================================
-    // 生成
+    // Generate
     // ========================================================================
     Generate {
         syntax_id: SyntaxId,
@@ -370,7 +370,7 @@ impl<'a> AstDecl<'a> {
 }
 
 // ============================================================================
-// 辅助结构体（带生命周期）
+// Helper structures (with a lifetime)
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -502,20 +502,21 @@ pub struct AstPrimitiveEntry<'a> {
 }
 
 // ============================================================================
-// Modport / Clocking 相关结构体
+// Modport / clocking related structures
 // ============================================================================
 
-/// modport 里的单个端口声明
+/// A single port declaration inside a modport
 #[derive(Debug, Clone)]
 pub struct AstModportPort<'a> {
     pub direction: PortDirection,
     pub name: SymbolId,
-    /// `.port_name(inner_expr)` 形式，如 `.clk(clock)`；简单形式时为 `None`
+    /// `.port_name(inner_expr)` form, e.g. `.clk(clock)`;
+    /// `None` for the simple form
     pub expr: Option<&'a AstExpr<'a>>,
     pub span: Span,
 }
 
-/// clocking 块内部的 item
+/// An item inside a clocking block
 #[derive(Debug, Clone)]
 pub enum AstClockingItem<'a> {
     /// `default input #skew output #skew;`
@@ -593,8 +594,8 @@ pub enum AstProgramItem<'a> {
 #[derive(Debug, Clone)]
 pub struct AstPortConnection<'a> {
     pub syntax_id: SyntaxId,
-    pub port: SymbolId,        // .a 里的 a
-    pub expr: &'a AstExpr<'a>, // (w) 里的 w
+    pub port: SymbolId,        // the a in .a
+    pub expr: &'a AstExpr<'a>, // the w in (w)
     pub span: Span,
 }
 
@@ -609,7 +610,7 @@ pub struct AstInstanceParam<'a> {
 pub enum ImportTarget<'a> {
     All,                                      // pkg::*
     Named(SymbolId),                          // pkg::symbol
-    List(&'a [(SymbolId, Option<SymbolId>)]), // pkg::{a, b as c}（以后扩展）
+    List(&'a [(SymbolId, Option<SymbolId>)]), // pkg::{a, b as c} (later)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

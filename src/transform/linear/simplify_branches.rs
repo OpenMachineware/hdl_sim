@@ -1,4 +1,4 @@
-//! 分支简化
+//! Branch simplification
 
 use crate::base::FourStateValue;
 use crate::mir::MIRModule;
@@ -23,14 +23,14 @@ fn simplify_function(func: &mut MIRFunction) -> usize {
     let mut simplified = 0;
     let mut replacements: Vec<(usize, ValueId)> = Vec::new();
 
-    // 先收集需检查的 Branch
+    // First collect the Branches to check
     for (block_idx, block) in func.blocks.iter().enumerate() {
         if let Some(MIRInst::Branch { cond, .. }) = block.insts.last() {
             replacements.push((block_idx, *cond));
         }
     }
 
-    // 再查找常量并替换
+    // Then find the constant and replace it
     for (block_idx, cond) in replacements {
         let cv = find_const_for_value(func, cond);
         let replacement = match cv {

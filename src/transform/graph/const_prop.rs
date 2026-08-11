@@ -1,4 +1,4 @@
-//! 图级常量传播
+//! Graph-level constant propagation
 
 use super::{
     GraphPass, GraphPassContext, GraphPassResult, int_value, redirect_uses,

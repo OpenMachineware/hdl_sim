@@ -1,26 +1,28 @@
 // src/hir/scanner.rs
 
-//! HIR 层次结构扫描器
+//! HIR hierarchy scanner.
 //!
-//! 遍历 HIRPool，提取模块层次结构、端口、信号、实例化关系
+//! Walks the HIRPool, extracting the module hierarchy, ports, signals, and
+//! instantiation relationships.
 
 use crate::base::SymbolId;
 use crate::hir::node::{IRKind, NodeId};
 use crate::hir::pool::PoolReader;
 use rustc_hash::FxHashMap;
 
-/// 模块层次结构
+/// Module hierarchy.
 #[derive(Debug, Clone)]
 pub struct ModuleHierarchy {
-    /// 模块名 → 模块节点 ID
+    /// Module name → module node ID
     pub module_map: FxHashMap<SymbolId, NodeId>,
-    /// 模块节点 ID → 子模块实例列表 (实例名, 子模块名, 实例节点 ID)
+    /// Module node ID → list of submodule instances
+    /// (instance name, submodule name, instance node ID)
     pub instances: FxHashMap<NodeId, Vec<InstanceInfo>>,
-    /// 模块节点 ID → 端口列表
+    /// Module node ID → port list
     pub ports: FxHashMap<NodeId, Vec<PortInfo>>,
-    /// 模块节点 ID → 信号列表
+    /// Module node ID → signal list
     pub signals: FxHashMap<NodeId, Vec<SignalInfo>>,
-    /// 模块节点 ID → 过程块列表
+    /// Module node ID → process-block list
     pub processes: FxHashMap<NodeId, Vec<NodeId>>,
 }
 
@@ -43,7 +45,7 @@ pub struct SignalInfo {
     pub node: NodeId,
 }
 
-/// 层次结构扫描器
+/// Hierarchy scanner.
 pub struct HierarchyScanner<'a> {
     pool: &'a PoolReader,
 }
@@ -53,7 +55,7 @@ impl<'a> HierarchyScanner<'a> {
         HierarchyScanner { pool }
     }
 
-    /// 扫描整个 Pool，构建模块层次结构
+    /// Scans the entire Pool, building the module hierarchy.
     pub fn scan(&self) -> ModuleHierarchy {
         let mut hierarchy = ModuleHierarchy {
             module_map: FxHashMap::default(),
@@ -67,10 +69,10 @@ impl<'a> HierarchyScanner<'a> {
             if let IRKind::Module { name, port_cnt, signal_cnt, .. } =
                 &node.kind
             {
-                // 记录模块
+                // Record the module
                 hierarchy.module_map.insert(*name, id);
 
-                // 提取端口
+                // Extract ports
                 let data_in = self.pool.data_in(id);
                 let ports_end = *port_cnt as usize;
                 let signals_start = ports_end;
@@ -80,7 +82,7 @@ impl<'a> HierarchyScanner<'a> {
                 let signal_nodes = &data_in[signals_start..signals_end];
                 let logic_nodes = &data_in[signals_end..];
 
-                // 记录端口
+                // Record ports
                 let mut port_infos = Vec::new();
                 for &port_id in port_nodes {
                     if let IRKind::Port { name, .. } = self.pool.kind(port_id) {
@@ -90,7 +92,7 @@ impl<'a> HierarchyScanner<'a> {
                 }
                 hierarchy.ports.insert(id, port_infos);
 
-                // 记录信号
+                // Record signals
                 let mut signal_infos = Vec::new();
                 for &sig_id in signal_nodes {
                     if let IRKind::Signal { name, .. } = self.pool.kind(sig_id)
@@ -101,7 +103,7 @@ impl<'a> HierarchyScanner<'a> {
                 }
                 hierarchy.signals.insert(id, signal_infos);
 
-                // 扫描逻辑节点中的实例化和过程块
+                // Scan the logic nodes for instantiations and process blocks
                 let mut instance_infos = Vec::new();
                 let mut process_nodes = Vec::new();
 
@@ -131,7 +133,7 @@ impl<'a> HierarchyScanner<'a> {
         hierarchy
     }
 
-    /// 按模块名查找节点
+    /// Finds a node by module name
     pub fn find_module(
         &self,
         hierarchy: &ModuleHierarchy,
@@ -140,7 +142,7 @@ impl<'a> HierarchyScanner<'a> {
         hierarchy.module_map.get(&name).copied()
     }
 
-    /// 获取模块的所有子实例（递归）
+    /// Gets all sub-instances of a module (recursively)
     pub fn collect_all_instances(
         &self,
         hierarchy: &ModuleHierarchy,

@@ -1,19 +1,19 @@
-//! 字面量值类型
+//! Literal value types
 //!
-//! 这些类型在 AST 中用于表示字面量的值，
-//! 同时也在 TypePool 和语义分析中使用。
+//! These types are used in the AST to represent literal values,
+//! and are also used in the TypePool and semantic analysis.
 
-/// 整数基
+/// Integer base
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntegerBase {
     Binary,  // 'b
     Octal,   // 'o
     Decimal, // 'd
     Hex,     // 'h
-    Unbased, // 无前缀
+    Unbased, // no prefix
 }
 
-/// 整数字面量值
+/// Integer literal value
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct IntegerValue {
     pub bits: u64,
@@ -22,7 +22,7 @@ pub struct IntegerValue {
     pub base: IntegerBase,
 }
 
-/// 时间单位
+/// Time unit
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TimeUnit {
     Fs,   // femtosecond
@@ -49,7 +49,7 @@ impl TimeUnit {
     }
 }
 
-/// 时间字面量值
+/// Time literal value
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimeValue {
     pub value: f64,

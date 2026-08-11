@@ -1,10 +1,10 @@
-//! 终端颜色和样式系统
+//! terminal color and style system
 
 use owo_colors::{AnsiColors, DynColors, OwoColorize, Style as OwoStyle};
 use std::fmt;
 
 // ============================================================================
-// 颜色
+// Colors
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub enum Color {
 }
 
 // ============================================================================
-// 样式属性
+// Style attributes
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub enum StyleAttr {
 }
 
 // ============================================================================
-// 样式
+// Style
 // ============================================================================
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -93,7 +93,7 @@ impl Style {
         StyledString { text: text.to_string(), style: self.clone() }
     }
 
-    /// 检查是否支持颜色
+    /// Check if color is supported
     pub fn supports_color() -> bool {
         supports_color::on(supports_color::Stream::Stdout)
             .map(|level| level.has_basic)
@@ -101,7 +101,7 @@ impl Style {
     }
 
     // ========================================================================
-    // 预定义样式
+    // Predefined styles
     // ========================================================================
 
     pub fn error() -> Self {
@@ -220,7 +220,7 @@ impl StyledString {
 }
 
 // ============================================================================
-// Display 实现 - 必须在模块作用域，不能在 impl 内部
+// Display impl - must be at module scope, cannot be inside an impl block
 // ============================================================================
 
 impl fmt::Display for StyledString {
@@ -231,7 +231,7 @@ impl fmt::Display for StyledString {
 
         let mut owo_style = OwoStyle::new();
 
-        // 应用前景色 - 使用 AnsiColors 包装到 DynColors::Ansi
+        // apply foreground - wrap in AnsiColors → DynColors::Ansi
         if let Some(color) = self.style.color {
             let ansi_color = match color {
                 Color::Black => AnsiColors::Black,
@@ -254,7 +254,7 @@ impl fmt::Display for StyledString {
             owo_style = owo_style.color(DynColors::Ansi(ansi_color));
         }
 
-        // 应用背景色
+        // apply background color
         if let Some(bg_color) = self.style.bg_color {
             let ansi_color = match bg_color {
                 Color::Black => AnsiColors::Black,
@@ -277,7 +277,7 @@ impl fmt::Display for StyledString {
             owo_style = owo_style.on_color(DynColors::Ansi(ansi_color));
         }
 
-        // 应用属性 - 直接使用 Effect 枚举
+        // apply attrs - use Effect enum directly
         for attr in &self.style.attrs {
             owo_style = match attr {
                 StyleAttr::Bold => owo_style.bold(),
@@ -297,7 +297,7 @@ impl fmt::Display for StyledString {
 }
 
 // ============================================================================
-// 便捷宏
+// Convenience macros
 // ============================================================================
 
 #[macro_export]
@@ -311,7 +311,7 @@ macro_rules! styled {
 }
 
 // ============================================================================
-// 测试
+// Tests
 // ============================================================================
 
 #[cfg(test)]

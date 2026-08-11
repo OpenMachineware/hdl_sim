@@ -1,12 +1,13 @@
-//! MIR 语句测试
+//! MIR statement tests
 //!
-//! 测试 SystemVerilog 各种语句降级为 MIR 指令 + CFG 的正确性。
+//! Tests correctness of lowering various SystemVerilog statements
+//! to MIR instructions + CFG.
 
 use hdlsim::driver::mir_check;
 use hdlsim::mir::inst::*;
 
 // ================================================================
-// assign 赋值
+// assign
 // ================================================================
 
 #[test]
@@ -18,7 +19,7 @@ fn stmt_blocking_assign() {
     );
     assert!(out.ok());
     let stores = out.count_insts(|i| matches!(i, MIRInst::Store { .. }));
-    assert!(stores >= 1, "应有 Store");
+    assert!(stores >= 1, "Should have Store");
 }
 
 #[test]
@@ -28,7 +29,7 @@ fn stmt_nonblocking_assign() {
          always_ff @(posedge a) x <= a;
          endmodule",
     );
-    // always_ff 可能需要实际的时钟端口
+    // always_ff may require an actual clock port
     assert!(out.ok());
 }
 
@@ -54,7 +55,11 @@ fn stmt_multi_assign() {
     );
     assert!(out.ok());
     let stores = out.count_insts(|i| matches!(i, MIRInst::Store { .. }));
-    assert!(stores >= 2, "两个 assign 应产生至少 2 个 Store, 实为 {}", stores);
+    assert!(
+        stores >= 2,
+        "Two assigns should produce at least 2 Stores, got {}",
+        stores
+    );
 }
 
 // ================================================================
@@ -69,7 +74,7 @@ fn stmt_if_then() {
          endmodule",
     );
     assert!(out.ok());
-    // 应有条件分支——至少有一个 GotoCond
+    // Should have a conditional branch — at least one GotoCond
     assert!(out.has_inst(|i| matches!(i, MIRInst::Branch { .. })));
 }
 
@@ -96,7 +101,7 @@ fn stmt_if_elseif() {
     );
     assert!(out.ok());
     let gotos = out.count_insts(|i| matches!(i, MIRInst::Branch { .. }));
-    assert!(gotos >= 1, "else if 应有条件跳转");
+    assert!(gotos >= 1, "else if should have conditional branch");
 }
 
 #[test]
@@ -112,9 +117,13 @@ fn stmt_if_nested() {
          endmodule",
     );
     assert!(out.ok());
-    // 嵌套 if 应该有多个 GotoCond
+    // Nested if should have multiple GotoCond
     let gotos = out.count_insts(|i| matches!(i, MIRInst::Branch { .. }));
-    assert!(gotos >= 2, "嵌套 if 应有至少 2 个 GotoCond, 实为 {}", gotos);
+    assert!(
+        gotos >= 2,
+        "Nested if should have at least 2 GotoCond, got {}",
+        gotos
+    );
 }
 
 // ================================================================
@@ -133,13 +142,13 @@ fn stmt_case() {
          endmodule",
     );
     assert!(out.ok());
-    // case 可能降级为 Switch 或多 Branch
+    // case may be lowered to Switch or multiple Branch
     assert!(
         out.has_inst(|i| matches!(
             i,
             MIRInst::Branch { .. } | MIRInst::Switch { .. }
         )),
-        "case 应有分支指令"
+        "case should have branch instruction"
     );
 }
 
@@ -154,13 +163,13 @@ fn stmt_case_no_default() {
          endmodule",
     );
     assert!(out.ok());
-    // case 可能降级为 Switch 或多 Branch
+    // case may be lowered to Switch or multiple Branch
     assert!(
         out.has_inst(|i| matches!(
             i,
             MIRInst::Branch { .. } | MIRInst::Switch { .. }
         )),
-        "case 应有分支指令"
+        "case should have branch instruction"
     );
 }
 
@@ -192,7 +201,7 @@ fn stmt_loop_for() {
          endmodule",
     );
     assert!(out.ok());
-    // for 循环应有 GotoCond 用于循环条件判断
+    // for loop should have GotoCond for loop condition
     assert!(out.has_inst(|i| matches!(i, MIRInst::Branch { .. })));
 }
 
@@ -217,7 +226,7 @@ fn stmt_loop_forever() {
          endmodule",
     );
     assert!(out.ok());
-    // forever 是无条件循环，应有 Goto
+    // forever is an unconditional loop, should have Goto
     assert!(out.has_inst(|i| matches!(i, MIRInst::Jump { .. })));
 }
 
@@ -231,7 +240,7 @@ fn stmt_loop_repeat() {
          end
          endmodule",
     );
-    // repeat 可能被展开或不支持
+    // repeat may be unrolled or unsupported
     assert!(out.ok());
 }
 
@@ -254,8 +263,12 @@ fn stmt_block() {
     let adds = out.count_insts(|i| {
         matches!(i, MIRInst::BinaryOp { op: MIRBinaryOp::Add, .. })
     });
-    assert!(stores >= 2, "block 内两条语句应有 2 个 Store, 实为 {}", stores);
-    assert!(adds >= 1, "b + c 应有 Add");
+    assert!(
+        stores >= 2,
+        "Two statements in block should have 2 Stores, got {}",
+        stores
+    );
+    assert!(adds >= 1, "b + c should have Add");
 }
 
 // ================================================================
@@ -274,7 +287,8 @@ fn stmt_fork_join() {
          end
          endmodule",
     );
-    // fork/join 当前可能不完全支持，验证流水线不 crash 即可
+    // fork/join may not be fully supported currently,
+    // just verify the pipeline doesn't crash
     assert!(out.ok());
 }
 
@@ -350,12 +364,12 @@ fn stmt_return_in_func() {
          endfunction
          endmodule",
     );
-    // 函数体当前可能不独立降级为 MIR 函数
+    // Function body may not be independently lowered to a MIR function
     assert!(out.ok());
 }
 
 // ================================================================
-// 复杂控制流组合
+// Complex control flow combinations
 // ================================================================
 
 #[test]
@@ -376,7 +390,7 @@ fn stmt_if_in_loop() {
     let gotoconds = out.count_insts(|i| matches!(i, MIRInst::Branch { .. }));
     assert!(
         gotoconds >= 2,
-        "for + if 应有至少 2 个 GotoCond, 实为 {}",
+        "for + if should have at least 2 GotoCond, got {}",
         gotoconds
     );
 }
@@ -403,7 +417,7 @@ fn stmt_case_in_loop() {
 }
 
 // ================================================================
-// 边界情况
+// Edge cases
 // ================================================================
 
 #[test]
@@ -414,7 +428,7 @@ fn stmt_empty_block() {
          endmodule",
     );
     assert!(out.ok());
-    // 空块应正常处理
+    // Empty block should be handled normally
 }
 
 #[test]
@@ -436,6 +450,7 @@ fn stmt_single_if_no_beginend() {
     );
     assert!(out.ok());
     let stores = out.count_insts(|i| matches!(i, MIRInst::Store { .. }));
-    // if 体无 begin/end 可能产生或多或少的 Store（取决于 PHI 是否引入）
-    assert!(stores >= 1, "if 体内应有至少 1 个 Store");
+    // if body without begin/end may produce more or fewer Stores
+    // (depending on whether PHI is introduced)
+    assert!(stores >= 1, "if body should have at least 1 Store");
 }

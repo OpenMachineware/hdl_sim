@@ -1,4 +1,4 @@
-//! HIR 过程控制测试：Process / Fork / Join / Jump / Wait
+//! HIR process control tests: Process / Fork / Join / Jump / Wait
 
 use hdlsim::driver::hir_check;
 use hdlsim::hir::{IRKind, JoinKind, JumpKind, ProcessKind};
@@ -24,7 +24,7 @@ endmodule
     let p = out.find(|k| {
         matches!(k, IRKind::Process { kind: ProcessKind::AlwaysComb, .. })
     });
-    assert!(p.is_some(), "找不到 AlwaysComb Process");
+    assert!(p.is_some(), "AlwaysComb Process not found");
 }
 
 #[test]
@@ -43,7 +43,7 @@ endmodule
     let p = out.find(|k| {
         matches!(k, IRKind::Process { kind: ProcessKind::AlwaysFF, .. })
     });
-    assert!(p.is_some(), "找不到 AlwaysFF Process");
+    assert!(p.is_some(), "AlwaysFF Process not found");
 }
 
 #[test]
@@ -56,12 +56,12 @@ module top;
 endmodule
 "#,
     );
-    // 可能 parse 有 clk 未声明的问题
+    // May have parse error for undeclared clk
     if out.ok() {
         let p = out.find(|k| {
             matches!(k, IRKind::Process { kind: ProcessKind::Always, .. })
         });
-        assert!(p.is_some(), "找不到 Always Process");
+        assert!(p.is_some(), "Always Process not found");
     }
 }
 
@@ -82,11 +82,14 @@ endmodule
     let p = out.find(|k| {
         matches!(k, IRKind::Process { kind: ProcessKind::Initial, .. })
     });
-    assert!(p.is_some(), "找不到 Initial Process");
+    assert!(p.is_some(), "Initial Process not found");
 
     if let Some(pid) = p {
-        // Process 的 control_in 包含过程体
-        assert!(out.hir_pool.control_in_len(pid) > 0, "Process 应有 body");
+        // Process control_in contains the process body
+        assert!(
+            out.hir_pool.control_in_len(pid) > 0,
+            "Process should have body"
+        );
     }
 }
 
@@ -112,10 +115,14 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let fork = out.find(|k| matches!(k, IRKind::Fork));
-    assert!(fork.is_some(), "找不到 Fork 节点");
+    assert!(fork.is_some(), "Fork node not found");
 
     if let Some(fid) = fork {
-        assert_eq!(out.hir_pool.control_in_len(fid), 2, "Fork 应有 2 个分支");
+        assert_eq!(
+            out.hir_pool.control_in_len(fid),
+            2,
+            "Fork should have 2 branches"
+        );
     }
 }
 
@@ -136,10 +143,10 @@ endmodule
     );
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
-    // 可能有 Join 节点
+    // Should have a Join node
     let join =
         out.find(|k| matches!(k, IRKind::Join { kind: JoinKind::Any, .. }));
-    assert!(join.is_some(), "找不到 JoinAny");
+    assert!(join.is_some(), "JoinAny not found");
 }
 
 #[test]
@@ -160,11 +167,11 @@ endmodule
 
     let join =
         out.find(|k| matches!(k, IRKind::Join { kind: JoinKind::None, .. }));
-    assert!(join.is_some(), "找不到 JoinNone");
+    assert!(join.is_some(), "JoinNone not found");
 }
 
 // ================================================================
-// Jump（控制流跳转）
+// Jump (control flow jump)
 // ================================================================
 
 #[test]
@@ -181,10 +188,14 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let j = out.find(|k| matches!(k, IRKind::Jump { kind: JumpKind::Return }));
-    assert!(j.is_some(), "找不到 Return Jump");
+    assert!(j.is_some(), "Return Jump not found");
 
     if let Some(jid) = j {
-        assert_eq!(out.hir_pool.data_in_len(jid), 0, "void Return 无返回值");
+        assert_eq!(
+            out.hir_pool.data_in_len(jid),
+            0,
+            "void Return has no return value"
+        );
     }
 }
 
@@ -202,13 +213,13 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let j = out.find(|k| matches!(k, IRKind::Jump { kind: JumpKind::Return }));
-    assert!(j.is_some(), "找不到 Return Jump");
+    assert!(j.is_some(), "Return Jump not found");
 
     if let Some(jid) = j {
         assert_eq!(
             out.hir_pool.data_in_len(jid),
             1,
-            "Return 应有 1 个返回值表达式"
+            "Return should have 1 return value expression"
         );
     }
 }
@@ -231,7 +242,7 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let j = out.find(|k| matches!(k, IRKind::Jump { kind: JumpKind::Break }));
-    assert!(j.is_some(), "找不到 Break Jump");
+    assert!(j.is_some(), "Break Jump not found");
 }
 
 #[test]
@@ -253,7 +264,7 @@ endmodule
 
     let j =
         out.find(|k| matches!(k, IRKind::Jump { kind: JumpKind::Continue }));
-    assert!(j.is_some(), "找不到 Continue Jump");
+    assert!(j.is_some(), "Continue Jump not found");
 }
 
 // ================================================================
@@ -275,15 +286,15 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let w = out.find(|k| matches!(k, IRKind::Wait { .. }));
-    assert!(w.is_some(), "找不到 Wait 节点");
+    assert!(w.is_some(), "Wait node not found");
 
     if let Some(wid) = w {
-        assert_eq!(out.hir_pool.data_in_len(wid), 1, "Wait 应有 1 个 cond");
+        assert_eq!(out.hir_pool.data_in_len(wid), 1, "Wait should have 1 cond");
     }
 }
 
 // ================================================================
-// Process 有 data_in（sensitivity list）
+// Process with data_in (sensitivity list)
 // ================================================================
 
 #[test]
@@ -301,13 +312,13 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let p = out.find(|k| matches!(k, IRKind::Process { .. }));
-    assert!(p.is_some(), "找不到 Process");
+    assert!(p.is_some(), "Process not found");
 
     if let Some(pid) = p {
-        // Process data_in 包含 EventControl（sensitivity list）
+        // Process data_in contains EventControl (sensitivity list)
         let has_event = out.hir_pool.data_in(pid).iter().any(|&child| {
             matches!(out.hir_pool.kind(child), IRKind::EventControl { .. })
         });
-        assert!(has_event, "Process 应有 sensitivity EventControl");
+        assert!(has_event, "Process should have sensitivity EventControl");
     }
 }

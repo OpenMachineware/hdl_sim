@@ -1,13 +1,13 @@
-//! 层次化实例化高级测试
+//! Hierarchical instantiation advanced tests
 //!
-//! 覆盖：命名端口连接、深层嵌套、实例化模块验证、端口匹配、
-//! 多重实例化
+//! Coverage: named port connections, deep nesting, instantiated module
+//! verification, port matching, multiple instantiation
 
 use hdlsim::SemaErrorKind;
 use hdlsim::driver::sema_check;
 use hdlsim::driver::sema_check::ParserError;
 
-// ── 命名端口连接（已支持的语法） ────────────────────────
+// ── Named port connections (supported syntax) ─────────────
 
 #[test]
 fn named_port_single_output() {
@@ -56,7 +56,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 深层嵌套 ─────────────────────────────────────────
+// ── Deep nesting ────────────────────────────────────────
 
 #[test]
 fn three_level_nested() {
@@ -98,7 +98,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 多重实例化与不同模块 ────────────────────────────────
+// ── Multiple instantiation and different modules ──────────
 
 #[test]
 fn multiple_instances_same_module() {
@@ -151,7 +151,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 模块重定义 ────────────────────────────────────────
+// ── Module redefinition ──────────────────────────────────
 
 #[test]
 fn module_already_defined() {
@@ -166,7 +166,7 @@ endmodule
     assert!(!out.ok());
 }
 
-// ── 模块未找到 ────────────────────────────────────────
+// ── Module not found ─────────────────────────────────────
 
 #[test]
 fn module_not_found() {
@@ -177,6 +177,7 @@ module top;
 endmodule
 "#,
     );
-    // TODO: 应报错，但 sema 目前未验证实例化模块是否存在
+    // TODO: should error, but sema does not yet verify that
+    // the instantiated module exists
     assert!(!out.ok());
 }

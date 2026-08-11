@@ -1,5 +1,5 @@
-//! 过程控制：fork..join / disable / disable fork
-//! 过程赋值变体：force / release / deassign
+//! Procedural control: fork..join / disable / disable fork
+//! Procedural assignment variants: force / release / deassign
 
 use hdlsim::driver::sema_check;
 
@@ -152,7 +152,7 @@ fn test_force_with_expression_rhs() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_force_undeclared_lhs() {

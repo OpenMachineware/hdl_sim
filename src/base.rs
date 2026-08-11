@@ -1,4 +1,4 @@
-//! libbase - 编译器基础库
+//! libbase - compiler foundation library
 
 pub mod arena;
 pub mod color;
@@ -14,7 +14,7 @@ pub mod symbol_pool;
 pub mod timer;
 pub mod type_pool;
 
-// 便捷导出
+// Convenience re-exports
 pub use arena::{DroplessArena, TypedArena};
 pub use color::{Color, Style, StyledString};
 pub use diagnostics::{

@@ -6,7 +6,7 @@
 //!
 //! Also handles short-circuit cases:
 //!   $and (x, $const(0))  →  $const(0)
-//!   $or  (x, $const(全1)) →  $const(全1)
+//!   $or  (x, $const(all-ones)) -> $const(all-ones)
 
 use crate::base::{SymbolId, TypeId};
 use crate::lir::cell::{CellId, CellPort, LIRCellKind, ParamValue, WireId};

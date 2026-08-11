@@ -53,20 +53,20 @@ fn test_include_inside_inactive_branch() {
     with_lexer(src, &[], |lt, _| {
         let tokens = Tokens::collect_simple(lt);
 
-        // 1. 不应该有任何错误
+        // 1. should have no errors
         assert!(
             tokens.errors.is_empty(),
             "unexpected errors in inactive include: {:?}",
             tokens.errors
         );
 
-        // 2. 不应该有 pending include
-        // （如果你暴露了 pending_include，也可以断言）
+        // 2. should have no pending include
+        // (if you expose pending_include, you can also assert)
         //
-        // 例如：
+        // e.g.:
         // assert!(lt.pending_include.is_none());
 
-        // 3. token 流应该是空的（除了 EOF）
+        // 3. token stream should be empty (except EOF)
         let non_eof: Vec<_> = tokens
             .tokens
             .iter()
@@ -101,18 +101,18 @@ endmodule
 `endif
 "#;
 
-    // 最简文件解析：top 能解析 sub
+    // minimal file parsing: top can parse sub
     with_lexer(top, &[("sub.sv", sub)], |lt, _| {
         let tokens = Tokens::collect_simple(lt);
 
-        // 1. 不应该有任何错误
+        // 1. should have no errors
         assert!(
             tokens.errors.is_empty(),
             "unexpected errors: {:?}",
             tokens.errors
         );
 
-        // 2. `B 应该展开为 1
+        // 2. `B should expand to 1
         let has_one =
             tokens.tokens.iter().filter_map(|r| r.as_ref().ok()).any(|tok| {
                 if let TokenKind::IntegerLiteral(iv) = &tok.kind {

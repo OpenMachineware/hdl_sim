@@ -9,7 +9,7 @@
 //!   $shl (x, $const(0))     →  x         (x << 0 = x)
 //!   $shr (x, $const(0))     →  x         (x >> 0 = x)
 //!   $sshr(x, $const(0))     →  x
-//!   $and (x, $const(全1))    →  x
+//!   $and (x, $const(all-ones)) -> x
 //!   $or  (x, $const(0))     →  x
 //!   $xor (x, $const(0))     →  x
 //!   $mux ($const(0), a, b)  →  a         (S=0 ⇒ Y=A)

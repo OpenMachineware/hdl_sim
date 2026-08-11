@@ -1,16 +1,18 @@
-//! SoA (Struct-of-Arrays) 信号存储
+//! SoA (Struct-of-Arrays) signal storage
 //!
-//! 将 FourStateValue 拆分为独立的 value 和 xz_mask 数组，
-//! 对 SIMD 批量操作更友好，同时提升缓存局部性。
+//! Splits FourStateValue into separate value and xz_mask arrays,
+//! which is friendlier for SIMD batch operations and improves cache
+//! locality.
 
 use crate::base::FourStateValue;
 use crate::base::SymbolId;
 use rustc_hash::FxHashMap;
 
-/// SoA 信号存储
+/// SoA signal storage
 ///
-/// 信号数据以 {value[], xz_mask[]} 形式存储，signal index → 数组偏移。
-/// `index` 表将全局 SymbolId 映射到数组中的位置。
+/// Signal data is stored as {value[], xz_mask[]} pairs; signal index →
+/// array offset. The `index` table maps global SymbolId to the position
+/// in the arrays.
 #[derive(Clone)]
 pub struct SignalStore {
     pub values: Vec<u64>,
@@ -19,7 +21,7 @@ pub struct SignalStore {
 }
 
 impl SignalStore {
-    /// 创建一个空的 SignalStore
+    /// Create an empty SignalStore
     pub fn new() -> Self {
         SignalStore {
             values: Vec::new(),
@@ -28,7 +30,7 @@ impl SignalStore {
         }
     }
 
-    /// 预分配指定数量的信号槽位
+    /// Pre-allocate the given number of signal slots
     pub fn with_capacity(capacity: usize) -> Self {
         SignalStore {
             values: Vec::with_capacity(capacity),
@@ -37,7 +39,7 @@ impl SignalStore {
         }
     }
 
-    /// 分配一个信号槽位并返回其索引
+    /// Allocate a signal slot and return its index
     pub fn allocate(&mut self, symbol: SymbolId) -> usize {
         let idx = self.values.len();
         self.values.push(0);
@@ -46,7 +48,7 @@ impl SignalStore {
         idx
     }
 
-    /// 批量分配信号槽位
+    /// Batch allocate signal slots
     pub fn allocate_batch<I: IntoIterator<Item = SymbolId>>(
         &mut self,
         symbols: I,
@@ -56,7 +58,7 @@ impl SignalStore {
         }
     }
 
-    /// 按 SymbolId 读取
+    /// Read by SymbolId
     #[inline]
     pub fn get(&self, symbol: SymbolId) -> FourStateValue {
         match self.index.get(&symbol) {
@@ -68,7 +70,7 @@ impl SignalStore {
         }
     }
 
-    /// 按 SymbolId 写入
+    /// Write by SymbolId
     #[inline]
     pub fn set(&mut self, symbol: SymbolId, val: FourStateValue) {
         if let Some(&idx) = self.index.get(&symbol) {
@@ -77,75 +79,75 @@ impl SignalStore {
         }
     }
 
-    /// 按索引读取 value
+    /// Read value by index
     #[inline]
     pub fn get_value(&self, idx: usize) -> u64 {
         self.values[idx]
     }
 
-    /// 按索引读取 xz_mask
+    /// Read xz_mask by index
     #[inline]
     pub fn get_xz_mask(&self, idx: usize) -> u64 {
         self.xz_masks[idx]
     }
 
-    /// 按索引写入 value 和 xz_mask
+    /// Write value and xz_mask by index
     #[inline]
     pub fn set_idx(&mut self, idx: usize, value: u64, xz_mask: u64) {
         self.values[idx] = value;
         self.xz_masks[idx] = xz_mask;
     }
 
-    /// 按 SymbolId 获取索引
+    /// Get index by SymbolId
     #[inline]
     pub fn index_of(&self, symbol: SymbolId) -> Option<usize> {
         self.index.get(&symbol).copied()
     }
 
-    /// 信号总数
+    /// Total number of signals
     #[inline]
     pub fn len(&self) -> usize {
         self.values.len()
     }
 
-    /// 是否为空
+    /// Whether empty
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
 
-    /// 删除所有信号
+    /// Remove all signals
     pub fn clear(&mut self) {
         self.values.clear();
         self.xz_masks.clear();
         self.index.clear();
     }
 
-    /// 获取 values 切片引用
+    /// Get values slice reference
     #[inline]
     pub fn values_slice(&self) -> &[u64] {
         &self.values
     }
 
-    /// 获取 xz_masks 切片引用
+    /// Get xz_masks slice reference
     #[inline]
     pub fn xz_masks_slice(&self) -> &[u64] {
         &self.xz_masks
     }
 
-    /// 获取 values 可变切片
+    /// Get mutable values slice
     #[inline]
     pub fn values_slice_mut(&mut self) -> &mut [u64] {
         &mut self.values
     }
 
-    /// 获取 xz_masks 可变切片
+    /// Get mutable xz_masks slice
     #[inline]
     pub fn xz_masks_slice_mut(&mut self) -> &mut [u64] {
         &mut self.xz_masks
     }
 
-    /// 制作快照（深拷贝 values 和 xz_masks）
+    /// Create a snapshot (deep-copy values and xz_masks)
     pub fn snapshot(&self) -> SignalSnapshot {
         SignalSnapshot {
             values: self.values.clone(),
@@ -154,14 +156,15 @@ impl SignalStore {
     }
 }
 
-/// 信号快照，用于冲突检测
+/// Signal snapshot, used for conflict detection
 pub struct SignalSnapshot {
     pub values: Vec<u64>,
     pub xz_masks: Vec<u64>,
 }
 
 impl SignalSnapshot {
-    /// 将快照与当前 SignalStore 比较，冲突位设为 X
+    /// Compare snapshot against current SignalStore; conflicting bits
+    /// are set to X
     pub fn merge_into(&self, store: &mut SignalStore) {
         let n = store.len();
         for i in 0..n {

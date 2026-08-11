@@ -1,17 +1,20 @@
-//! 解释执行器
+//! Interpreter
 //!
-//! 遍历 MIR 模块中的每个函数，以四态语义逐指令解释执行。
+//! Traverses each function in a MIR module, interpreting instructions
+//! with four-state semantics one by one.
 //!
-//! # 使用方式
+//! # Usage
 //!
-//! **方式1: 收敛仿真 (simulate)** — 自动并行执行所有函数直到信号收敛
+//! **Mode 1: Convergent simulation (simulate)** — auto-parallel
+//! execution of all functions until signals converge
 //!
 //! ```ignore
 //! let mut interp = Interpreter::new(&module);
 //! let stats = interp.simulate(100);
 //! ```
 //!
-//! **方式2: 单函数执行 (execute)** — 手动逐函数执行（向后兼容）
+//! **Mode 2: Single-function execution (execute)** — manual
+//! per-function execution (backward compatible)
 //!
 //! ```ignore
 //! let mut interp = Interpreter::new(&module);
@@ -30,7 +33,7 @@ use crate::mir::{BlockId, MIRBlock, MIRFunction, MIRInst, MIRModule};
 
 use super::SignalStore;
 
-/// 线程局部写入缓冲
+/// Thread-local write buffer
 #[derive(Debug, Clone, Default)]
 pub struct LocalInterp {
     pub writes: Vec<(usize, FourStateValue)>,
@@ -47,38 +50,38 @@ impl LocalInterp {
     }
 }
 
-/// 仿真统计
+/// Simulation statistics
 #[derive(Debug, Clone, Default)]
 pub struct SimulationStats {
     pub iterations: usize,
 }
 
-/// 解释执行器
+/// Interpreter
 ///
-/// 信号存储使用 SoA 布局（`SignalStore`），
-/// 支持收敛仿真和逐函数执行两种模式。
+/// Signal storage uses SoA layout (`SignalStore`);
+/// supports both convergent simulation and per-function execution.
 pub struct Interpreter<'a> {
     pub module: Option<&'a MIRModule>,
-    /// SoA 信号存储（公开，向后兼容）
+    /// SoA signal storage (public, backward-compatible)
     pub signals: SignalStore,
-    /// 追踪/调试开关
+    /// Trace / debug flag
     pub trace: bool,
-    /// 寄存器缓冲（复用）
+    /// Register buffer (reused)
     regs: Vec<FourStateValue>,
-    /// 线程局部写入缓冲（复用，非并行模式用）
+    /// Thread-local write buffer (reused, non-parallel mode)
     local: LocalInterp,
-    /// 最大时间/迭代
+    /// Max time / iterations
     max_time: usize,
 }
 
 impl<'a> Interpreter<'a> {
-    /// 【新API】创建解释器并分配所有信号
+    /// [New API] Create interpreter and allocate all signals
     ///
-    /// 传入 MIR 模块，自动分配信号索引。
+    /// Takes a MIR module; auto-assigns signal indices.
     pub fn new(module: &'a MIRModule) -> Self {
         let mut signals = SignalStore::new();
 
-        // 从所有指令中扫描 Load/Store 来收集信号
+        // scan Load/Store from all instructions to collect signals
         for func in &module.functions {
             for block in &func.blocks {
                 for inst in &block.insts {
@@ -93,7 +96,7 @@ impl<'a> Interpreter<'a> {
                     }
                 }
             }
-            // 也检查 func.signals
+            // also check func.signals
             for &sym in &func.signals {
                 if signals.index_of(sym).is_none() {
                     signals.allocate(sym);
@@ -111,9 +114,9 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// 【旧API兼容】创建空解释器，用于逐函数执行模式
+    /// [Old API compatible] Create empty interpreter for per-function mode
     ///
-    /// 信号槽位在首次 Store 时自动分配。
+    /// Signal slots are auto-allocated on first Store.
     pub fn new_empty() -> Interpreter<'static> {
         Interpreter {
             module: None,
@@ -125,47 +128,48 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// 设置信号初始值
+    /// Set signal initial value
     pub fn set_initial(&mut self, sym: SymbolId, val: FourStateValue) {
-        // 确保信号有槽位
+        // ensure signal has a slot
         if self.signals.index_of(sym).is_none() {
             self.signals.allocate(sym);
         }
         self.signals.set(sym, val);
     }
 
-    /// 读取信号值
+    /// Read signal value
     pub fn get_signal(&self, sym: SymbolId) -> FourStateValue {
         self.signals.get(sym)
     }
 
-    /// 获取 SoA 信号存储引用
+    /// Get a reference to the SoA signal store
     pub fn signal_store(&self) -> &SignalStore {
         &self.signals
     }
 
-    /// 设置最大时间/迭代次数
+    /// Set max time / iteration count
     pub fn set_max_time(&mut self, time: usize) {
         self.max_time = time;
     }
 
     // ====================================================================
-    // 新API：收敛仿真
+    // New API: convergent simulation
     // ====================================================================
 
-    /// 执行仿真直到收敛或达到最大迭代次数
+    /// Run simulation until convergence or max iterations
     ///
-    /// 每个迭代：
-    /// 1. 快照当前信号状态
-    /// 2. 并行执行所有函数，写入线程局部缓冲
-    /// 3. 合并写入 → 冲突位设为 X
-    /// 4. 检查收敛
+    /// Each iteration:
+    /// 1. Snapshot current signal state
+    /// 2. Execute all functions in parallel, writing to thread-local
+    ///    buffers
+    /// 3. Merge writes → conflicting bits become X
+    /// 4. Check for convergence
     pub fn simulate(&mut self, max_iters: usize) -> SimulationStats {
         let module = match self.module {
             Some(m) => m,
             None => return SimulationStats::default(),
         };
-        // 确保所有信号已分配
+        // ensure all signals are allocated
         for func in &module.functions {
             for block in &func.blocks {
                 for inst in &block.insts {
@@ -187,7 +191,7 @@ impl<'a> Interpreter<'a> {
             iterations += 1;
             let snapshot = self.signals.snapshot();
 
-            // 并行执行所有函数
+            // execute all functions in parallel
             let all_writes: Vec<Vec<(usize, FourStateValue)>> = module
                 .functions
                 .par_iter()
@@ -206,17 +210,17 @@ impl<'a> Interpreter<'a> {
                 })
                 .collect();
 
-            // 合并写入
+            // merge writes
             for writes in all_writes {
                 for (idx, val) in writes {
                     self.signals.set_idx(idx, val.value, val.xz_mask);
                 }
             }
 
-            // 冲突合并
+            // merge conflicts
             snapshot.merge_into(&mut self.signals);
 
-            // 收敛检查
+            // convergence check
             if self.signals.values_slice() == snapshot.values.as_slice()
                 && self.signals.xz_masks_slice() == snapshot.xz_masks.as_slice()
             {
@@ -228,18 +232,18 @@ impl<'a> Interpreter<'a> {
     }
 
     // ====================================================================
-    // 旧API兼容：单函数执行
+    // Old API compatible: single-function execution
     // ====================================================================
 
-    /// 执行单个 MIRFunction（向后兼容）
+    /// Execute a single MIRFunction (backward-compatible)
     ///
-    /// 直接写入 signals，不做快照/冲突检测。
+    /// Writes directly to signals; no snapshot or conflict detection.
     pub fn execute(&mut self, func: &MIRFunction) {
         if func.blocks.is_empty() {
             return;
         }
 
-        // 确保寄存器足够
+        // ensure register capacity
         let vc = func.value_count as usize;
         if self.regs.len() < vc {
             self.regs.resize(vc, FourStateValue::x());
@@ -247,7 +251,7 @@ impl<'a> Interpreter<'a> {
             self.regs.fill(FourStateValue::x());
         }
 
-        // 从指令中预先扫描所有信号并分配槽位
+        // pre-scan all signals from instructions and allocate slots
         for block in &func.blocks {
             for inst in &block.insts {
                 match inst {
@@ -262,7 +266,7 @@ impl<'a> Interpreter<'a> {
             }
         }
 
-        // 也检查 func.signals（如果 builder 填充了的话）
+        // also check func.signals (if the builder has populated it)
         for &sym in &func.signals {
             if self.signals.index_of(sym).is_none() {
                 self.signals.allocate(sym);
@@ -271,7 +275,7 @@ impl<'a> Interpreter<'a> {
 
         self.local = LocalInterp::default();
 
-        // 使用临时变量避免 borrow 冲突
+        // use temp variable to avoid borrow conflicts
         {
             let signals_ref = &self.signals;
             Self::execute_function(
@@ -282,7 +286,7 @@ impl<'a> Interpreter<'a> {
             );
         }
 
-        // 应用写入
+        // apply writes
         let writes = self.local.take_writes();
         for (idx, val) in writes {
             self.signals.set_idx(idx, val.value, val.xz_mask);
@@ -290,7 +294,7 @@ impl<'a> Interpreter<'a> {
     }
 
     // ====================================================================
-    // 内部静态方法
+    // Internal static methods
     // ====================================================================
 
     fn execute_function(
@@ -395,7 +399,7 @@ impl<'a> Interpreter<'a> {
                 }
                 MIRInst::Phi { .. } => {}
 
-                // ---- 控制流 ----
+                // ---- Control flow ----
                 MIRInst::Jump { target } => {
                     queue.push_back(*target);
                 }
@@ -447,7 +451,7 @@ impl<'a> Interpreter<'a> {
     }
 }
 
-/// MUX: result = cond ? a : b（四态传播）
+/// MUX: result = cond ? a : b (4-state propagation)
 #[inline]
 fn mux_fourstate(
     cond: FourStateValue,

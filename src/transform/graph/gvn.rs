@@ -1,4 +1,4 @@
-//! 全局值编号 (GVN)
+//! Global value numbering (GVN)
 
 use super::{GraphPass, GraphPassContext, GraphPassResult, redirect_uses};
 use crate::hir::node::{IRKind, NodeId};
@@ -27,7 +27,7 @@ impl GraphPass for GVNPass {
                 continue;
             }
             let kind = pool.kind(id);
-            // 只对计算节点做 GVN
+            // Only perform GVN on computational nodes
             if !matches!(kind, IRKind::BinaryOp { .. } | IRKind::UnaryOp { .. })
             {
                 continue;
@@ -59,7 +59,7 @@ fn hash_node(kind: &IRKind, operands: &[NodeId]) -> u64 {
     for op in operands {
         op.0.hash(&mut hasher);
     }
-    // 对 BinaryOp/UnaryOp 的 opcode 也做哈希
+    // Also hash the opcode for BinaryOp/UnaryOp
     match kind {
         IRKind::BinaryOp { op, .. } => {
             (*op as u8).hash(&mut hasher);

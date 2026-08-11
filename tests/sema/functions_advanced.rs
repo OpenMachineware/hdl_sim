@@ -1,8 +1,9 @@
-//! 函数与任务进阶测试：自动存储、inout/output 参数、复杂返回类型
+//! Advanced function and task tests: automatic storage,
+//! inout/output parameters, complex return types
 
 use hdlsim::driver::sema_check;
 
-// ==================== 精确返回类型 ====================
+// ==================== Exact return types ====================
 
 #[test]
 fn function_with_packed_return() {
@@ -49,7 +50,7 @@ endmodule
 
 #[test]
 fn function_return_used_in_expr() {
-    // 函数返回类型用作表达式
+    // function return type used as expression
     let out = sema_check(
         r#"
 module m;
@@ -62,7 +63,7 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 }
 
-// ==================== void 返回类型 ====================
+// ==================== void return type ====================
 
 #[test]
 fn function_void_with_local_vars() {
@@ -92,7 +93,7 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 }
 
-// ==================== inout / output 参数方向 ====================
+// ==================== inout / output parameter direction ====================
 
 #[test]
 fn function_with_output_arg() {
@@ -125,7 +126,7 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 }
 
-// ==================== task 进阶 ====================
+// ==================== Advanced tasks ====================
 
 #[test]
 fn task_with_output_arg() {
@@ -160,7 +161,8 @@ endmodule
 
 #[test]
 fn automatic_function_with_locals() {
-    // automatic 支持，但只要不用递归调用（sema 暂不支持函数名入作用域）
+    // automatic is supported, but avoid recursion (sema does
+    // not yet support function name in scope)
     let out = sema_check(
         r#"
 module m;
@@ -175,7 +177,7 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn undeclared_in_function_body() {

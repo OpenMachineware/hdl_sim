@@ -1,4 +1,4 @@
-//! 代数简化：x+0→x, x*1→x, x&x→x, x|x→x 等
+//! Algebraic simplification: x+0 -> x, x*1 -> x, x&x -> x, x|x -> x, etc.
 
 use super::{
     GraphPass, GraphPassContext, GraphPassResult, is_const_one, is_const_zero,

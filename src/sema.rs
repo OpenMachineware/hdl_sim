@@ -1,12 +1,13 @@
-//! 语义分析 (Semantic Analysis)
+//! Semantic Analysis
 //!
-//! 职责：
-//! 1. 类型解析：将 AstType 解析为 TypePool 中的 TypeId
-//! 2. 符号解析：将 AstIdentifier 绑定到 SymbolPool 中的 SymbolId
-//! 3. 类型检查：检查运算符操作数类型是否匹配
-//! 4. 构建 HIR 的前置信息
+//! Responsibilities:
+//! 1. Type resolution: resolve AstType into TypeId in TypePool
+//! 2. Symbol resolution: bind AstIdentifier to SymbolId in SymbolPool
+//! 3. Type checking: verify operator operand type compatibility
+//! 4. Build the prerequisite information for HIR construction
 //!
-//! 所有语义错误通过 SemaError 收集，在进入 HIR 之前必须全部处理
+//! All semantic errors are collected via SemaError and must be
+//! fully handled before entering HIR
 
 pub mod context;
 pub mod error;

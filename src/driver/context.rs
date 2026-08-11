@@ -1,16 +1,19 @@
-//! Compile context - 编译配置与文件仓库
+//! Compile context - compile configuration and source repository
 //!
-//! 故意退化为薄壳：仅持有配置 + SourceDb，避免自引用。
-//! arena / 各 pool 由 pipeline 局部持有，结束后 move 出 owned 部分。
+//! Intentionally kept as a thin shell: it only holds the
+//! configuration + SourceDb to avoid self-references.
+//! The arena / pools are owned locally by the pipeline and their
+//! owned parts are moved out when it finishes.
 
 use crate::base::SourceDb;
 use crate::jit::SimdBackend;
 use std::path::PathBuf;
 
-/// 优化等级（v1 占位，pipeline 暂不消费）
+/// Optimization level (v1 placeholder, not yet consumed by the
+/// pipeline)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OptLevel {
-    /// 不优化
+    /// No optimization
     None,
     O1,
     O2,
@@ -23,18 +26,19 @@ impl Default for OptLevel {
     }
 }
 
-/// 编译配置
+/// Compile configuration
 #[derive(Debug, Clone)]
 pub struct CompileConfig {
-    /// 入口文件路径
+    /// Entry file path
     pub input_path: PathBuf,
-    /// 优化等级
+    /// Optimization level
     pub opt_level: OptLevel,
-    /// SIMD 后端（auto/neon/avx2/soft）
+    /// SIMD backend (auto/neon/avx2/soft)
     pub simd_backend: SimdBackend,
-    /// 并行线程数（None = 自动，0 = 禁用）
+    /// Parallel thread count (None = automatic, 0 = disabled)
     pub parallel_threads: Option<usize>,
-    /// 综合模式：为 true 时不可综合的语句将报错
+    /// Synthesis mode: when true, non-synthesizable statements
+    /// produce an error
     pub synthesis_mode: bool,
 }
 
@@ -50,16 +54,18 @@ impl Default for CompileConfig {
     }
 }
 
-/// 编译上下文
+/// Compile context
 ///
-/// 持有配置与文件仓库。pipeline 按值消费它。
+/// Holds the configuration and source repository. The pipeline
+/// consumes it by value.
 pub struct CompileCtx {
     pub config: CompileConfig,
     pub db: SourceDb,
 }
 
 impl CompileCtx {
-    /// 从入口文件路径构造（兼容 main.rs 的旧调用约定）。
+    /// Constructs from an entry file path (compatible with the old
+    /// calling convention in main.rs).
     pub fn new(input_path: impl Into<PathBuf>) -> Self {
         CompileCtx {
             config: CompileConfig {
@@ -70,7 +76,7 @@ impl CompileCtx {
         }
     }
 
-    /// 从完整配置构造。
+    /// Constructs from a full configuration.
     pub fn with_config(config: CompileConfig) -> Self {
         CompileCtx { config, db: SourceDb::new() }
     }

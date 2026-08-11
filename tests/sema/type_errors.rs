@@ -1,11 +1,11 @@
-//! 类型错误测试
+//! Type error tests
 //!
-//! 覆盖：未声明标识符、符号重定义、常量求值错误、
-//! 模块未找到、符号未找到
+//! Coverage: undeclared identifiers, symbol redefinition,
+//! constant evaluation errors, module not found, symbol not found
 
 use hdlsim::driver::sema_check;
 
-// ── 未声明标识符 ──────────────────────────────────────
+// ── Undeclared identifiers ───────────────────────────────
 
 #[test]
 fn undeclared_in_assign() {
@@ -66,7 +66,7 @@ endmodule
     assert!(out.has_undeclared());
 }
 
-// ── 符号重定义 ────────────────────────────────────────
+// ── Symbol redefinition ──────────────────────────────────
 
 #[test]
 fn variable_redefined_in_same_scope() {
@@ -81,7 +81,8 @@ endmodule
     assert!(!out.ok());
 }
 
-// ── 宽度不匹配（窄宽合法，仅验证不崩溃） ──────────────
+// ── Width mismatch (narrow→wide is legal, just verify
+//    no crash) ────────────────────────────────────────
 
 #[test]
 fn narrow_to_wide_ok() {
@@ -111,7 +112,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 作用域/遮盖 ──────────────────────────────────────
+// ── Scope / shadowing ────────────────────────────────────
 
 #[test]
 fn variable_shadowing_in_block() {
@@ -129,7 +130,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 多驱动 ────────────────────────────────────────────
+// ── Multiple drivers ─────────────────────────────────────
 
 #[test]
 fn multiple_drivers_to_logic() {
@@ -159,7 +160,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 不完整结构 ────────────────────────────────────────
+// ── Incomplete structure ─────────────────────────────────
 
 #[test]
 fn missing_endmodule() {
@@ -172,11 +173,11 @@ module top;
     assert!(!out.ok());
 }
 
-// ── 常量求值 ──────────────────────────────────────────
+// ── Constant evaluation ──────────────────────────────────
 
 #[test]
 fn const_eval_param_in_array_bounds() {
-    // W 是参数，sema 应能求值 [W-1:0]
+    // W is a parameter, sema should be able to eval [W-1:0]
     let out = sema_check(
         r#"
 module top #(parameter W = 8);
@@ -185,7 +186,7 @@ module top #(parameter W = 8);
 endmodule
 "#,
     );
-    // 参数在数组边界中的求值属于 sema 范围
+    // evaluating parameters in array bounds is in sema's scope
     assert!(
         out.parse_errors().is_empty(),
         "parse errors: {:?}",
@@ -193,7 +194,7 @@ endmodule
     );
 }
 
-// ── struct 不匹配 ─────────────────────────────────────
+// ── struct mismatch ──────────────────────────────────────
 
 #[test]
 fn struct_to_scalar_usage() {
@@ -206,11 +207,11 @@ module top;
 endmodule
 "#,
     );
-    // packed struct → scalar 允许（位宽匹配）
+    // packed struct → scalar allowed (width match)
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 端口类型方向 ──────────────────────────────────────
+// ── Port type direction ──────────────────────────────────
 
 #[test]
 fn named_port_arbitrary_order() {
@@ -228,7 +229,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 端口数量不匹配 ────────────────────────────────────
+// ── Port count mismatch ──────────────────────────────────
 
 #[test]
 fn port_count_mismatch_few_ports() {
@@ -243,7 +244,7 @@ module top;
 endmodule
 "#,
     );
-    // 端口数量不匹配应有错误
+    // port count mismatch should produce an error
     assert!(!out.ok());
 }
 

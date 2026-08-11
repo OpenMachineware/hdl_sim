@@ -1,6 +1,7 @@
-//! LexToken - 词法分析唯一调度中心
-//! 职责：驱动预处理器扫描、处理预处理结果、驱动Lexer切分Token
-//! 对应SV-2017 22章预处理+22.3节词法规则
+//! LexToken - the single dispatch center for lexical analysis
+//! Responsibility: drives the Preprocessor scan, processes preprocessor
+//! results, and drives the Lexer to tokenize.
+//! Maps to SV-2017 chapter 22 preprocessing + section 22.3 lexical rules.
 
 use crate::base::{FileId, SourceDb, Span, SymbolPool};
 use crate::lex::char_stream::CharStream;
@@ -12,8 +13,8 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 // ========================================================================
-// 文件栈条目：保存切换文件前的状态，支持嵌套include
-// 对应SV-2017 22.4节`include规则
+// File stack entry: saves the state before switching files, supports
+// nested includes. Maps to SV-2017 section 22.4 `include rules.
 // ========================================================================
 #[derive(Debug)]
 struct FileStackEntry {
@@ -27,40 +28,44 @@ struct FileStackEntry {
 }
 
 // ========================================================================
-// LexToken：唯一调度入口
+// LexToken: the single dispatch entry point
 // ========================================================================
 //
-// 双生命周期：
-// - `'a`：db / CharStream / Preprocessor 借用，同时也是 AST arena 的生命周期
-//         （Parser 会把 `'a` 传给 AstNode<'a>）。
-// - `'s`：对 SymbolPool 的可变借用，独立于 `'a`。
+// Dual lifetimes:
+// - `'a`: borrow of db / CharStream / Preprocessor, also the lifetime of the
+//         AST arena (the Parser passes `'a` into AstNode<'a>).
+// - `'s`: mutable borrow of the SymbolPool, independent of `'a`.
 //
-// 拆分的目的：解析结束后 `Vec<AstNode<'a>>` 只携带 `'a`（arena），
-// 不再锁住 SymbolPool，使 driver 能在 sema 阶段重新 `&mut symbols`。
+// Reason for splitting: after parsing, `Vec<AstNode<'a>>` only carries `'a`
+// (the arena) and no longer holds the SymbolPool, allowing the driver to
+// re-borrow `&mut symbols` during the sema phase.
 pub struct LexToken<'a, 's> {
-    /// 字符流：统一管理文件内容和位置，对应SV-2017 22.2节源字符处理规则
+    /// Character stream: manages file content and position uniformly,
+    /// maps to SV-2017 section 22.2 source character handling rules
     stream: CharStream<'a>,
-    /// 预处理器：纯扫描预处理单元，无调度逻辑
+    /// Preprocessor: purely scans preprocessor units, no dispatch logic
     preprocessor: Preprocessor<'a>,
-    /// 词法分析器：切分Token，对应SV-2017 22.3节词法规则
+    /// Lexer: tokenizes, maps to SV-2017 section 22.3 lexical rules
     lexer: Lexer,
-    /// 符号池：统一管理所有标识符/字符串
+    /// Symbol pool: manages all identifiers/strings uniformly
     symbols: &'s mut SymbolPool<'a>,
-    /// 待回流扫描缓冲区：存放宏展开结果/include文件内容，支持嵌套扫描
-    /// 对应SV-2017 22.5.1节宏展开回流规则
+    /// Pending re-scan buffer: holds macro expansion results / include file
+    /// contents, supports nested scanning. Maps to SV-2017 section 22.5.1
+    /// macro expansion re-scan rules
     scan_buffer: VecDeque<String>,
-    /// 当前正在切分的文本
+    /// Text currently being tokenized
     current_text: String,
-    current_text_span: Span, // 当前current_text在源文件中的位置
+    current_text_span: Span, // position of current_text in the source file
     current_pos: usize,
-    /// 文件栈：支持嵌套include，对应SV-2017 22.4节`include规则
+    /// File stack: supports nested includes, maps to SV-2017 section 22.4
+    /// `include rules
     file_stack: Vec<FileStackEntry>,
-    /// 待处理的include请求
+    /// Pending include request
     pending_include: Option<(PathBuf, Span)>,
-    /// 是否扫描到EOF
+    /// Whether EOF has been reached while scanning
     eof: bool,
-    eof_returned: bool, // 是否已向调用方返回过Eof
-    /// 收集的错误
+    eof_returned: bool, // whether Eof has already been returned to the caller
+    /// Collected errors
     errors: LexErrorCollector,
 }
 
@@ -89,7 +94,7 @@ impl<'a, 's> LexToken<'a, 's> {
     }
 
     // ========================================================================
-    // 公开接口：自动处理include暂停/恢复
+    // Public interface: automatically handles include pause/resume
     // ========================================================================
     pub fn next_token_drive<F>(
         &mut self,
@@ -98,30 +103,33 @@ impl<'a, 's> LexToken<'a, 's> {
     where
         F: FnMut(&PathBuf) -> Option<FileId>,
     {
-        // 已经返回过Eof，直接返回None，终止调用方的循环
+        // Eof has already been returned; return None to terminate the
+        // caller's loop.
         if self.eof_returned {
             return None;
         }
 
         loop {
             let maybe_token = self.next_token();
-            // 每轮循环都将预处理阶段收集的错误合并到 LexToken
+            // On each loop, merge the errors collected by the preprocessing
+            // phase into LexToken.
             for e in self.preprocessor.take_errors() {
                 self.errors.push(e);
             }
             if let Some(token) = maybe_token {
                 return Some(token);
             }
-            // 处理pending include
+            // Handle the pending include.
             if let Some((path, _span)) = self.pending_include.take() {
                 if let Some(id) = resolve(&path) {
                     self.push_include_file(id);
                     continue;
                 }
-                // 解析失败，保留错误状态
+                // Resolution failed; keep the error state.
                 return None;
             }
-            // eof检查已由load_next_text统一处理，这里直接返回None
+            // The eof check is handled uniformly by load_next_text, so just
+            // return None here.
             return None;
         }
     }
@@ -143,10 +151,11 @@ impl<'a, 's> LexToken<'a, 's> {
     }
 
     // ========================================================================
-    // 核心逻辑：拆分为职责单一的函数，避免百行长函数
+    // Core logic: split into single-responsibility functions to avoid
+    // hundred-line monoliths
     // ========================================================================
     fn next_token(&mut self) -> Option<Result<Token, LexError>> {
-        // 优先处理当前文本中的token
+        // Prefer handling tokens in the current text first.
         while self.current_pos < self.current_text.len() {
             let remaining = &self.current_text[self.current_pos..];
             if let Some((token, consumed)) =
@@ -160,44 +169,48 @@ impl<'a, 's> LexToken<'a, 's> {
                 self.current_pos += consumed;
                 return Some(Ok(token));
             } else {
-                // 无法识别的字符，跳过（错误已由Lexer收集）
+                // Unrecognized character, skip it (the error is already
+                // collected by the Lexer).
                 let c = remaining.chars().next().unwrap();
                 self.current_pos += c.len_utf8();
             }
         }
 
-        //【关键】当前文本处理完毕，必须清空！
-        // 否则下次进来 self.current_pos < self.current_text.len() (0 < 0 是 false)
-        // 但如果有什么地方把 current_text 设成了空字符串，它就会一直循环
+        // [Key] The current text has been fully processed and MUST be cleared!
+        // Otherwise, the next entry would satisfy
+        // self.current_pos < self.current_text.len() (0 < 0 is false).
+        // But if somewhere current_text is set to an empty string, it would
+        // loop forever.
         self.current_text.clear();
         self.current_pos = 0;
-        // 重置 span 避免悬空引用（好习惯）
+        // Reset the span to avoid dangling references (good practice).
         self.current_text_span = Span::new(
             self.stream.file_id(),
             self.stream.pos(),
             self.stream.pos(),
         );
 
-        // 当前文本处理完毕，加载下一段文本
+        // Current text processed; load the next piece of text.
         // self.load_next_text()
 
         loop {
-            // 新增循环：处理load_next_text返回None的情况
+            // New loop: handle the case where load_next_text returns None.
             match self.load_next_text() {
-                Some(result) => return Some(result), // 得到Token，直接返回
+                Some(result) => return Some(result), // got a token, return it
                 None => {
-                    // load_next_text返回None，检查是否是待处理的include
+                    // load_next_text returned None; check for a pending include.
                     if let Some((path, _span)) = self.pending_include.take() {
-                        // 用 SourceDb 的路径索引查 FileId
+                        // Look up the FileId using SourceDb's path index.
                         let db = self.stream.db();
                         let new_file_id = db.find_by_path(&path).expect(
                             &format!("include file not found: {:?}", path),
                         );
                         self.push_include_file(new_file_id);
-                        // 切换文件后，继续循环加载新文件的内容
+                        // After switching files, continue the loop to load
+                        // the new file's content.
                         continue;
                     } else {
-                        // 没有待处理的include，确实到Eof了
+                        // No pending include; this is really EOF.
                         return None;
                     }
                 }
@@ -205,9 +218,10 @@ impl<'a, 's> LexToken<'a, 's> {
         }
     }
 
-    /// 加载下一段待扫描文本：优先处理回流缓冲区，再驱动Preprocessor扫描
+    /// Load the next piece of text to scan: prefer the re-scan buffer, then
+    /// drive the Preprocessor to scan.
     fn load_next_text(&mut self) -> Option<Result<Token, LexError>> {
-        // 已经eof就直接返回Eof，不再进入任何扫描逻辑
+        // Already at EOF, return Eof directly without entering any scan logic.
         if self.eof {
             return Some(Ok(Token::eof(
                 self.stream.file_id(),
@@ -215,40 +229,43 @@ impl<'a, 's> LexToken<'a, 's> {
             )));
         }
 
-        // 检查include后的EOF，处理文件回退
+        // Check for EOF after an include, and handle file rollback.
         if self.stream.is_eof() && self.check_include_eof() {
             return self.load_next_text();
         }
-        // 优先处理回流缓冲区中的文本
+        // Prefer the text in the re-scan buffer.
         if let Some(text) = self.scan_buffer.pop_front() {
             self.current_text = text;
             self.current_pos = 0;
             return self.next_token();
         }
 
-        // 驱动Preprocessor扫描字符流
+        // Drive the Preprocessor to scan the character stream.
         loop {
             match self.preprocessor.next(&mut self.stream, self.symbols) {
                 PreprocessResult::Text(text, span) => {
-                    // 1. 裁剪Text的前导空白（包括换行、空格、tab等）
+                    // 1. Trim the leading whitespace of the text (including
+                    //    newlines, spaces, tabs, etc.).
                     let leading_ws_len = text.len() - text.trim_start().len();
                     let trimmed_text = text.trim_start();
 
-                    // 2. 全是空白的话直接跳过，继续扫描，彻底避免自旋
+                    // 2. If it's all whitespace, skip it and keep scanning to
+                    //    completely avoid spin-waiting.
                     if trimmed_text.is_empty() {
                         continue;
                     }
 
-                    // 3. 修正span：起始位置跳过前导空白的字节长度
+                    // 3. Correct the span: the start position skips the byte
+                    //    length of the leading whitespace.
                     let adjusted_span = Span::new(
                         span.file,
                         span.start + leading_ws_len,
                         span.end,
                     );
 
-                    // 4. 保存裁剪后的文本和修正后的span
+                    // 4. Save the trimmed text and the corrected span.
                     self.current_text = trimmed_text.to_string();
-                    self.current_text_span = adjusted_span; // 新增字段，存当前文本的源文件位置
+                    self.current_text_span = adjusted_span; // new field, stores the source position of the current text
                     self.current_pos = 0;
 
                     return self.next_token();
@@ -267,8 +284,10 @@ impl<'a, 's> LexToken<'a, 's> {
                     self.eof = true;
                     self.eof_returned = true;
 
-                    // Eof的Span必须衔接上一个Token，而不是stream的旧位置
-                    // current_text_span.end 就是当前扫描文本的真实结束位置
+                    // The Eof Span must join the previous token, not the
+                    // stream's stale position.
+                    // current_text_span.end is the true end position of the
+                    // text currently being scanned.
                     let eof_pos = self.current_text_span.end;
 
                     return Some(Ok(Token::eof(
@@ -277,16 +296,18 @@ impl<'a, 's> LexToken<'a, 's> {
                     )));
                 }
                 PreprocessResult::Error(err) => {
-                    // 把错误保存起来，在上层解析
+                    // Save the error for handling in the upper layer.
                     self.errors.push(err);
-                    continue; // 继续扫描，不中断
+                    continue; // keep scanning, do not interrupt
                 }
             }
         }
     }
 
-    /// 处理宏调用：展开后将结果放入回流缓冲区，由Preprocessor重新扫描
-    /// 对应SV-2017 22.5.1节宏展开规则，支持嵌套宏/宏内include
+    /// Handle a macro call: after expansion, put the result into the re-scan
+    /// buffer for the Preprocessor to re-scan. Maps to SV-2017 section 22.5.1
+    /// macro expansion rules; supports nested macros / macros containing
+    /// includes.
     fn handle_macro_call(
         &mut self,
         call: MacroCall,
@@ -295,7 +316,8 @@ impl<'a, 's> LexToken<'a, 's> {
         let result = self.preprocessor.expand_macro(&call, self.symbols);
         match result {
             Ok(expanded) => {
-                // SV规定：宏展开结果不能包含`include，提前检查
+                // SV rules: macro expansion results cannot contain `include;
+                // check in advance.
                 if expanded.contains("`include") {
                     let macro_name =
                         self.symbols.get_name(macro_name_id).to_string();
@@ -307,12 +329,14 @@ impl<'a, 's> LexToken<'a, 's> {
                     self.preprocessor.expansion.pop();
                     return None;
                 }
-                // 将展开结果放入回流缓冲区，重新进入Preprocessor扫描
+                // Put the expansion result into the re-scan buffer and re-enter
+                // the Preprocessor scan.
                 self.scan_buffer.push_back(expanded);
                 self.current_text.clear();
                 self.current_pos = 0;
                 let result = self.load_next_text();
-                // 展开完成后从栈中弹出，防止栈泄漏导致深度误判
+                // After expansion, pop from the stack to prevent stack leaks
+                // that could cause depth misjudgment.
                 self.preprocessor.expansion.pop();
                 result
             }
@@ -324,8 +348,9 @@ impl<'a, 's> LexToken<'a, 's> {
         }
     }
 
-    /// 切换include文件：保存当前状态，加载新文件，不清空回流缓冲区
-    /// 对应SV-2017 22.4节`include规则，支持嵌套include
+    /// Switch include files: save the current state, load the new file, and
+    /// do not clear the re-scan buffer. Maps to SV-2017 section 22.4 `include
+    /// rules; supports nested includes.
     fn push_include_file(&mut self, new_file_id: FileId) {
         let entry = FileStackEntry {
             file_id: self.stream.current_file(),
@@ -342,7 +367,8 @@ impl<'a, 's> LexToken<'a, 's> {
         self.current_text.clear();
     }
 
-    /// 检查include后的EOF：如果是include文件的EOF，回退到上一个文件
+    /// Check for EOF after an include: if it is the EOF of an include file,
+    /// roll back to the previous file.
     fn check_include_eof(&mut self) -> bool {
         if !self.stream.is_eof() {
             return false;

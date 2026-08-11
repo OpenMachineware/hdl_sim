@@ -1,10 +1,12 @@
-//! 模块层次：模块实例化、命名端口连接
-//! 注：当前 parser 仅支持命名端口连接 `mod inst (.p(s))`，
-//! 不支持位置端口连接 `mod inst (s1, s2)`。
+//! Module hierarchy: module instantiation, named port
+//! connections
+//! Note: the current parser only supports named port connections
+//! `mod inst (.p(s))`; positional port connections
+//! `mod inst (s1, s2)` are not supported.
 
 use hdlsim::driver::sema_check;
 
-// ==================== 模块实例化 ====================
+// ==================== Module instantiation ====================
 
 #[test]
 fn test_simple_module_instantiation() {
@@ -45,9 +47,11 @@ fn test_module_instantiation_with_params() {
     endmodule
     "#;
     let out = sema_check(src);
-    // localparam 在宽度中的常量折叠仍是 gap，但实例化本身应可解析
+    // localparam constant folding in width is still a gap,
+    // but instantiation itself should be parsable
     if out.parse_errors().is_empty() {
-        // 即使 sema 报 const-eval 错，实例化结构应被识别
+        // even if sema reports const-eval errors, the
+        // instantiation structure should be recognized
         eprintln!("sema errors: {:?}", out.sema_errors());
     } else {
         eprintln!("parse errors: {:?}", out.parse_errors());
@@ -70,7 +74,7 @@ fn test_multiple_instances() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_undeclared_module_instantiation() {
@@ -81,7 +85,8 @@ fn test_undeclared_module_instantiation() {
     endmodule
     "#;
     let out = sema_check(src);
-    // 期望 sema 报 ModuleNotFound，但当前 sema 不做此检查
+    // expect sema to report ModuleNotFound, but current sema
+    // does not perform this check
     assert!(out.has_sema_error(|k| {
         matches!(k, hdlsim::sema::SemaErrorKind::ModuleNotFound { .. })
     }));

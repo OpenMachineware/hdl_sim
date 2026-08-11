@@ -1,11 +1,12 @@
-//! 网络类型（net types）测试
+//! Net types tests
 //!
-//! 覆盖：wire 声明（含向量）、连续赋值到 wire、输入端口隐式 wire、
-//! 同模块内 wire/logic 交互、reg 与 logic 等价
+//! Coverage: wire declarations (incl. vectors), continuous assignment
+//! to wire, input port implicit wire, wire/logic interaction within
+//! a module, reg and logic equivalence
 
 use hdlsim::driver::sema_check;
 
-// ── wire 声明与赋值 ───────────────────────────────────
+// ── wire declaration and assignment ──────────────────────
 
 #[test]
 fn wire_scalar() {
@@ -46,7 +47,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── wire 互连 ────────────────────────────────────────
+// ── wire interconnection ────────────────────────────────
 
 #[test]
 fn wire_to_wire_assignment() {
@@ -61,7 +62,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 输入端口隐式 wire 行为 ────────────────────────────
+// ── input port implicit wire behaviour ──────────────────
 
 #[test]
 fn input_port_as_wire_read() {
@@ -76,7 +77,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── wire 向量 bit-select ─────────────────────────────
+// ── wire vector bit-select ──────────────────────────────
 
 #[test]
 fn wire_bit_select_assign() {
@@ -108,7 +109,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── 重定义 wire ──────────────────────────────────────
+// ── redefined wire ──────────────────────────────────────
 
 #[test]
 fn wire_redefined() {
@@ -123,7 +124,7 @@ endmodule
     assert!(!out.ok());
 }
 
-// ── logic 作为寄存器类型 ──────────────────────────────
+// ── logic as register type ──────────────────────────────
 
 #[test]
 fn logic_in_proc_block() {

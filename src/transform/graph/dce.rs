@@ -1,4 +1,4 @@
-//! 死代码消除 (DCE)
+//! Dead code elimination (DCE)
 
 use super::{GraphPass, GraphPassContext, GraphPassResult, has_side_effect};
 use crate::hir::node::NodeId;
@@ -21,7 +21,7 @@ impl GraphPass for DCEPass {
         let mut live: FxHashSet<NodeId> = FxHashSet::default();
         let mut stack: Vec<NodeId> = Vec::new();
 
-        // 标记块根节点
+        // Mark the block root nodes
         for &(block_id, ref _body) in &ctx.block_nodes {
             if !pool.is_dead(block_id) {
                 live.insert(block_id);
@@ -29,7 +29,7 @@ impl GraphPass for DCEPass {
             }
         }
 
-        // 标记有副作用的节点
+        // Mark the nodes with side effects
         let ids: Vec<NodeId> = pool.iter_ids().collect();
         for id in &ids {
             if !pool.is_dead(*id) && has_side_effect(pool.kind(*id)) {
@@ -38,7 +38,7 @@ impl GraphPass for DCEPass {
             }
         }
 
-        // 反向标记
+        // Mark backwards
         while let Some(id) = stack.pop() {
             if pool.is_dead(id) {
                 continue;
@@ -50,7 +50,7 @@ impl GraphPass for DCEPass {
             }
         }
 
-        // 移除死节点
+        // Remove the dead nodes
         let mut removed = 0;
         for id in ids {
             if pool.is_dead(id) {

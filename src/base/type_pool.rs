@@ -1,15 +1,15 @@
-//! SystemVerilog 类型池（物理类型仓库）
+//! SystemVerilog type pool (physical type repository)
 //!
-//! # 设计契约（Immutable）
+//! # Design contract (Immutable)
 //!
-//! - TypePool 只描述“类型本身的物理结构”
-//! - TypePool 不管理名字、作用域、可见性
-//! - TypePool 不区分 builtin / user-defined
-//! - TypePool 不关心 typedef / alias（由 SymbolPool 负责）
-//! - 类型一旦注册，永不修改
-//! - 所有查询操作均为 O(1)
+//! - TypePool only describes the "physical structure of a type"
+//! - TypePool does not manage names, scopes, or visibility
+//! - TypePool does not distinguish builtin / user-defined
+//! - TypePool does not care about typedef / alias (SymbolPool handles that)
+//! - Once a type is registered, it is never modified
+//! - All query operations are O(1)
 //!
-//! # 依赖关系
+//! # Dependencies
 //!
 //! ```text
 //! SymbolPool ──→ TypePool
@@ -18,14 +18,15 @@
 //! Sim / Synth ──→ TypePool
 //! ```
 //!
-//! TypePool 是被依赖方，owning 结构（不绑定 Arena，可 move）。
+//! TypePool is the dependency; it is an owning struct (not bound to
+//! an Arena, can be moved).
 
 use crate::base::symbol_pool::SymbolId;
 use rustc_hash::FxHashMap;
 use std::fmt;
 
 // ============================================================================
-// TypeId — 类型句柄
+// TypeId — type handle
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -46,7 +47,7 @@ impl fmt::Display for TypeId {
 }
 
 // ============================================================================
-// 向量规格
+// Vector specification
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -77,7 +78,7 @@ impl Default for VectorSpec {
 }
 
 // ============================================================================
-// 数组范围
+// Array range
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -97,7 +98,7 @@ impl ArrayRange {
 }
 
 // ============================================================================
-// 结构体 / 联合体 / 枚举
+// Struct / Union / Enum
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -132,7 +133,7 @@ pub struct EnumData {
 }
 
 // ============================================================================
-// 数组类型
+// Array types
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -165,7 +166,7 @@ pub struct QueueData {
 }
 
 // ============================================================================
-// 面向对象 / 层次类型
+// Object-oriented / hierarchical types
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -189,7 +190,7 @@ pub struct ProgramData {
 }
 
 // ============================================================================
-// 子程序类型
+// Subroutine types
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -204,7 +205,7 @@ pub struct TaskData {
 }
 
 // ============================================================================
-// 抽象 / 仿真类型
+// Abstract / simulation types
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -213,12 +214,12 @@ pub struct VirtualInterfaceData {
 }
 
 // ============================================================================
-// SvType — 物理类型全集
+// SvType — complete physical type enum
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SvType {
-    // ===== 内置类型 =====
+    // ===== Built-in types =====
     Bit(VectorSpec),
     Byte(VectorSpec),
     ShortInt(VectorSpec),
@@ -238,7 +239,7 @@ pub enum SvType {
     Mailbox,
     Semaphore,
 
-    // ===== 复合类型 =====
+    // ===== Composite types =====
     Struct(StructData),
     Union(UnionData),
     Enum(EnumData),
@@ -247,23 +248,23 @@ pub enum SvType {
     Modport(ModportData),
     Program(ProgramData),
 
-    // ===== 数组类型 =====
+    // ===== Array types =====
     PackedArray(PackedArrayData),
     UnpackedArray(UnpackedArrayData),
     DynamicArray(DynamicArrayData),
     AssociativeArray(AssociativeArrayData),
     Queue(QueueData),
 
-    // ===== 子程序 =====
+    // ===== Subroutines =====
     Function(FunctionData),
     Task(TaskData),
 
-    // ===== 仿真抽象 =====
+    // ===== Simulation abstractions =====
     VirtualInterface(VirtualInterfaceData),
 }
 
 // ============================================================================
-// TypePool — 物理类型仓库
+// TypePool — physical type repository
 // ============================================================================
 
 #[derive(Debug)]
@@ -312,7 +313,7 @@ impl TypePool {
     }
 
     // ------------------------------------------------------------------------
-    // 内置类型注册
+    // Built-in type registration
     // ------------------------------------------------------------------------
 
     fn register_builtins(&mut self) {
@@ -344,7 +345,7 @@ impl TypePool {
     }
 
     // ------------------------------------------------------------------------
-    // 类型驻留（唯一入口）
+    // Type interning (single entry point)
     // ------------------------------------------------------------------------
 
     pub fn intern_type(&mut self, ty: SvType) -> TypeId {
@@ -358,7 +359,7 @@ impl TypePool {
     }
 
     // ------------------------------------------------------------------------
-    // 内置类型访问
+    // Built-in type access
     // ------------------------------------------------------------------------
 
     pub fn builtin(&self, kind: BuiltinType) -> TypeId {
@@ -385,7 +386,7 @@ impl TypePool {
     }
 
     // ------------------------------------------------------------------------
-    // 复合类型创建
+    // Composite type creation
     // ------------------------------------------------------------------------
 
     pub fn create_struct(
@@ -430,7 +431,7 @@ impl TypePool {
     }
 
     // ------------------------------------------------------------------------
-    // 数组类型创建
+    // Array type creation
     // ------------------------------------------------------------------------
 
     pub fn create_packed_array(
@@ -479,7 +480,7 @@ impl TypePool {
     }
 
     // ------------------------------------------------------------------------
-    // 子程序类型
+    // Subroutine types
     // ------------------------------------------------------------------------
 
     pub fn create_function(
@@ -495,7 +496,7 @@ impl TypePool {
     }
 
     // ------------------------------------------------------------------------
-    // 仿真抽象类型
+    // Simulation abstract types
     // ------------------------------------------------------------------------
 
     pub fn create_virtual_interface(&mut self, interface: TypeId) -> TypeId {
@@ -505,7 +506,7 @@ impl TypePool {
     }
 
     // ------------------------------------------------------------------------
-    // 只读查询（永不修改）
+    // Read-only queries (never mutated)
     // ------------------------------------------------------------------------
 
     pub fn get_type(&self, id: TypeId) -> &SvType {
@@ -540,7 +541,7 @@ impl TypePool {
         self.builtin(BuiltinType::Semaphore)
     }
 
-    // 如果缺少 reg 和 wire 的 builtin 访问，添加：
+    // Add reg and wire builtin access if missing:
     pub fn reg(&self) -> TypeId {
         self.builtin(BuiltinType::Reg)
     }
@@ -598,7 +599,7 @@ impl Default for TypePool {
 }
 
 // ============================================================================
-// 测试（仅验证驻留和基本结构）
+// Tests (verifying interning and basic structure only)
 // ============================================================================
 
 #[cfg(test)]

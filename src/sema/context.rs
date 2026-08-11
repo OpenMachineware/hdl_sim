@@ -1,75 +1,85 @@
-//! Sema 上下文
+//! Sema context.
 
 use crate::base::type_pool::TypePool;
 use crate::base::{Span, SymbolId, SyntaxId};
 use crate::sema::error::{SemaError, SemaErrorCollector, SemaErrorKind};
 use rustc_hash::FxHashMap;
 
-/// Sema 阶段上下文
+/// Sema phase context.
 ///
-/// 持有所有跨 Visitor 遍历需要持久化的语义信息。
-/// Visitor 遍历 AST 时填充这些映射表，遍历结束后 HIR Builder
-/// 通过 syntax_id 查询这些信息，构建 IRNode。
+/// Holds all semantic information that must persist across Visitor walks.
+/// The Visitor fills these maps while walking the AST; after the walk, the
+/// HIR Builder queries them via syntax_id to build IRNodes.
 ///
-/// 生命周期说明：
-/// - `'a` 仅为 `type_pool: &'a mut TypePool` 的借用。TypePool 是 owning
-///   结构（无内部生命周期），因此 `'a` 不与 AST arena / StringPool 绑定，
-///   可在 `drop(sema_ctx)` 后立即结束，pipeline 即可 move 出 types。
-/// - 早期版本曾在此持有 `&'a mut SymbolPool<'a>` / `&'a DroplessArena` /
-///   `&'a SourceDb`，但 sema 从不访问它们（visitor 维护自己的作用域栈，
-///   resolver 只用 type_pool）。这些死字段会把 `'a` 与 StringPool 的借用
-///   统一，锁到函数末尾，导致 pipeline 无法释放 symbols/strings。现已移除。
+/// Lifetime notes:
+/// - `'a` only borrows `type_pool: &'a mut TypePool`. TypePool is an owning
+///   structure (no internal lifetimes), so `'a` is not tied to the AST arena
+///   or StringPool; it can end immediately after `drop(sema_ctx)`, letting
+///   the pipeline move the types out.
+/// - Early versions held `&'a mut SymbolPool<'a>` / `&'a DroplessArena` /
+///   `&'a SourceDb` here, but sema never accesses them (the visitor keeps its
+///   own scope stack, and the resolver only uses type_pool). Those dead
+///   fields unified `'a` with the StringPool borrow, locking it to the end of
+///   the function and preventing the pipeline from releasing symbols/strings.
+///   They have been removed.
 pub struct SemaContext<'a> {
-    /// 类型池（resolver 唯一写入目标）
+    /// Type pool (the resolver's only write target)
     pub type_pool: &'a mut TypePool,
-    /// 当前模块名称
+    /// Current module name
     pub current_module: Option<SymbolId>,
-    /// 错误收集器
+    /// Error collector
     pub errors: SemaErrorCollector,
 
-    // ===== 以下为重构新增：syntax_id → 语义信息映射 =====
-    /// AST 语法节点 → 解析后的类型
-    /// Visitor 解析完类型后填入，HIR Builder 消费
+    // ===== Added in the refactor: syntax_id → semantic-information maps =====
+    /// AST syntax node → resolved type
+    /// Filled by the Visitor after resolving the type; consumed by the HIR
+    /// Builder
     pub syntax_to_type: FxHashMap<SyntaxId, crate::base::type_pool::TypeId>,
 
-    /// AST 语法节点 → 该节点定义的符号名
-    /// 用于 HIR 构建时知道"这个节点定义了谁"
+    /// AST syntax node → the symbol name that node defines
+    /// Lets HIR building know "which symbol this node defines"
     pub syntax_to_def_symbol: FxHashMap<SyntaxId, SymbolId>,
 
-    /// 符号名 → 定义该符号的 AST 语法节点
-    /// 用于 HIR 构建时知道"这个符号定义在哪"
+    /// Symbol name → the AST syntax node that defines that symbol
+    /// Lets HIR building know "where this symbol is defined"
     pub symbol_to_def_syntax: FxHashMap<SymbolId, SyntaxId>,
 
-    /// 引用边：使用位置的 syntax_id → 定义位置的 syntax_id 列表
-    /// HIR Builder 直接把这个表转成 IRNode 的 edges
+    /// Reference edges: use-site syntax_id → list of definition-site syntax_ids
+    /// The HIR Builder turns this table directly into IRNode edges
     pub references: FxHashMap<SyntaxId, Vec<SyntaxId>>,
 
-    /// Typedef / named type 名字 → 解析后的 TypeId。
+    /// Typedef / named-type name → resolved TypeId.
     ///
-    /// 类型解析阶段（resolve_named）用表查找用户定义类型。
-    /// visitor 在 visit_decl 的 Typedef/StructDef/UnionDef/EnumDef
-    /// 解析完后把 (name, TypeId) 注册进来。
-    /// typedef 名称本身也应通过 visitor declare_symbol 登记到作用域栈做
-    /// 未声明检查，但类型查找走的是这里（因为 scope 栈存的是 symbol
-    /// 定义信息，resolve_type 需要在 TypeResolver 中查表，走 SemaContext）。
+    /// The type-resolution phase (resolve_named) looks up user-defined types
+    /// in this table. After the visitor resolves Typedef/StructDef/UnionDef/
+    /// EnumDef in visit_decl, it registers (name, TypeId) here.
+    /// The typedef name itself should also be registered on the scope stack
+    /// via visitor declare_symbol for undeclared checks, but type lookup goes
+    /// through here (because the scope stack stores symbol-definition info,
+    /// and resolve_type needs to look up the table in TypeResolver, which
+    /// routes through SemaContext).
     pub typedefs: FxHashMap<SymbolId, crate::base::type_pool::TypeId>,
 
-    /// 顶层设计单元（module / interface / program / package）名字 → 定义点。
+    /// Top-level design unit (module / interface / program / package) name →
+    /// its definition site.
     ///
-    /// 用于 `模块重复定义检查`。visitor 在处理 Design Unit 声明前，先查询
-    /// 该表；若命中则 emit ModuleAlreadyDefined 错误并跳过该单元的遍历。
+    /// Used for duplicate-module checks. Before the visitor handles a Design
+    /// Unit declaration, it queries this table; on a hit it emits a
+    /// ModuleAlreadyDefined error and skips the walk of that unit.
     pub defined_design_units: FxHashMap<SymbolId, SyntaxId>,
 
-    /// LocalParam / Parameter 常量名 → 求值结果。
+    /// LocalParam / Parameter constant name → evaluated result.
     ///
-    /// 用于 `常量折叠`：resolver 的 eval_constant_expression 在遇到
-    /// Identifier 时查此表，将符号引用直接替换为其常量值，以便进一步
-    /// 推导逻辑向量宽度、generate 条件等。
+    /// Used for constant folding: when eval_constant_expression in the
+    /// resolver encounters an Identifier, it looks up this table and replaces
+    /// the symbol reference with its constant value, enabling further
+    /// derivation of logic-vector widths, generate conditions, etc.
     pub const_values: FxHashMap<SymbolId, u64>,
 
-    /// 模块名 → 端口列表（端口名 + 方向）。
+    /// Module name → port list (port name + direction).
     ///
-    /// 模块定义时填充，模块实例化时用于验证端口连接。
+    /// Filled when a module is defined; used to validate port connections at
+    /// module instantiation.
     pub module_ports: FxHashMap<SymbolId, Vec<SymbolId>>,
 }
 
@@ -90,7 +100,7 @@ impl<'a> SemaContext<'a> {
         }
     }
 
-    /// 记录一个错误（带 syntax_id）
+    /// Records an error (with a syntax_id)
     pub fn emit_error(
         &mut self,
         syntax_id: SyntaxId,
@@ -101,7 +111,7 @@ impl<'a> SemaContext<'a> {
         self.errors.push(err);
     }
 
-    /// 记录一个带上下文的错误（带 syntax_id）
+    /// Records an error with context (with a syntax_id)
     pub fn emit_error_with_context(
         &mut self,
         syntax_id: SyntaxId,
@@ -114,10 +124,10 @@ impl<'a> SemaContext<'a> {
     }
 
     // ========================================================================
-    // 便捷查询接口（供 HIR Builder 使用）
+    // Convenience query interface (for use by the HIR Builder)
     // ========================================================================
 
-    /// 查询某个 AST 语法节点的类型
+    /// Queries the type of an AST syntax node
     pub fn type_of(
         &self,
         syntax_id: SyntaxId,
@@ -125,12 +135,12 @@ impl<'a> SemaContext<'a> {
         self.syntax_to_type.get(&syntax_id).copied()
     }
 
-    /// 查询某个符号的定义位置（syntax_id）
+    /// Queries a symbol's definition site (syntax_id)
     pub fn def_syntax_of(&self, name: SymbolId) -> Option<SyntaxId> {
         self.symbol_to_def_syntax.get(&name).copied()
     }
 
-    /// 查询某个使用位置引用的所有定义节点
+    /// Queries all definition nodes referenced by a use site
     pub fn references_of(
         &self,
         use_syntax_id: SyntaxId,
@@ -138,8 +148,8 @@ impl<'a> SemaContext<'a> {
         self.references.get(&use_syntax_id).map(|v| v.as_slice())
     }
 
-    /// 注册一个 typedef/struct/enum/union 名字到 TypeId 的映射。
-    /// 后续 resolve_named 用它做名字解析。
+    /// Registers a typedef/struct/enum/union name → TypeId mapping.
+    /// resolve_named later uses it for name resolution.
     pub fn register_typedef_name(
         &mut self,
         name: SymbolId,
@@ -148,8 +158,9 @@ impl<'a> SemaContext<'a> {
         self.typedefs.insert(name, ty);
     }
 
-    /// 按名字解析 typedef/struct/enum/union 定义出的类型。
-    /// 返回 None 表示名字未定义（调用方决定是否报 TypeNotFound）。
+    /// Resolves the type defined by a typedef/struct/enum/union by name.
+    /// Returns None if the name is undefined (the caller decides whether to
+    /// report TypeNotFound).
     pub fn resolve_typedef_name(
         &self,
         name: SymbolId,
@@ -157,9 +168,12 @@ impl<'a> SemaContext<'a> {
         self.typedefs.get(&name).copied()
     }
 
-    /// 尝试注册一个设计单元（module / interface / program / package）的名字。
-    /// 若同名单元已注册 → 返回 Err(SyntaxId) 指向原定义位置，调用方应报
-    /// ModuleAlreadyDefined；否则返回 Ok(()) 并登记。
+    /// Attempts to register the name of a design unit
+    /// (module / interface / program / package).
+    /// If a unit with the same name is already registered → returns
+    /// Err(SyntaxId) pointing at the original definition site, and the caller
+    /// should report ModuleAlreadyDefined; otherwise returns Ok(()) and
+    /// registers it.
     pub fn try_register_design_unit(
         &mut self,
         name: SymbolId,
@@ -172,8 +186,9 @@ impl<'a> SemaContext<'a> {
         Ok(())
     }
 
-    /// 尝试注册一个 localparam/parameter 名字 → 常量值的映射。
-    /// 若 name 已存在（重复声明），返回 false，调用方走 SymbolAlreadyDefined。
+    /// Attempts to register a localparam/parameter name → constant value
+    /// mapping. If the name already exists (duplicate declaration), returns
+    /// false and the caller uses SymbolAlreadyDefined.
     pub fn try_register_const_value(
         &mut self,
         name: SymbolId,
@@ -186,7 +201,7 @@ impl<'a> SemaContext<'a> {
         true
     }
 
-    /// 查询已登记的 localparam/parameter 常量值。
+    /// Queries a registered localparam/parameter constant value.
     pub fn resolve_const_value(&self, name: SymbolId) -> Option<u64> {
         self.const_values.get(&name).copied()
     }

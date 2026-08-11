@@ -1,10 +1,12 @@
-//! 事件/延迟控制：#N / @(...) / wait / wait fork / wait_order
+//! Event / delay control: #N / @(...) / wait / wait fork /
+//! wait_order
 //!
-//! 这些是 SystemVerilog 时间语义的核心，覆盖 sema 对时间节点的处理。
+//! These are the core of SystemVerilog temporal semantics;
+//! coverage of sema's handling of timing nodes.
 
 use hdlsim::driver::sema_check;
 
-// ==================== 延迟控制 ====================
+// ==================== Delay control ====================
 
 #[test]
 fn test_delay_control_in_initial() {
@@ -64,7 +66,7 @@ fn test_delay_control_with_statement() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 事件控制 ====================
+// ==================== Event control ====================
 
 #[test]
 fn test_event_control_standalone_in_initial() {
@@ -96,7 +98,7 @@ fn test_event_control_with_negedge() {
 
 #[test]
 fn test_event_control_no_edge_signal_only() {
-    // @(sig) — 电平敏感事件控制，无 edge 关键字
+    // @(sig) — level-sensitive event control, no edge keyword
     let src = r#"
     module m;
         logic sig, q;
@@ -185,7 +187,7 @@ fn test_wait_order() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_delay_control_undeclared_lhs() {

@@ -1,11 +1,11 @@
-//! 接口（interface / modport）测试
+//! Interface (interface / modport) tests
 //!
-//! 覆盖：interface 声明、modport 定义、clocking 块、
-//! interface 信号声明
+//! Coverage: interface declarations, modport definitions,
+//! clocking blocks, interface signal declarations
 
 use hdlsim::driver::sema_check;
 
-// ── 基础 interface ────────────────────────────────────
+// ── basic interface ─────────────────────────────────────
 
 #[test]
 fn basic_interface() {
@@ -89,7 +89,7 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── interface 内类型 ──────────────────────────────────
+// ── types inside interface ──────────────────────────────
 
 #[test]
 fn interface_with_typedef() {

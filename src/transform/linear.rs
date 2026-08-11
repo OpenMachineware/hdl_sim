@@ -1,10 +1,12 @@
-//! 线性指令列表层级优化 Pass
+//! Linear instruction-list-level optimization passes
 //!
-//! 当前 MIR 全程保持 SSA 形式（含 Phi 指令）。
+//! Currently MIR stays in SSA form throughout (including Phi instructions).
 //!
-//! TODO: 当 MIR 接入实际代码生成（C++/Verilog）时，需要在优化之后、
-//! 代码生成之前插入 Out-of-SSA pass（标准算法：SSA destruction / Briggs 算法），
-//! 将 Phi 指令替换为基本块边上的 copy 指令。
+//! TODO: when MIR is wired into actual code generation (C++/Verilog), an
+//! Out-of-SSA pass (standard algorithm: SSA destruction / Briggs
+//! algorithm) needs to be inserted after optimization and before code
+//! generation, replacing the Phi instructions with copy instructions on
+//! the basic-block edges.
 
 pub mod constant_folding;
 pub mod copy_propagation;
@@ -15,7 +17,7 @@ pub mod simplify_branches;
 
 use crate::mir::MIRModule;
 
-/// 线性 Pass 统计
+/// Linear pass statistics
 #[derive(Debug, Default, Clone)]
 pub struct LinearPassStats {
     pub folded: usize,
@@ -38,7 +40,8 @@ impl LinearPassStats {
     }
 }
 
-/// 运行所有线性指令列表层级优化（迭代直至收敛）
+/// Run all linear instruction-list-level optimizations (iterate until
+/// convergence)
 pub fn run_all(module: &mut MIRModule) -> LinearPassStats {
     let mut result = LinearPassStats::default();
     let max_iterations = 3;

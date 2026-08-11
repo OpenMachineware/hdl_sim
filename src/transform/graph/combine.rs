@@ -1,4 +1,4 @@
-//! 节点组合器
+//! Node combiner
 
 use super::{GraphPass, GraphPassContext, GraphPassResult, redirect_uses};
 use crate::hir::node::{IRKind, NodeId};
@@ -33,7 +33,7 @@ impl GraphPass for Combiner {
             }
             let kind = pool.kind(id).clone();
 
-            // Unary(Binary(a,b)) 模式: +(a*b) → a*b (Plus 消除)
+            // Unary(Binary(a,b)) pattern: +(a*b) -> a*b (Plus elimination)
             if let IRKind::UnaryOp { op: uop, ty: _ } = &kind {
                 if matches!(uop, crate::hir::node::UnaryOpKind::Plus) {
                     let data = pool.data_in(id);

@@ -46,14 +46,14 @@ x = 2;
     with_lexer(src, &[], |lt, _| {
         let tokens = Tokens::collect_simple(lt);
 
-        // 1. 不应该有 lex error
+        // 1. Should have no lex errors
         assert!(
             tokens.errors.is_empty(),
             "unexpected lex errors: {:?}",
             tokens.errors
         );
 
-        // 2. 不应该有 token-level error
+        // 2. Should have no token-level error
         let token_errors: Vec<_> =
             tokens.tokens.iter().filter_map(|r| r.as_ref().err()).collect();
         assert!(
@@ -62,7 +62,7 @@ x = 2;
             token_errors
         );
 
-        // 3. 活跃分支产生了 token
+        // 3. Active branch produced tokens
         let idents: Vec<_> = tokens
             .tokens
             .iter()
@@ -90,14 +90,14 @@ x = 2;
     with_lexer(src, &[], |lt, _| {
         let tokens = Tokens::collect_simple(lt);
 
-        // 1. 无 lex error
+        // 1. No lex error
         assert!(
             tokens.errors.is_empty(),
             "unexpected lex errors: {:?}",
             tokens.errors
         );
 
-        // 2. 无 token-level error
+        // 2. No token-level error
         let token_errors: Vec<_> =
             tokens.tokens.iter().filter_map(|r| r.as_ref().err()).collect();
         assert!(
@@ -106,7 +106,7 @@ x = 2;
             token_errors
         );
 
-        // 3. 活跃分支产生了 token
+        // 3. active branch produced token(s)
         let idents: Vec<_> = tokens
             .tokens
             .iter()
@@ -149,7 +149,7 @@ x = 2;
             token_errors
         );
 
-        // 只验证：至少有一个 token，且来自 ifdef 分支
+        // Only verify: at least one token, and it comes from the ifdef branch
         let has_token = tokens
             .tokens
             .iter()
@@ -194,7 +194,7 @@ fn test_ifdef_nested() {
             token_errors
         );
 
-        // 只验证：有 token，且来自最内层活跃分支
+        // Only verify: token present and from innermost active branch
         let has_token = tokens
             .tokens
             .iter()
@@ -217,7 +217,7 @@ fn test_undef_basic() {
     with_lexer(src, &[], |lt, _| {
         let tokens = Tokens::collect_simple(lt);
 
-        // ✅ 在 tokens.errors 里找
+        // Check in tokens.errors
         let undef_errors: Vec<_> = tokens
             .errors
             .iter()
@@ -266,7 +266,7 @@ fn test_timescale_directive() {
 
         assert!(tokens.errors.is_empty());
 
-        // timescale 不产生 token，只有 EOF
+        // timescale produces no token, only EOF
         let non_eof: Vec<_> = tokens
             .tokens
             .iter()

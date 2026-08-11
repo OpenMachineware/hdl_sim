@@ -1,4 +1,5 @@
-//! HIR 表达式测试：Const / Ref / BinaryOp / UnaryOp / Call / Conditional / Concatenate 等
+//! HIR expression tests: Const / Ref / BinaryOp / UnaryOp / Call /
+//! Conditional / Concatenate etc.
 
 use hdlsim::driver::hir_check;
 use hdlsim::hir::{BinaryOpKind, ConstValue, IRKind, UnaryOpKind};
@@ -13,7 +14,7 @@ fn const_int() {
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let c = out.find(|k| matches!(k, IRKind::Const { .. }));
-    assert!(c.is_some(), "找不到 Const 节点");
+    assert!(c.is_some(), "Const node not found");
 
     if let Some(cid) = c {
         if let IRKind::Const { value, .. } = out.hir_pool.kind(cid) {
@@ -28,7 +29,7 @@ fn const_string() {
         hir_check(r#"module top; string s; initial s = "hello"; endmodule"#);
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
     let c = out.find(|k| matches!(k, IRKind::Const { .. }));
-    assert!(c.is_some(), "找不到 Const 节点");
+    assert!(c.is_some(), "Const node not found");
 }
 
 #[test]
@@ -36,7 +37,7 @@ fn ref_signal() {
     let out = hir_check("module top; logic a, b; assign a = b; endmodule");
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
-    // assign a = b: lhs 和 rhs 都是 Ref
+    // assign a = b: both lhs and rhs are Ref
     let refs: Vec<_> = out.find_all(|k| matches!(k, IRKind::Ref { .. }));
     assert_eq!(refs.len(), 2, "expected 2 Ref nodes (a and b)");
 }
@@ -54,13 +55,13 @@ fn binary_add() {
 
     let bop = out
         .find(|k| matches!(k, IRKind::BinaryOp { op: BinaryOpKind::Add, .. }));
-    assert!(bop.is_some(), "找不到 Add 节点");
+    assert!(bop.is_some(), "Add node not found");
 
     if let Some(bid) = bop {
         assert_eq!(
             out.hir_pool.data_in_len(bid),
             2,
-            "BinaryOp 应有 2 个 data_in"
+            "BinaryOp should have 2 data_in"
         );
     }
 }
@@ -74,11 +75,11 @@ fn binary_sub_mul_div() {
 
     let sub = out
         .find(|k| matches!(k, IRKind::BinaryOp { op: BinaryOpKind::Sub, .. }));
-    assert!(sub.is_some(), "找不到 Sub 节点");
+    assert!(sub.is_some(), "Sub node not found");
 
     let mul = out
         .find(|k| matches!(k, IRKind::BinaryOp { op: BinaryOpKind::Mul, .. }));
-    assert!(mul.is_some(), "找不到 Mul 节点");
+    assert!(mul.is_some(), "Mul node not found");
 }
 
 #[test]
@@ -90,7 +91,7 @@ fn binary_logical() {
     let land = out.find(|k| {
         matches!(k, IRKind::BinaryOp { op: BinaryOpKind::LogicalAnd, .. })
     });
-    assert!(land.is_some(), "找不到 LogicalAnd 节点");
+    assert!(land.is_some(), "LogicalAnd node not found");
 }
 
 #[test]
@@ -103,17 +104,17 @@ fn binary_bitwise() {
     let and = out.find(|k| {
         matches!(k, IRKind::BinaryOp { op: BinaryOpKind::BitAnd, .. })
     });
-    assert!(and.is_some(), "找不到 BitAnd");
+    assert!(and.is_some(), "BitAnd not found");
 
     let or = out.find(|k| {
         matches!(k, IRKind::BinaryOp { op: BinaryOpKind::BitOr, .. })
     });
-    assert!(or.is_some(), "找不到 BitOr");
+    assert!(or.is_some(), "BitOr not found");
 
     let xor = out.find(|k| {
         matches!(k, IRKind::BinaryOp { op: BinaryOpKind::BitXor, .. })
     });
-    assert!(xor.is_some(), "找不到 BitXor");
+    assert!(xor.is_some(), "BitXor not found");
 }
 
 #[test]
@@ -124,7 +125,7 @@ fn binary_compare() {
 
     let eq = out
         .find(|k| matches!(k, IRKind::BinaryOp { op: BinaryOpKind::Eq, .. }));
-    assert!(eq.is_some(), "找不到 Eq 节点");
+    assert!(eq.is_some(), "Eq node not found");
 }
 
 // ================================================================
@@ -139,13 +140,13 @@ fn unary_not() {
     let un = out.find(|k| {
         matches!(k, IRKind::UnaryOp { op: UnaryOpKind::LogicalNot, .. })
     });
-    assert!(un.is_some(), "找不到 LogicalNot");
+    assert!(un.is_some(), "LogicalNot not found");
 
     if let Some(uid) = un {
         assert_eq!(
             out.hir_pool.data_in_len(uid),
             1,
-            "UnaryOp 应有 1 个 data_in"
+            "UnaryOp should have 1 data_in"
         );
     }
 }
@@ -158,7 +159,7 @@ fn unary_bitwise_not() {
 
     let un = out
         .find(|k| matches!(k, IRKind::UnaryOp { op: UnaryOpKind::BitNot, .. }));
-    assert!(un.is_some(), "找不到 BitwiseNot");
+    assert!(un.is_some(), "BitwiseNot not found");
 }
 
 // ================================================================
@@ -173,13 +174,13 @@ fn conditional_ternary() {
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let cond = out.find(|k| matches!(k, IRKind::Conditional { .. }));
-    assert!(cond.is_some(), "找不到 Conditional 节点");
+    assert!(cond.is_some(), "Conditional node not found");
 
     if let Some(cid) = cond {
         assert_eq!(
             out.hir_pool.data_in_len(cid),
             3,
-            "Conditional 应有 3 个 data_in（cond, true_val, false_val）"
+            "Conditional should have 3 data_in (cond, true_val, false_val)"
         );
     }
 }
@@ -196,12 +197,12 @@ fn concatenate() {
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let cat = out.find(|k| matches!(k, IRKind::Concatenate { .. }));
-    assert!(cat.is_some(), "找不到 Concatenate");
+    assert!(cat.is_some(), "Concatenate not found");
     if let Some(cid) = cat {
         assert_eq!(
             out.hir_pool.data_in_len(cid),
             2,
-            "Concatenate 应有 2 个元素"
+            "Concatenate should have 2 elements"
         );
     }
 }
@@ -214,12 +215,12 @@ fn replicate() {
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let rep = out.find(|k| matches!(k, IRKind::Replicate { .. }));
-    assert!(rep.is_some(), "找不到 Replicate");
+    assert!(rep.is_some(), "Replicate not found");
     if let Some(rid) = rep {
         assert_eq!(
             out.hir_pool.data_in_len(rid),
             2,
-            "Replicate 应有 count+expr"
+            "Replicate should have count+expr"
         );
     }
 }
@@ -232,7 +233,7 @@ fn slice_and_index() {
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let slice = out.find(|k| matches!(k, IRKind::Slice { .. }));
-    assert!(slice.is_some(), "找不到 Slice");
+    assert!(slice.is_some(), "Slice not found");
 }
 
 // ================================================================
@@ -255,7 +256,7 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let call = out.find(|k| matches!(k, IRKind::Call { .. }));
-    assert!(call.is_some(), "找不到 Call 节点");
+    assert!(call.is_some(), "Call node not found");
 }
 
 // ================================================================
@@ -269,5 +270,5 @@ fn system_call() {
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let sc = out.find(|k| matches!(k, IRKind::SystemCall { .. }));
-    assert!(sc.is_some(), "找不到 SystemCall 节点");
+    assert!(sc.is_some(), "SystemCall node not found");
 }

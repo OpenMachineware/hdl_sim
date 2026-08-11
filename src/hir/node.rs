@@ -112,17 +112,17 @@ pub enum IRKind {
     },
 
     // ===== Function / Task =====
-    /// 函数/任务的形参。
-    /// direction 默认为 Input（无 direction 时）。
+    /// A parameter of a function/task.
+    /// direction defaults to Input (when no direction is given).
     Param {
         name: SymbolId,
         direction: PortDirection,
         ty: TypeId,
     },
-    /// 函数或任务声明。
-    /// return_ty == TypeId::INVALID 表示任务（无返回值）。
+    /// A function or task declaration.
+    /// return_ty == TypeId::INVALID means a task (no return value).
     /// data_in: [Param0, Param1, ..., Stmt0, Stmt1, ...]
-    ///          param_cnt 标注前部 param 的个数。
+    ///          param_cnt marks the number of leading params.
     Function {
         name: SymbolId,
         return_ty: TypeId,
@@ -221,91 +221,91 @@ pub enum IRKind {
     DistItem,
     SeqDelay,
 
-    // ===== 连续赋值 =====
-    /// 连续赋值: assign lhs = rhs; （组合逻辑）
+    // ===== Continuous assignment =====
+    /// Continuous assignment: assign lhs = rhs; (combinational logic)
     /// data_in: [lhs, rhs]
     ContinuousAssign,
 
-    // ===== 断言/覆盖率 =====
-    /// 即时断言: assert(expr);
+    // ===== Assertions / coverage =====
+    /// Immediate assertion: assert(expr);
     /// data_in: [expr]
     ImmediateAssert {
         label: Option<SymbolId>,
     },
-    /// 并发断言: assert property (expr);
+    /// Concurrent assertion: assert property (expr);
     /// data_in: [expr]
     ConcurrentAssert {
         label: Option<SymbolId>,
     },
-    /// 假设: assume property (expr);
+    /// Assumption: assume property (expr);
     /// data_in: [expr]
     Assume {
         label: Option<SymbolId>,
     },
-    /// 覆盖: cover property (expr);
+    /// Cover: cover property (expr);
     /// data_in: [expr]
     Cover {
         label: Option<SymbolId>,
     },
-    /// 覆盖率组: covergroup name { ... }
+    /// Coverage group: covergroup name { ... }
     Covergroup {
         name: SymbolId,
     },
-    /// 覆盖点: coverpoint expr { bins ... }
+    /// Coverage point: coverpoint expr { bins ... }
     Coverpoint {
         name: SymbolId,
     },
 
-    // ===== 层次路径 =====
-    /// 层次路径引用: top.u1.sig
+    // ===== Hierarchical paths =====
+    /// Hierarchical path reference: top.u1.sig
     /// data_in: [HierPathSegment(top), HierPathSegment(u1), HierPathSegment(sig)]
-    /// 每个 segment 是一个 HierPathSegment 节点。
+    /// Each segment is a HierPathSegment node.
     HierPath {
         ty: TypeId,
     },
-    /// 层次路径的一个分段（符号名）。
+    /// A single segment of a hierarchical path (a symbol name).
     HierPathSegment {
         symbol: SymbolId,
     },
 
-    // ===== 事件推导占位 =====
-    /// 通配事件: @(*)
-    /// 用于 `always_comb` / `always_latch` 的敏感列表推导
+    // ===== Event-inference placeholder =====
+    /// Wildcard event: @(*)
+    /// Used for sensitivity-list inference of `always_comb` / `always_latch`
     EventWildcard,
 
-    // ===== 结构体/数组操作 =====
-    /// 结构体成员访问: struct.field
+    // ===== Struct / array operations =====
+    /// Struct member access: struct.field
     /// data_in: [struct_expr]
     StructFieldAccess {
         field: SymbolId,
         ty: TypeId,
     },
-    /// 数组元素访问: array[index]
+    /// Array element access: array[index]
     /// data_in: [array_expr, index_expr]
     ArrayAccess {
         ty: TypeId,
     },
 
-    // ===== 控制流跳转 =====
-    /// 控制流跳转: break/continue/return/disable
-    /// data_in: 若为 Return，则包含返回值表达式（可选空）
+    // ===== Control-flow jumps =====
+    /// Control-flow jump: break/continue/return/disable
+    /// data_in: if Return, holds the return-value expression (optionally empty)
     Jump {
         kind: JumpKind,
     },
 
-    // ===== 覆盖率交叉 =====
-    /// 覆盖率交叉: cross a, b { ... }
-    /// data_in: [] (交叉覆盖点在 HIR 阶段展开)
+    // ===== Coverage cross =====
+    /// Coverage cross: cross a, b { ... }
+    /// data_in: [] (the cross point is expanded in the HIR phase)
     CoverCross {
         name: SymbolId,
     },
 
-    // ===== HIR 层占位（后续扩展） =====
-    /// HIR 基本块（由 HIR Pass 生成）
+    // ===== HIR-layer placeholders (future extensions) =====
+    /// HIR basic block (produced by the HIR pass)
     HIRBasicBlock {
         block_id: u32,
     },
-    /// HIR Phi 节点（由 SSA 构造生成）
+    /// HIR Phi node (produced by SSA construction)
     HIRPhi {
         ty: TypeId,
     },

@@ -1,6 +1,7 @@
-//! Visitor 模式支持
+//! Visitor pattern support
 //!
-//! 提供 AST 遍历的 Visitor trait，方便后续分析、转换、代码生成。
+//! Provides a Visitor trait for traversing the AST, to ease later analysis,
+//! transformation, and code generation.
 
 use crate::ast::decl::AstDecl;
 use crate::ast::expr::AstExpr;
@@ -9,13 +10,15 @@ use crate::ast::node::AstNodeKind;
 use crate::ast::stmt::AstStmt;
 use crate::ast::r#type::AstType;
 
-/// 不可变 Visitor
+/// Immutable visitor
 pub trait Visitor<'ast> {
     type Output;
 
     fn visit_node(&mut self, node: &'ast AstNode) -> Self::Output {
-        // 匹配AstNode的内部kind，而非顶层枚举（适配新的AstNode结构）
-        // node.syntax_id()后续可用于SemanticDB查询，当前暂不处理
+        // Match the inner kind of AstNode, not the top-level enum (adapting
+        // to the new AstNode structure).
+        // node.syntax_id() can later be used for SemanticDB queries; not
+        // handled for now.
         match node.kind() {
             AstNodeKind::Decl(decl) => self.visit_decl(decl),
             AstNodeKind::Stmt(stmt) => self.visit_stmt(stmt),
@@ -30,7 +33,7 @@ pub trait Visitor<'ast> {
 }
 
 // ============================================================================
-// 默认空实现（方便快速实现自定义 Visitor）
+// Default no-op implementation (for quickly implementing a custom Visitor)
 // ============================================================================
 
 pub struct NoopVisitor;

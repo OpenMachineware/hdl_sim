@@ -46,7 +46,7 @@ fn test_macro_recursion_guard() {
     with_lexer(src, &[], |lt, _path_to_id| {
         let tokens = Tokens::collect_simple(lt);
         tokens.assert_last_is_eof();
-        // 允许有错误，但不能死循环
+        // Errors are allowed, but must not loop infinitely
     });
 }
 
@@ -65,7 +65,7 @@ fn test_undef_inside_inactive_branch() {
     with_lexer(src, &[], |lt, _| {
         let tokens = Tokens::collect_simple(lt);
 
-        // 1. 不应该有 UndefinedMacro
+        // 1. Should have no UndefinedMacro
         let undef_errors: Vec<_> = tokens
             .errors
             .iter()
@@ -78,7 +78,7 @@ fn test_undef_inside_inactive_branch() {
             undef_errors
         );
 
-        // 2. 应该有展开后的 token（IntegerLiteral 1）
+        // 2. Should have expanded token (IntegerLiteral 1)
         let has_literal = tokens
             .tokens
             .iter()
@@ -139,7 +139,7 @@ fn test_macro_argument_mismatch() {
             mismatch_errors
         );
 
-        // 可选：进一步断言字段值
+        // Optional: further assert field values
         if let LexErrorKind::MacroArgCountMismatch { expected, found, .. } =
             &mismatch_errors[0].kind
         {

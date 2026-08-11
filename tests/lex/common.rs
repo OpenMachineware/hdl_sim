@@ -25,7 +25,7 @@ where
     f(&mut lt, &path_to_id);
 }
 
-/// 简化版：单文件无 include 的测试辅助
+/// Simplified: test helper for single file without include
 pub fn lex_simple(source: &str) -> Tokens {
     let mut tokens = None;
     with_lexer(source, &[], |lt, _| {
@@ -34,7 +34,7 @@ pub fn lex_simple(source: &str) -> Tokens {
     tokens.unwrap()
 }
 
-/// 带 include 解析的测试辅助
+/// Test helper with include resolution
 pub fn lex_with_includes<F>(
     source: &str,
     extra_files: &[(&str, &str)],
@@ -68,7 +68,7 @@ impl Tokens {
     }
 
     #[allow(dead_code)]
-    /// 不需要处理 include 的简易收集（无 include 的测试用这个）
+    /// Simple collection without include handling (use for non-include tests)
     pub fn collect_simple(lt: &mut LexToken) -> Self {
         Self::collect(lt, |_| None)
     }
@@ -78,7 +78,8 @@ impl Tokens {
         assert!(self.errors.is_empty(), "Lex errors: {:?}", self.errors);
     }
 
-    /// 断言包含匹配指定模式种类的错误（忽略运行时字段差异）
+    /// Assert that errors contain one matching the given kind
+    /// (ignoring runtime field differences)
     #[allow(dead_code)]
     pub fn assert_has_error_kind(&self, expected: &LexErrorKind) {
         let matches_expected = |actual: &LexErrorKind| -> bool {
@@ -190,7 +191,7 @@ impl Tokens {
         );
     }
 
-    /// 断言错误种类数量
+    /// Assert error count
     #[allow(dead_code)]
     pub fn assert_error_count(&self, expected_count: usize) {
         assert_eq!(
@@ -202,7 +203,7 @@ impl Tokens {
         );
     }
 
-    /// 获取所有成功的 token kind（跳过 Err 和 Eof）
+    /// Get all successful token kinds (skipping Err and Eof)
     #[allow(dead_code)]
     pub fn token_kinds(&self) -> Vec<TokenKind> {
         self.tokens
@@ -213,7 +214,7 @@ impl Tokens {
             .collect()
     }
 
-    /// 断言 Token 序列（不包括 Eof）
+    /// Assert token sequence (excluding Eof)
     #[allow(dead_code)]
     pub fn assert_token_kinds(&self, expected: &[TokenKind]) {
         let actual = self.token_kinds();

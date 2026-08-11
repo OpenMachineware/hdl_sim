@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn test_and_all_ones() {
         let mut m = LIRModule::new(sym(0));
-        // $and (x, $const(全1)) → x
+        // $and (x, $const(all-ones)) -> x
         let cw = m.alloc_wire(None, 8);
         m.alloc_cell(
             LIRCellKind::Const,

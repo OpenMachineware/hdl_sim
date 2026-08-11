@@ -1,12 +1,12 @@
-//! 预处理错误路径测试：非法指令、边界情况
-//! 对应 SV-2017 22 章各种错误处理
+//! Preprocessor error path tests: illegal directives, edge cases
+//! Corresponds to SV-2017 chapter 22 error handling
 
 mod common;
 use common::*;
 use hdlsim::lex::error::LexErrorKind;
 
 // ============================================================================
-// 编译器指令在宏展开中的行为
+// Behavior of compiler directives in macro expansion
 // ============================================================================
 
 #[test]
@@ -16,7 +16,8 @@ fn test_preprocessor_directive_in_macro_expansion() {
 wire a;
 `INCLUDE_DIR
 ";
-    // 当 `INCLUDE_DIR 被展开后产生 `include 指令时应报错
+    // When `INCLUDE_DIR expands to produce an `include directive,
+    // it should be reported as an error
     let t = lex_simple(src);
     t.assert_has_error_kind(&LexErrorKind::MacroExpandsToInclude {
         macro_name: "INCLUDE_DIR".to_string(),
@@ -36,7 +37,7 @@ wire [`OUTER-1:0] a;
 }
 
 // ============================================================================
-// 宏参数数量不匹配
+// Macro argument count mismatch
 // ============================================================================
 
 #[test]
@@ -46,8 +47,9 @@ fn test_macro_arg_count_mismatch() {
 wire [(`ADD(1):0] x;
 ";
     let t = lex_simple(src);
-    // ADD 需要 2 个参数，只给了 1 个 → MacroArgCountMismatch
-    // 注意：参数不匹配时宏文本被消费但不替换，导致后续解析可能不完整
+    // ADD needs 2 args but only 1 provided -> MacroArgCountMismatch
+    // Note: on mismatch the macro text is consumed but not replaced,
+    // so subsequent parsing may be incomplete
     t.assert_has_error_kind(&LexErrorKind::MacroArgCountMismatch {
         name: String::new(),
         expected: 2,
@@ -71,7 +73,7 @@ wire [(`ADD(1,2,3):0] x;
 
 #[test]
 fn test_macro_arg_with_commas_in_nested_parens() {
-    // 嵌套括号内的逗号不算参数分隔符
+    // Commas inside nested parentheses are not argument separators
     let src = "
 `define FOO(a) a+1
 wire [(`FOO(1):0] x;
@@ -82,7 +84,7 @@ wire [(`FOO(1):0] x;
 }
 
 // ============================================================================
-// 未闭合的宏调用
+// Unclosed macro call
 // ============================================================================
 
 #[test]
@@ -92,12 +94,13 @@ fn test_unclosed_macro_call() {
 wire [(`FOO(1:0] x;
 ";
     let t = lex_simple(src);
-    // 宏调用括号未闭合：`(` 之后没有遇到 `)` 就遇到非逗号/非参数字符
+    // Macro call parentheses not closed: after `(`, encountered a
+    // non-comma/non-argument character before `)`
     t.assert_has_error_kind(&LexErrorKind::UnclosedMacroCall);
 }
 
 // ============================================================================
-// 空输入
+// Empty input
 // ============================================================================
 
 #[test]
@@ -122,7 +125,7 @@ fn test_only_comments() {
 }
 
 // ============================================================================
-// `define 宏体末尾是反斜杠
+// `define with backslash at end of macro body
 // ============================================================================
 
 #[test]
@@ -137,7 +140,7 @@ wire a;
 }
 
 // ============================================================================
-// 宏定义中有 `（嵌套宏引用）
+// ` in macro definition (nested macro reference)
 // ============================================================================
 
 #[test]
@@ -153,7 +156,7 @@ wire [`BAR:0] a;
 }
 
 // ============================================================================
-// 不在活跃分支的未知指令
+// Unknown directive in inactive branch
 // ============================================================================
 
 #[test]
@@ -171,7 +174,8 @@ wire a;
 
 #[test]
 fn test_unknown_backtick_identifier_in_active_branch() {
-    // 未知的 `标识符 在 SV 规范中被视为宏调用，因此报 UndefinedMacro
+    // Unknown `identifier is treated as a macro call per SV spec,
+    // so it reports UndefinedMacro
     let src = "
 `weird_unknown_directive
 wire a;
@@ -184,7 +188,7 @@ wire a;
 }
 
 // ============================================================================
-// 连续的 `else / `endif
+// Consecutive `else / `endif
 // ============================================================================
 
 #[test]
@@ -202,12 +206,12 @@ wire b;
 }
 
 // ============================================================================
-// `ifdef 后跟 `else 再 `elsif
+// `ifdef followed by `else then `elsif
 // ============================================================================
 
 #[test]
 fn test_elsif_after_else() {
-    // Verilator 把 `elsif after `else 当作错误
+    // Verilator treats `elsif after `else as an error
     let src = "
 `define A 1
 `ifdef A
@@ -219,8 +223,9 @@ fn test_elsif_after_else() {
 `endif
 ";
     let t = lex_simple(src);
-    // 因为 `ifdef A 已经激活，`else 被跳过
-    // `elsif 此时的语义在标准中未明确定义，但不应崩溃
+    // Because `ifdef A is already active, `else is skipped.
+    // The semantics of `elsif at this point are not clearly defined
+    // in the standard, but it should not crash.
     t.assert_no_errors();
     t.assert_last_is_eof();
 }

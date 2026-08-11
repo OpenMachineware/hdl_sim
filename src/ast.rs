@@ -1,4 +1,4 @@
-//! SystemVerilog AST - 抽象语法树
+//! SystemVerilog AST - Abstract Syntax Tree
 
 pub mod decl;
 pub mod expr;

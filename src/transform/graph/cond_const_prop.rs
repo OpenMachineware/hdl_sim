@@ -1,4 +1,4 @@
-//! 条件常量传播 - 简化版
+//! Conditional constant propagation - simplified version
 
 use super::{GraphPass, GraphPassContext, GraphPassResult, int_value};
 use crate::hir::node::{IRKind, NodeId};
@@ -28,7 +28,7 @@ impl GraphPass for CondConstProp {
                 continue;
             }
 
-            // 检查 If 的条件
+            // Check the If condition
             let data = pool.data_in(id);
             if data.is_empty() {
                 continue;
@@ -36,8 +36,9 @@ impl GraphPass for CondConstProp {
             let cond_val = int_value(pool.kind(data[0]));
 
             if cond_val.is_some() {
-                // 条件恒定，可以标记不可达控制边
-                // 简化实现：只是标记已检测到
+                // The condition is constant, so unreachable control edges
+                // can be marked
+                // Simplified implementation: only mark that it was detected
                 changed += 1;
             }
         }

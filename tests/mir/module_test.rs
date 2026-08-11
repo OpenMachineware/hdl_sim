@@ -1,12 +1,12 @@
-//! MIR 模块测试
+//! MIR module tests
 //!
-//! 测试模块/函数/任务结构在 MIR 中的表示。
+//! Tests the representation of module/function/task structures in MIR.
 
 use hdlsim::driver::mir_check;
 use hdlsim::mir::inst::*;
 
 // ================================================================
-// 模块结构
+// Module structure
 // ================================================================
 
 #[test]
@@ -17,7 +17,11 @@ fn module_single_proc() {
          endmodule",
     );
     assert!(out.ok());
-    assert_eq!(out.func_count(), 1, "一个 always_comb 应生成 1 个 MIR 函数");
+    assert_eq!(
+        out.func_count(),
+        1,
+        "One always_comb should produce 1 MIR function"
+    );
 }
 
 #[test]
@@ -29,7 +33,11 @@ fn module_multi_proc() {
          endmodule",
     );
     assert!(out.ok());
-    assert_eq!(out.func_count(), 2, "两个 always_comb 应生成 2 个 MIR 函数");
+    assert_eq!(
+        out.func_count(),
+        2,
+        "Two always_comb should produce 2 MIR functions"
+    );
 }
 
 #[test]
@@ -54,14 +62,14 @@ fn module_initial() {
          endmodule",
     );
     assert!(out.ok());
-    assert!(out.func_count() >= 1, "initial 应生成 MIR 函数");
+    assert!(out.func_count() >= 1, "initial should produce a MIR function");
 }
 
 #[test]
 fn module_empty() {
     let out = mir_check("module m; endmodule");
     assert!(out.ok());
-    // 空模块无函数
+    // Empty module has no functions
 }
 
 #[test]
@@ -91,7 +99,7 @@ fn module_with_signals() {
 }
 
 // ================================================================
-// 函数
+// Functions
 // ================================================================
 
 #[test]
@@ -103,8 +111,8 @@ fn module_function() {
          endfunction
          endmodule",
     );
-    // 函数 body 当前可能未独立降级为 MIR 函数（仅在被调用时内联）。
-    // 验证流水线不 crash 即可。
+    // Function body may not be independently lowered to a MIR function
+    // (only inlined when called). Just verify the pipeline doesn't crash.
     assert!(out.ok());
 }
 
@@ -118,8 +126,8 @@ fn module_multi_param_func() {
          endfunction
          endmodule",
     );
-    // 函数在未调用时可能不独立降级为 MIR 函数。
-    // 验证流水线不 crash 即可。
+    // Functions may not be independently lowered to MIR functions when
+    // not called. Just verify the pipeline doesn't crash.
     assert!(out.ok());
 }
 
@@ -136,7 +144,7 @@ fn module_void_func() {
 }
 
 // ================================================================
-// 层次 / 实例化
+// Hierarchy / instantiation
 // ================================================================
 
 #[test]
@@ -151,12 +159,12 @@ fn module_instance() {
          sub u_sub(clk, in, out);
          endmodule",
     );
-    // 实例化应被识别
+    // Instantiation should be recognized
     assert!(out.ok());
 }
 
 // ================================================================
-// MIR 函数结构
+// MIR function structure
 // ================================================================
 
 #[test]
@@ -167,9 +175,12 @@ fn mir_func_has_blocks() {
          endmodule",
     );
     assert!(out.ok());
-    let func = out.first_func().expect("应有 MIR 函数");
-    assert!(!func.blocks.is_empty(), "MIR 函数应有基本块");
-    assert!(func.entry.0 < func.blocks.len() as u32, "entry block 应有效");
+    let func = out.first_func().expect("Should have a MIR function");
+    assert!(!func.blocks.is_empty(), "MIR function should have basic blocks");
+    assert!(
+        func.entry.0 < func.blocks.len() as u32,
+        "entry block should be valid"
+    );
 }
 
 #[test]
@@ -180,11 +191,11 @@ fn mir_func_basic_block_has_terminator() {
          endmodule",
     );
     assert!(out.ok());
-    let func = out.first_func().expect("应有 MIR 函数");
+    let func = out.first_func().expect("Should have a MIR function");
     for block in &func.blocks {
         assert!(
             block.terminator().is_some(),
-            "每个基本块应有 terminator, block {:?} 没有",
+            "Each basic block should have a terminator, block {:?} does not",
             block.id
         );
     }
@@ -198,12 +209,12 @@ fn mir_func_cfg_has_entry_exit() {
          endmodule",
     );
     assert!(out.ok());
-    // 至少有一个基本块
+    // At least one basic block
     assert!(out.total_blocks() >= 1);
 }
 
 // ================================================================
-// 多重 always
+// Multiple always blocks
 // ================================================================
 
 #[test]
@@ -219,5 +230,8 @@ fn module_always_comb_and_ff() {
          endmodule",
     );
     assert!(out.ok());
-    assert!(out.func_count() >= 2, "两个 always 应生成至少 2 个函数");
+    assert!(
+        out.func_count() >= 2,
+        "Two always blocks should produce at least 2 functions"
+    );
 }

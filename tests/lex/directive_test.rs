@@ -1,5 +1,5 @@
-//! 编译器指令测试：`celldefine/`endcelldefine/`resetall/`pragma/`line 等
-//! 对应 SV-2017 22.8~22.16 节
+//! Compiler directive tests: `celldefine/`endcelldefine/`resetall/`pragma/`line etc.
+//! Corresponds to SV-2017 sections 22.8~22.16
 
 mod common;
 use common::*;
@@ -28,7 +28,7 @@ wire b;
 ";
     let t = lex_simple(src);
     t.assert_no_errors();
-    // b 在 `endif 外面，应该出现
+    // b is outside `endif, should appear
     t.assert_last_is_eof();
 }
 
@@ -228,7 +228,7 @@ wire a;
 }
 
 // ============================================================================
-// include 在非活跃分支
+// include in inactive branch
 // ============================================================================
 
 #[test]
@@ -245,7 +245,7 @@ wire a;
 }
 
 // ============================================================================
-// 组合测试：多种指令连续使用
+// Combined test: multiple directives in sequence
 // ============================================================================
 
 #[test]

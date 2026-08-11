@@ -1,4 +1,4 @@
-//! 常量折叠（MIR 层）
+//! Constant folding (MIR level)
 
 use crate::base::FourStateValue;
 use crate::mir::MIRModule;
@@ -21,7 +21,7 @@ fn fold_function(func: &mut MIRFunction) -> usize {
     let mut folded = 0;
 
     for block in &mut func.blocks {
-        // 先收集当前所有常量
+        // First collect all current constants
         let const_map: FxHashMap<ValueId, FourStateValue> =
             collect_constants(block);
 

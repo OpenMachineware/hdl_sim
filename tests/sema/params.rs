@@ -1,4 +1,4 @@
-//! 参数：parameter / localparam
+//! Parameters: parameter / localparam
 
 use hdlsim::driver::sema_check;
 
@@ -48,14 +48,15 @@ fn test_parameter_untyped() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== localparam 用作宽度 ====================
+// ==================== localparam used as width ====================
 
 #[test]
 fn test_localparam_used_in_width() {
-    // localparam 常量折叠到数组宽度
-    // 限制：resolver 的 eval_constant_expression 只支持 LiteralInt 和
-    // BinaryOp，不支持 Identifier 引用 localparam。此处 WIDTH-1 中
-    // WIDTH 是 Identifier，eval 会失败 → 报 ConstEvalError
+    // localparam constant folding into array width
+    // limitation: resolver's eval_constant_expression only supports
+    // LiteralInt and BinaryOp; does not support Identifier referencing
+    // localparam. Here WIDTH is an Identifier, eval will fail → reports
+    // ConstEvalError
     let src = r#"
     module m;
         localparam WIDTH = 8;
@@ -66,7 +67,7 @@ fn test_localparam_used_in_width() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_undeclared_in_param_default() {

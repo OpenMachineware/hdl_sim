@@ -30,14 +30,14 @@ use std::ptr::NonNull;
 use std::slice;
 
 // ============================================================================
-// 常量
+// Constants
 // ============================================================================
 
-const CHUNK_SIZE: usize = 1024 * 1024; // 1MB
-const MAX_ALIGN: usize = 64; // 缓存行对齐
+const CHUNK_SIZE: usize = 1024 * 1024; // 1 MB
+const MAX_ALIGN: usize = 64; // cache-line alignment
 
 // ============================================================================
-// 辅助函数
+// Helper functions
 // ============================================================================
 
 #[inline(always)]
@@ -53,24 +53,25 @@ fn handle_alloc_error(layout: Layout) -> ! {
 }
 
 // ============================================================================
-// TypedArena - 完整实现
+// TypedArena - full implementation
 // ============================================================================
 
-/// 类型化 Arena - 用于需要 Drop 的类型
+/// Typed Arena - for types that need Drop
 pub struct TypedArena<T> {
-    /// 当前块（RefCell用于内部可变性）
+    /// current chunk (RefCell for interior mutability)
     current: RefCell<Chunk<T>>,
-    /// 已满的块
+    /// full chunks
     full_chunks: RefCell<Vec<Chunk<T>>>,
-    /// 每个块的最大容量
+    /// max capacity per chunk
     capacity: usize,
-    /// 标记类型
+    /// type marker
     _marker: PhantomData<T>,
 }
 
 #[repr(C)]
 struct Chunk<T> {
-    start: *mut T, // 使用 *mut T 而不是 NonNull<T>，避免类型转换问题
+    start: *mut T, // use *mut T instead of NonNull<T> to avoid
+    // type-casting issues
     ptr: *mut T,
     end: *mut T,
     layout: Layout,
@@ -82,7 +83,7 @@ impl<T> TypedArena<T> {
     #[allow(dead_code)]
     const IS_ZST: bool = mem::size_of::<T>() == 0;
 
-    /// 创建新的 Arena
+    /// Create a new Arena
     pub fn new() -> Self {
         let capacity = Self::calculate_capacity();
         let chunk = Chunk::new(capacity);
@@ -95,11 +96,11 @@ impl<T> TypedArena<T> {
         }
     }
 
-    /// 计算每个块能容纳的对象数量
+    /// Compute how many objects each chunk can hold
     fn calculate_capacity() -> usize {
         let size = mem::size_of::<T>();
         if size == 0 {
-            return usize::MAX; // ZST可以无限分配
+            return usize::MAX; // ZSTs can be allocated infinitely
         }
 
         let align = mem::align_of::<T>();
@@ -107,7 +108,7 @@ impl<T> TypedArena<T> {
         usable_size / size
     }
 
-    /// 分配单个对象
+    /// Allocate a single object
     #[inline]
     pub fn alloc(&self, value: T) -> &mut T {
         let ptr = self.alloc_raw();
@@ -123,7 +124,7 @@ impl<T> TypedArena<T> {
         }
     }
 
-    /// 分配多个对象（返回切片）
+    /// Allocate multiple objects (returns a slice)
     #[inline]
     pub fn alloc_slice(&self, values: &[T]) -> &mut [T]
     where
@@ -145,7 +146,7 @@ impl<T> TypedArena<T> {
         }
     }
 
-    /// 从迭代器分配（rustc风格）
+    /// Allocate from an iterator (rustc style)
     #[inline]
     pub fn alloc_from_iter<I>(&self, iter: I) -> &mut [T]
     where
@@ -177,7 +178,7 @@ impl<T> TypedArena<T> {
         unsafe { slice::from_raw_parts_mut(ptr, count) }
     }
 
-    /// 分配原始内存（单个对象）
+    /// Allocate raw memory (single object)
     #[inline]
     fn alloc_raw(&self) -> *mut T {
         // SAFETY: ZSTs are handled by the early return.
@@ -191,9 +192,9 @@ impl<T> TypedArena<T> {
 
         let mut current = self.current.borrow_mut();
 
-        // 检查空间
+        // check for space
         if current.ptr >= current.end {
-            // 当前块已满，移动到 full_chunks
+            // current chunk is full, move to full_chunks
             let mut full = self.full_chunks.borrow_mut();
             let old = mem::replace(&mut *current, Chunk::new(self.capacity));
             full.push(old);
@@ -204,7 +205,7 @@ impl<T> TypedArena<T> {
         ptr
     }
 
-    /// 分配原始内存（多个对象）
+    /// Allocate raw memory (multiple objects)
     #[inline]
     fn alloc_raw_slice(&self, count: usize) -> *mut T {
         if count == 0 || mem::size_of::<T>() == 0 {
@@ -233,7 +234,7 @@ impl<T> TypedArena<T> {
         ptr
     }
 
-    /// 获取已分配的对象数量
+    /// Get the number of allocated objects
     pub fn len(&self) -> usize {
         if mem::size_of::<T>() == 0 {
             // ZSTs don't consume memory; returning 0 matches rustc's semantics.
@@ -254,7 +255,7 @@ impl<T> TypedArena<T> {
         total
     }
 
-    /// 清空所有数据
+    /// Clear all data
     pub fn clear(&self) {
         self.drop_all();
 
@@ -263,7 +264,7 @@ impl<T> TypedArena<T> {
         self.full_chunks.borrow_mut().clear();
     }
 
-    /// Drop所有对象
+    /// Drop all objects
     fn drop_all(&self) {
         if !mem::needs_drop::<T>() {
             return;
@@ -375,10 +376,10 @@ impl<T> Drop for TypedArena<T> {
 }
 
 // ============================================================================
-// DroplessArena - 完整实现（用于无需Drop的类型）
+// DroplessArena - full implementation (for types that don't need Drop)
 // ============================================================================
 
-/// 无Drop Arena - 性能极致优化
+/// Dropless Arena - maximum performance
 pub struct DroplessArena {
     current: RefCell<ChunkRaw>,
     full_chunks: RefCell<Vec<ChunkRaw>>,
@@ -403,7 +404,7 @@ impl DroplessArena {
         }
     }
 
-    /// 分配任意 Copy 类型
+    /// Allocate any Copy type
     #[inline]
     pub fn alloc<T>(&self, value: T) -> &mut T {
         // SAFETY: `alloc_raw` guarantees:
@@ -417,7 +418,7 @@ impl DroplessArena {
         }
     }
 
-    /// 分配切片
+    /// Allocate a slice
     #[inline]
     pub fn alloc_slice<T>(&self, slice: &[T]) -> &mut [T] {
         if slice.is_empty() {
@@ -438,7 +439,7 @@ impl DroplessArena {
         }
     }
 
-    /// 分配字符串
+    /// Allocate a string
     #[inline]
     pub fn alloc_str(&self, s: &str) -> &mut str {
         let bytes = s.as_bytes();
@@ -452,7 +453,7 @@ impl DroplessArena {
         }
     }
 
-    /// 分配原始内存
+    /// Allocate raw memory
     #[inline]
     fn alloc_raw(&self, size: usize, align: usize) -> *mut u8 {
         // SAFETY: This function manages raw byte-level allocation.
@@ -470,7 +471,7 @@ impl DroplessArena {
         let new_ptr = aligned + size;
 
         if new_ptr > current.end as usize {
-            // 当前块空间不足
+            // current chunk has insufficient space
             let mut full = self.full_chunks.borrow_mut();
             let old = mem::replace(
                 &mut *current,
@@ -478,13 +479,14 @@ impl DroplessArena {
             );
             full.push(old);
 
-            // 在新块中重新尝试
+            // retry in the new chunk
             let ptr = current.ptr as usize;
             let aligned = align_up(ptr, align);
             let new_ptr = aligned + size;
 
             if new_ptr > current.end as usize {
-                // 单个对象太大，分配专用块
+                // object too large for standard chunk, allocate a
+                // dedicated chunk
                 *current = ChunkRaw::new(size);
                 let ptr = current.ptr as usize;
                 let aligned = align_up(ptr, align);
@@ -509,12 +511,12 @@ impl DroplessArena {
         aligned as *mut u8
     }
 
-    /// 获取总分配字节数
+    /// Get total allocated bytes
     pub fn allocated_bytes(&self) -> usize {
         *self.total_allocated.borrow()
     }
 
-    /// 清空所有内存（保留第一个块）
+    /// Clear all memory (keep the first chunk)
     pub fn clear(&self) {
         let mut current = self.current.borrow_mut();
         *current = ChunkRaw::new(CHUNK_SIZE);
@@ -563,7 +565,7 @@ impl Drop for DroplessArena {
 }
 
 // ============================================================================
-// 测试
+// Tests
 // ============================================================================
 
 #[cfg(test)]
@@ -574,7 +576,7 @@ mod tests {
     fn test_typed_arena_basic() {
         let arena = TypedArena::new();
         let x = arena.alloc(42);
-        let y = arena.alloc(100); // 同类型：都是 i32
+        let y = arena.alloc(100); // same type: both i32
 
         assert_eq!(*x, 42);
         assert_eq!(*y, 100);
@@ -583,7 +585,7 @@ mod tests {
     #[test]
     fn test_typed_arena_string() {
         let arena = TypedArena::new();
-        let s1 = arena.alloc("hello"); // 类型是 &str
+        let s1 = arena.alloc("hello"); // type is &str
         let s2 = arena.alloc("world");
 
         assert_eq!(*s1, "hello");
@@ -598,7 +600,7 @@ mod tests {
         assert_eq!(slice.len(), 5);
         assert_eq!(slice[2], 3);
 
-        // 修改
+        // mutate
         slice[2] = 10;
         assert_eq!(slice[2], 10);
     }
@@ -664,7 +666,7 @@ mod tests {
 
     impl Drop for DropTest {
         fn drop(&mut self) {
-            // 验证 drop 被调用
+            // verify drop is called
         }
     }
 
@@ -672,7 +674,7 @@ mod tests {
     fn test_typed_arena_drop() {
         let arena = TypedArena::new();
         arena.alloc(DropTest { value: 42 });
-        // Drop 会在 arena 销毁时调用
+        // Drop is called when arena is destroyed
     }
 
     #[test]
@@ -682,16 +684,16 @@ mod tests {
         let z1 = arena.alloc(ZST);
         let z2 = arena.alloc(ZST);
 
-        // ZST 分配应该成功
-        assert_eq!(z1 as *const _, z2 as *const _); // 地址可能相同
+        // ZST allocation should succeed
+        assert_eq!(z1 as *const _, z2 as *const _); // addresses may be the same
     }
 }
 
 // ============================================================================
-// 便捷宏
+// Convenience macros
 // ============================================================================
 
-/// 创建线程本地 Arena
+/// Create a thread-local Arena
 #[macro_export]
 macro_rules! thread_local_arena {
     ($name:ident, $ty:ty) => {
@@ -701,7 +703,7 @@ macro_rules! thread_local_arena {
     };
 }
 
-// 使用示例：
+// Usage example:
 // thread_local_arena!(TL_ARENA, DroplessArena);
 //
 // TL_ARENA.with(|arena| {

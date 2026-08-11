@@ -1,8 +1,9 @@
-//! 赋值与流程控制：blocking / nonblocking / continuous assign / if / case / loop
+//! Assignment and control flow: blocking / nonblocking /
+//! continuous assign / if / case / loop
 
 use hdlsim::driver::sema_check;
 
-// ==================== 赋值 ====================
+// ==================== Assignment ====================
 
 #[test]
 fn test_blocking_assign() {
@@ -44,7 +45,7 @@ fn test_blocking_assign_with_expr() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 条件分支 ====================
+// ==================== Conditional branches ====================
 
 #[test]
 fn test_if_statement() {
@@ -128,7 +129,7 @@ fn test_casez_statement() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 循环 ====================
+// ==================== Loops ====================
 
 #[test]
 fn test_for_loop() {
@@ -207,7 +208,7 @@ fn test_fork_join() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_undeclared_in_if_cond() {

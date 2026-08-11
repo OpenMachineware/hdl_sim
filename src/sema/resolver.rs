@@ -1,6 +1,6 @@
-//! 类型解析器
+//! Type resolver.
 //!
-//! 将 AstType 解析为 TypePool 中的 TypeId
+//! Resolves an AstType into a TypeId in the TypePool.
 
 use crate::ast::{
     AstEnumValue, AstExpr, AstStructField, AstType, AstTypeKind, AstUnionField,
@@ -10,16 +10,17 @@ use crate::base::{Span, SymbolId, SyntaxId};
 use crate::sema::error::{SemaError, SemaErrorCollector, SemaErrorKind};
 use rustc_hash::FxHashMap;
 
-/// 类型解析器（纯函数式工具）
+/// Type resolver (a pure, functional utility).
 ///
-/// 从 AstType 中读取 syntax_id 用于错误报告，
-/// 不维护任何状态，可安全复用。
+/// Reads syntax_id from AstType for error reporting; maintains no state, so
+/// it can be safely reused.
 ///
-/// 生命周期：
-/// - `'b`：调用方借用 type_pool / errors / typedefs / const_values 表的生命周期。
-///   typedefs：typedef/struct/enum/union 名 → TypeId，resolve_named 用。
-///   const_values：localparam/parameter 名 → u64，eval_constant_expression 在
-///     Identifier 分支查表，实现常量折叠。
+/// Lifetime:
+/// - `'b`: the lifetime of the type_pool / errors / typedefs / const_values
+///   tables borrowed by the caller.
+///   typedefs: typedef/struct/enum/union name → TypeId, used by resolve_named.
+///   const_values: localparam/parameter name → u64; eval_constant_expression
+///     looks up the table in the Identifier branch to perform constant folding.
 pub struct TypeResolver<'b> {
     type_pool: &'b mut TypePool,
     errors: &'b mut SemaErrorCollector,
@@ -38,7 +39,7 @@ impl<'b> TypeResolver<'b> {
     }
 
     // ========================================================================
-    // 公共接口
+    // Public interface
     // ========================================================================
 
     pub fn resolve_type(&mut self, ast_type: &AstType) -> TypeId {
@@ -129,7 +130,7 @@ impl<'b> TypeResolver<'b> {
     }
 
     // ========================================================================
-    // 具体类型解析
+    // Concrete type resolution
     // ========================================================================
 
     fn resolve_bit(
@@ -414,7 +415,7 @@ impl<'b> TypeResolver<'b> {
                 });
             }
         }
-        // 如果 ranges 为空但有 syntax_id，仍然记录错误
+        // If ranges is empty but there is a syntax_id, still record the error
         if ranges_vec.is_empty() && !ranges.is_empty() {
             let err = SemaError::new(
                 syntax_id,
@@ -554,7 +555,8 @@ impl<'b> TypeResolver<'b> {
         if let Some(ty) = self.typedefs.get(&name).copied() {
             return ty;
         }
-        // 未定义的命名类型 —— 报错，回退为 logic(32) 以便继续解析
+        // Undefined named type — report an error and fall back to logic(32)
+        // so parsing can continue
         let err = SemaError::new(
             syntax_id,
             SemaErrorKind::UndeclaredIdent { name },
@@ -589,7 +591,7 @@ impl<'b> TypeResolver<'b> {
     }
 
     // ========================================================================
-    // 辅助方法
+    // Helper methods
     // ========================================================================
 
     fn eval_width_expression(&self, expr: &AstExpr) -> Option<u64> {
@@ -600,7 +602,8 @@ impl<'b> TypeResolver<'b> {
         match expr {
             AstExpr::LiteralInt { value, .. } => value.parse::<u64>().ok(),
             AstExpr::Identifier { name, .. } => {
-                // 常量折叠：Identifier 查 const_values（localparam/parameter）
+                // Constant folding: look up Identifier in const_values
+                // (localparam/parameter)
                 self.const_values.get(name).copied()
             }
             AstExpr::UnaryOp { op, operand, .. } => {

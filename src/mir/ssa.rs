@@ -1,11 +1,11 @@
 // src/mir/ssa.rs
 
-//! MIR SSA 化
+//! MIR SSA construction
 //!
-//! 在 CFG 基础上构建 SSA 形式：
-//! 1. 插入 Phi 节点（硬件中的 MUX）
-//! 2. 变量重命名
-//! 3. 保持 `wire` 和 `reg` 的语义差异
+//! Builds SSA form on top of the CFG:
+//! 1. Insert Phi nodes (MUXes in hardware)
+//! 2. Rename variables
+//! 3. Preserve the semantic difference between `wire` and `reg`
 
 use crate::base::{SymbolId, TypeId};
 use crate::hir::{IRKind, NodeId, OptPool};
@@ -13,10 +13,10 @@ use crate::mir::inst::BlockId;
 use rustc_hash::FxHashMap;
 
 // ============================================================================
-// SSA 值
+// SSA values
 // ============================================================================
 
-/// SSA 值 ID
+/// SSA value ID
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SSAValueId(pub u32);
 
@@ -24,7 +24,7 @@ impl SSAValueId {
     pub const INVALID: Self = SSAValueId(u32::MAX);
 }
 
-/// SSA 值
+/// SSA value
 #[derive(Debug, Clone)]
 pub struct SSAValue {
     pub id: SSAValueId,
@@ -51,7 +51,7 @@ impl SSAValue {
 }
 
 // ============================================================================
-// Phi 信息
+// Phi information
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -60,25 +60,26 @@ pub struct PhiInfo {
     pub ty: TypeId,
     pub block: BlockId,
     pub value: SSAValueId,
-    /// HIR 侧的 Phi 节点
+    /// The Phi node on the HIR side
     pub phi_node: NodeId,
 }
 
 // ============================================================================
-// SSA 信息（构建结果）
+// SSA information (build result)
 // ============================================================================
 
 #[derive(Debug, Clone)]
 pub struct SSAInfo {
     pub values: Vec<SSAValue>,
     pub phis: Vec<PhiInfo>,
-    /// 立即支配者 (immediate dominator)
-    /// idom[block.0] = 该块的直接支配者；入口块 idom[0] = None
+    /// Immediate dominator
+    /// idom[block.0] = the immediate dominator of that block;
+    /// for the entry block idom[0] = None
     pub idom: Vec<Option<BlockId>>,
 }
 
 // ============================================================================
-// SSA 构建器
+// SSA builder
 // ============================================================================
 
 pub struct SSABuilder<'p, 'a, F>
@@ -87,26 +88,27 @@ where
 {
     pool: &'p mut OptPool<'a>,
 
-    /// 获取块的节点列表
+    /// Get the node list of a block
     get_block_nodes: F,
 
-    /// 块总数
+    /// Total number of blocks
     block_count: u32,
 
-    /// 块的前驱列表
+    /// Predecessor list of blocks
     preds_map: FxHashMap<BlockId, Vec<BlockId>>,
 
-    // ---- SSA 内部状态 ----
-    /// 每个变量的版本栈 (SymbolId -> Vec<SSAValueId>)
+    // ---- SSA internal state ----
+    /// Version stack of each variable (SymbolId -> Vec<SSAValueId>)
     version_stacks: FxHashMap<SymbolId, Vec<SSAValueId>>,
 
-    /// 所有 SSA 值
+    /// All SSA values
     ssa_values: Vec<SSAValue>,
 
-    /// 下一个 SSA 值 ID
+    /// Next SSA value ID
     next_value_id: u32,
 
-    /// Block 出口处的变量版本 (BlockId -> SymbolId -> SSAValueId)
+    /// Variable versions at block exits
+    /// (BlockId -> SymbolId -> SSAValueId)
     block_out_versions: FxHashMap<BlockId, FxHashMap<SymbolId, SSAValueId>>,
 }
 
@@ -133,33 +135,33 @@ where
     }
 
     // ========================================================================
-    // 公共入口
+    // Public entry point
     // ========================================================================
 
-    /// 构建 SSA 形式
+    /// Build SSA form
     pub fn build_ssa(&mut self) -> SSAInfo {
-        // 1. 计算支配树
+        // 1. Compute the dominator tree
         let doms = self.compute_dominators();
 
-        // 2. 计算 Dominance Frontiers
+        // 2. Compute dominance frontiers
         let frontiers = self.compute_dominance_frontiers(&doms);
 
-        // 3. 插入 Phi 节点（迭代至不动点）
+        // 3. Insert Phi nodes (iterate to a fixed point)
         let phis = self.insert_phi_nodes(&frontiers);
 
-        // 4. 重命名变量
+        // 4. Rename variables
         let dom_children = self.build_dom_children(&doms);
         let entry = BlockId(0);
         self.rename_block(entry, &dom_children);
 
-        // 5. 解析 Phi 操作数
+        // 5. Resolve Phi operands
         self.resolve_phi_operands(&phis);
 
         SSAInfo { values: self.ssa_values.clone(), phis, idom: doms }
     }
 
     // ========================================================================
-    // 步骤 1: 支配树
+    // Step 1: dominator tree
     // ========================================================================
 
     fn compute_dominators(&self) -> Vec<Option<BlockId>> {
@@ -175,7 +177,8 @@ where
                 let bid = BlockId(i as u32);
                 let preds =
                     self.preds_map.get(&bid).cloned().unwrap_or_default();
-                // 找到第一个已定义 dom 的前驱作为起点
+                // Find the first predecessor whose dom is defined as the
+                // starting point
                 let mut new_dom: Option<BlockId> = None;
                 for pred in &preds {
                     if let Some(pred_dom) = doms[pred.0 as usize] {
@@ -183,7 +186,8 @@ where
                         break;
                     }
                 }
-                // 与其余已定义 dom 的前驱做 intersect
+                // Intersect with the remaining predecessors whose dom is
+                // defined
                 for pred in &preds {
                     if let Some(pred_dom) = doms[pred.0 as usize] {
                         if new_dom.is_none() {
@@ -195,7 +199,8 @@ where
                     }
                 }
                 if new_dom.is_none() {
-                    // 所有前驱都没定义，保持当前值
+                    // No predecessor has a defined dom; keep the current
+                    // value
                     continue;
                 }
                 if doms[i] != new_dom {
@@ -208,15 +213,16 @@ where
         doms
     }
 
-    /// 两节点在支配树上的最近公共祖先
+    /// The lowest common ancestor of two nodes in the dominator tree
     fn intersect(
         a: Option<BlockId>,
         b: Option<BlockId>,
         doms: &[Option<BlockId>],
     ) -> Option<BlockId> {
-        // 使用 doms 作为 immediate dominator，沿树向上走直到相遇
+        // Walk up the tree using doms as the immediate dominator until
+        // the two meet
         let (mut f1, mut f2) = (a, b);
-        // 为避免无限循环，加一个上限
+        // Add an upper bound to avoid an infinite loop
         let max_steps = doms.len();
         let mut steps = 0;
         while f1 != f2 && steps < max_steps {
@@ -238,7 +244,7 @@ where
     }
 
     // ========================================================================
-    // 步骤 2: Dominance Frontiers
+    // Step 2: dominance frontiers
     // ========================================================================
 
     fn compute_dominance_frontiers(
@@ -247,7 +253,7 @@ where
     ) -> FxHashMap<BlockId, Vec<BlockId>> {
         let mut df: FxHashMap<BlockId, Vec<BlockId>> = FxHashMap::default();
 
-        // 标准 DF 算法：对于每条边 A -> B
+        // Standard DF algorithm: for each edge A -> B
         for bid in 0..self.block_count {
             let b = BlockId(bid);
             let preds = self.preds_map.get(&b).cloned().unwrap_or_default();
@@ -255,13 +261,13 @@ where
                 let mut runner = runner;
                 let mut df_steps = 0;
                 let max_df_steps = (self.block_count as usize) * 2;
-                // 沿支配树向上走，直到 runner 支配 b
+                // Walk up the dominator tree until runner dominates b
                 while (runner.0 as usize) < (self.block_count as usize)
                     && !self.dominates(doms, runner, b)
                     && df_steps < max_df_steps
                 {
                     df.entry(runner).or_default().push(b);
-                    // 移到 runner 的直接支配者
+                    // Move to the immediate dominator of runner
                     runner = match doms[runner.0 as usize] {
                         Some(idom) => idom,
                         None => break,
@@ -271,7 +277,7 @@ where
             }
         }
 
-        // 去重
+        // De-duplicate
         for v in df.values_mut() {
             v.sort_by_key(|id| id.0);
             v.dedup();
@@ -300,7 +306,7 @@ where
                         return true;
                     }
                     if idom == cur {
-                        return false; // 入口块
+                        return false; // entry block
                     }
                     cur = idom;
                 }
@@ -329,7 +335,7 @@ where
     }
 
     // ========================================================================
-    // 步骤 3: 插入 Phi 节点（迭代至不动点）
+    // Step 3: insert Phi nodes (iterate to a fixed point)
     // ========================================================================
 
     fn insert_phi_nodes(
@@ -339,17 +345,18 @@ where
         let assigned_vars = self.collect_assigned_vars();
         let mut phis: Vec<PhiInfo> = Vec::new();
 
-        // 记录哪些块已经有某个变量的 phi
+        // Track which blocks already have a phi for a given variable
         let mut has_phi: FxHashMap<(BlockId, SymbolId), SSAValueId> =
             FxHashMap::default();
 
-        // 迭代 DF+: 对每个被赋值的变量，把 phi 插入 DF+ 中的块
+        // Iterate DF+: for each assigned variable, insert phis into the
+        // blocks of DF+
         for (var, ty) in &assigned_vars {
             let mut worklist: Vec<BlockId> = Vec::new();
             let mut in_worklist: FxHashMap<BlockId, bool> =
                 FxHashMap::default();
 
-            // 初始: 所有给 var 赋值的块
+            // Initial: all blocks that assign to var
             for bid in 0..self.block_count {
                 let b = BlockId(bid);
                 if self.is_var_assigned_in_block(*var, b) {
@@ -366,7 +373,7 @@ where
                         if has_phi.contains_key(&(df_block, *var)) {
                             continue;
                         }
-                        // 插入 Phi
+                        // Insert the Phi
                         let phi_value_id =
                             self.insert_phi_value(*var, *ty, df_block);
                         has_phi.insert((df_block, *var), phi_value_id);
@@ -381,7 +388,7 @@ where
                                 &[],
                             ),
                         });
-                        // 把 df_block 也加入 worklist（DF+）
+                        // Add df_block to the worklist as well (DF+)
                         if !in_worklist.contains_key(&df_block) {
                             worklist.push(df_block);
                             in_worklist.insert(df_block, true);
@@ -456,7 +463,7 @@ where
     }
 
     // ========================================================================
-    // 步骤 4: 重命名变量
+    // Step 4: rename variables
     // ========================================================================
 
     fn rename_block(
@@ -464,11 +471,12 @@ where
         block_id: BlockId,
         dom_children: &FxHashMap<BlockId, Vec<BlockId>>,
     ) {
-        // 保存版本栈的快照（只保存当前被 push 的数量）
+        // Save a snapshot of the version stacks (only the count of
+        // currently pushed entries)
         let snapshot: FxHashMap<SymbolId, usize> =
             self.version_stacks.iter().map(|(k, v)| (*k, v.len())).collect();
 
-        // 遍历块内节点
+        // Traverse the nodes in the block
         if let Some(nodes) = (self.get_block_nodes)(block_id) {
             let nodes = nodes.clone();
             for node_id in nodes {
@@ -476,12 +484,12 @@ where
             }
         }
 
-        // 记录块出口版本
+        // Record the exit versions of the block
         let out_versions: FxHashMap<SymbolId, SSAValueId> =
             self.snapshot_current_versions();
         self.block_out_versions.insert(block_id, out_versions);
 
-        // 递归处理支配树子节点
+        // Recursively process the dominator-tree children
         if let Some(children) = dom_children.get(&block_id) {
             let children = children.clone();
             for child in children {
@@ -489,7 +497,7 @@ where
             }
         }
 
-        // 恢复版本栈
+        // Restore the version stacks
         for (var, len) in snapshot {
             if let Some(stack) = self.version_stacks.get_mut(&var) {
                 stack.truncate(len);
@@ -503,17 +511,19 @@ where
 
         match &kind {
             IRKind::HIRPhi { .. } => {
-                // Phi 节点在块开头，它的 lhs 是新版本
-                // 不处理 — Phi 操作数在 resolve_phi_operands 中处理
+                // The Phi node is at the block head; its lhs is a new
+                // version
+                // Not handled here -- Phi operands are handled in
+                // resolve_phi_operands
             }
             IRKind::Assign { .. } => {
-                // 先重命名 rhs
+                // First rename the rhs
                 if let Some(&rhs) = data.get(1) {
                     if let Some(replacement) = self.try_rename_ref(rhs) {
                         self.pool.set_data_in_at(node_id, 1, replacement);
                     }
                 }
-                // 再处理 lhs: 创建新版本
+                // Then handle the lhs: create a new version
                 if let Some(&lhs) = data.first() {
                     let lhs_kind = self.pool.kind(lhs).clone();
                     if let IRKind::Ref { symbol, ty } = lhs_kind {
@@ -535,11 +545,13 @@ where
                 }
             }
             IRKind::Ref { .. } => {
-                // 块中的独立 Ref（通常在 If/Switch 条件等位置）会随
-                // 父节点遍历被处理，这里跳过
+                // A standalone Ref in a block (e.g. in the condition of
+                // an If/Switch) is handled along with the parent node
+                // traversal; skip here
             }
             _ => {
-                // 递归处理子节点（data_in 中嵌套的子节点）
+                // Recursively process the child nodes (nested children in
+                // data_in)
                 for (i, &child) in data.iter().enumerate() {
                     if matches!(self.pool.kind(child), IRKind::Ref { .. }) {
                         if let Some(replacement) = self.try_rename_ref(child) {
@@ -551,7 +563,7 @@ where
         }
     }
 
-    /// 如果 node 是 Ref，返回它的当前 SSA 值替换
+    /// If node is a Ref, return the replacement SSA value for it
     fn try_rename_ref(&self, node_id: NodeId) -> Option<NodeId> {
         if let IRKind::Ref { symbol, .. } = self.pool.kind(node_id) {
             if let Some(stack) = self.version_stacks.get(&symbol) {
@@ -559,8 +571,9 @@ where
                     if let Some(value) = self.ssa_values.get(ssa_id.0 as usize)
                     {
                         if let Some(def) = value.def_node {
-                            // def_node 是 Assign 时，应返回其 LHS（Ref 节点）
-                            // 而非整个 Assign 节点
+                            // When def_node is an Assign, return its LHS
+                            // (the Ref node) rather than the whole Assign
+                            // node
                             if matches!(
                                 self.pool.kind(def),
                                 IRKind::Assign { .. }
@@ -572,7 +585,7 @@ where
                     }
                 }
             }
-            // 没有版本 = 未初始化值，保留原 Ref
+            // No version = uninitialized value; keep the original Ref
             None
         } else {
             None
@@ -590,7 +603,7 @@ where
     }
 
     // ========================================================================
-    // 步骤 5: 解析 Phi 操作数
+    // Step 5: resolve Phi operands
     // ========================================================================
 
     fn resolve_phi_operands(&mut self, phis: &[PhiInfo]) {
@@ -622,7 +635,7 @@ where
     }
 
     // ========================================================================
-    // 辅助
+    // Helpers
     // ========================================================================
 
     fn alloc_value_id(&mut self) -> SSAValueId {

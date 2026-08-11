@@ -1,8 +1,8 @@
-//! 模块基础：端口 / 信号 / 简单 assign / 过程块
+//! Module basics: ports / signals / simple assign / procedural blocks
 
 use hdlsim::driver::sema_check;
 
-// ==================== 基础模块结构 ====================
+// ==================== Basic module structure ====================
 
 #[test]
 fn test_empty_module() {
@@ -31,7 +31,7 @@ fn test_module_with_multi_vars() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 端口 ====================
+// ==================== Ports ====================
 
 #[test]
 fn test_module_with_anonymous_ports() {
@@ -54,7 +54,7 @@ fn test_module_with_width_ports() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 连续赋值 ====================
+// ==================== Continuous assignment ====================
 
 #[test]
 fn test_continuous_assign() {
@@ -77,7 +77,7 @@ fn test_continuous_assign_with_literal() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 过程块 ====================
+// ==================== Procedural blocks ====================
 
 #[test]
 fn test_initial_block() {
@@ -147,7 +147,7 @@ fn test_final_block() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例：未声明标识符 ====================
+// ==================== Negative: undeclared identifiers ====================
 
 #[test]
 fn test_undeclared_in_assign() {

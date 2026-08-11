@@ -1,4 +1,5 @@
-//! HIR 语句测试：Assign / If / Case / Loop / Block / Delay / EventControl
+//! HIR statement tests: Assign / If / Case / Loop / Block /
+//! Delay / EventControl
 
 use hdlsim::driver::hir_check;
 use hdlsim::hir::{AssignKind, IRKind, LoopKind};
@@ -24,7 +25,7 @@ endmodule
     let a = out.find(|k| {
         matches!(k, IRKind::Assign { kind: AssignKind::Blocking, .. })
     });
-    assert!(a.is_some(), "找不到 Blocking Assign");
+    assert!(a.is_some(), "Blocking Assign not found");
 }
 
 #[test]
@@ -44,7 +45,7 @@ endmodule
     let a = out.find(|k| {
         matches!(k, IRKind::Assign { kind: AssignKind::NonBlocking, .. })
     });
-    assert!(a.is_some(), "找不到 NonBlocking Assign");
+    assert!(a.is_some(), "NonBlocking Assign not found");
 }
 
 #[test]
@@ -52,7 +53,7 @@ fn continuous_assign() {
     let out = hir_check("module top; logic a, b; assign a = b; endmodule");
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
-    // 顶层 assign → ContinuousAssign 或 Assign::Continuous
+    // top-level assign → ContinuousAssign or Assign::Continuous
     let a = out.find(|k| {
         matches!(
             k,
@@ -60,7 +61,7 @@ fn continuous_assign() {
                 | IRKind::Assign { kind: AssignKind::Continuous, .. }
         )
     });
-    assert!(a.is_some(), "找不到 continuous assign 节点");
+    assert!(a.is_some(), "continuous assign node not found");
 }
 
 // ================================================================
@@ -85,13 +86,13 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let ifn = out.find(|k| matches!(k, IRKind::If { .. }));
-    assert!(ifn.is_some(), "找不到 If 节点");
+    assert!(ifn.is_some(), "If node not found");
 
     if let Some(iid) = ifn {
         assert_eq!(
             out.hir_pool.data_in_len(iid),
             3,
-            "If with else 应有 3 个 data_in（cond, then, else）"
+            "If with else should have 3 data_in (cond, then, else)"
         );
     }
 }
@@ -116,13 +117,13 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let c = out.find(|k| matches!(k, IRKind::Case { .. }));
-    assert!(c.is_some(), "找不到 Case 节点");
+    assert!(c.is_some(), "Case node not found");
     if let Some(cid) = c {
         // data_in: [expr, item0, item1, ..., default?]
-        // 至少 4 个：expr + 2 items + default
+        // at least 4: expr + 2 items + default
         assert!(
             out.hir_pool.data_in_len(cid) >= 4,
-            "Case 应有 expr + case items"
+            "Case should have expr + case items"
         );
     }
 }
@@ -149,12 +150,12 @@ endmodule
 
     let lp =
         out.find(|k| matches!(k, IRKind::Loop { kind: LoopKind::For, .. }));
-    assert!(lp.is_some(), "找不到 For Loop 节点");
+    assert!(lp.is_some(), "For Loop node not found");
     if let Some(lid) = lp {
         assert_eq!(
             out.hir_pool.data_in_len(lid),
             4,
-            "For Loop 应有 init/cond/step/body"
+            "For Loop should have init/cond/step/body"
         );
     }
 }
@@ -177,7 +178,7 @@ endmodule
 
     let lp =
         out.find(|k| matches!(k, IRKind::Loop { kind: LoopKind::While, .. }));
-    assert!(lp.is_some(), "找不到 While Loop");
+    assert!(lp.is_some(), "While Loop not found");
 }
 
 #[test]
@@ -199,7 +200,7 @@ endmodule
 
     let lp =
         out.find(|k| matches!(k, IRKind::Loop { kind: LoopKind::Repeat, .. }));
-    assert!(lp.is_some(), "找不到 Repeat Loop");
+    assert!(lp.is_some(), "Repeat Loop not found");
 }
 
 #[test]
@@ -218,7 +219,7 @@ endmodule
 
     let lp =
         out.find(|k| matches!(k, IRKind::Loop { kind: LoopKind::Forever, .. }));
-    assert!(lp.is_some(), "找不到 Forever Loop");
+    assert!(lp.is_some(), "Forever Loop not found");
 }
 
 // ================================================================
@@ -241,14 +242,14 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let blk = out.find(|k| matches!(k, IRKind::Block));
-    assert!(blk.is_some(), "找不到 Block 节点");
+    assert!(blk.is_some(), "Block node not found");
 
     if let Some(bid) = blk {
-        // Block 中应有 2 条语句
+        // Block should contain 2 statements
         assert_eq!(
             out.hir_pool.control_in_len(bid),
             2,
-            "Block 应有 2 条 control_in 子语句"
+            "Block should have 2 control_in child statements"
         );
     }
 }
@@ -273,14 +274,14 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let delays: Vec<_> = out.find_all(|k| matches!(k, IRKind::Delay { .. }));
-    assert_eq!(delays.len(), 2, "应有 2 个 Delay 节点");
+    assert_eq!(delays.len(), 2, "expected 2 Delay nodes");
 
-    // 检查 delay 值
+    // check delay values
     for &did in &delays {
         if let IRKind::Delay { amount } = out.hir_pool.kind(did) {
             assert!(
                 matches!(amount, hdlsim::hir::ConstValue::Int(v) if *v == 5 || *v == 10),
-                "delay amount 应为 5 或 10, got {:?}",
+                "delay amount should be 5 or 10, got {:?}",
                 amount
             );
         }
@@ -305,7 +306,7 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let ev = out.find(|k| matches!(k, IRKind::EventControl { .. }));
-    assert!(ev.is_some(), "找不到 EventControl");
+    assert!(ev.is_some(), "EventControl not found");
 }
 
 #[test]
@@ -322,5 +323,5 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let ev = out.find(|k| matches!(k, IRKind::EventControl { .. }));
-    assert!(ev.is_some(), "找不到 EventControl");
+    assert!(ev.is_some(), "EventControl not found");
 }

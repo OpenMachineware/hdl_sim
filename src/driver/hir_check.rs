@@ -1,11 +1,13 @@
-//! HIR 测试入口（测试用，非稳定公开 API）
+//! HIR test entry point (for testing, not a stable public API)
 //!
-//! 提供内存源 parse→sema→hir 流水线，返回 HIRPool + TypePool + StringPool，
-//! 便于集成测试遍历 Sea of Nodes 并断言结构。
+//! Provides an in-memory parse -> sema -> hir pipeline and returns an
+//! HIRPool + TypePool + StringPool, so integration tests can walk the
+//! Sea of Nodes and assert on its structure.
 //!
-//! 与 `sema_check` 的区别：
-//! - 在 sema 之后继续构建 HIR，返回 HIRPool 而非注解池
-//! - AST arena 在 hir 构建完成后释放
+//! Differences from `sema_check`:
+//! - It continues building HIR after sema and returns an HIRPool
+//!   instead of an annotation pool
+//! - The AST arena is released after HIR construction finishes
 
 use crate::ast::node::AstNode;
 use crate::base::{DroplessArena, SourceDb, StringPool, SymbolPool, TypePool};
@@ -16,7 +18,8 @@ use crate::parser::error::ParserErrorCollector;
 use crate::sema::{SemaContext, SemaErrorCollector, SemaVisitor};
 use std::path::PathBuf;
 
-/// HIR 测试输出：HIRPool + 顶层模块 + 类型/字符串池。
+/// HIR test output: HIRPool + top-level modules +
+/// type/string pools.
 pub struct HirTestOutput {
     pub hir_pool: HIRPool,
     pub module_ids: Vec<NodeId>,
@@ -27,7 +30,7 @@ pub struct HirTestOutput {
 }
 
 impl HirTestOutput {
-    /// parse + sema 全无错
+    /// No errors in parse + sema
     pub fn ok(&self) -> bool {
         self.parse_errors.is_empty() && self.sema_errors.is_empty()
     }
@@ -40,12 +43,12 @@ impl HirTestOutput {
         &self.sema_errors
     }
 
-    /// 查找符合 kind 谓词的第一个节点
+    /// Find the first node matching the kind predicate
     pub fn find(&self, p: impl Fn(&IRKind) -> bool) -> Option<NodeId> {
         self.hir_pool.iter().find(|(_, node)| p(&node.kind)).map(|(id, _)| id)
     }
 
-    /// 收集符合 kind 谓词的所有节点
+    /// Collect all nodes matching the kind predicate
     pub fn find_all(&self, p: impl Fn(&IRKind) -> bool) -> Vec<NodeId> {
         self.hir_pool
             .iter()
@@ -55,14 +58,15 @@ impl HirTestOutput {
     }
 }
 
-// 重导出 parser/sema 错误类型
+// Re-export parser/sema error types
 use crate::hir::IRKind;
 use crate::parser::error::ParserError;
 use crate::sema::error::SemaError;
 
-/// 内存源跑 parse→sema→hir，返回结构化结果。
+/// Run parse -> sema -> hir on an in-memory source and return a
+/// structured result.
 ///
-/// 测试专用，非稳定公开 API。
+/// For testing only, not a stable public API.
 pub fn hir_check(src: &str) -> HirTestOutput {
     let mut db = SourceDb::new();
     let file_id = db.add_memory_file(PathBuf::from("test.sv"), src.to_string());

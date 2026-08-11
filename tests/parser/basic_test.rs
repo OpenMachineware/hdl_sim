@@ -4,7 +4,7 @@ use super::common::{
 };
 use hdlsim::{ParserError, ParserErrorKind};
 
-// ==================== 基础模块结构 ====================
+// ==================== Basic module structure ====================
 
 #[test]
 fn test_empty_module() {
@@ -39,7 +39,7 @@ fn test_syntax_error_recovery() {
     });
 }
 
-// ==================== 模块端口 ====================
+// ==================== Module ports ====================
 
 #[test]
 fn test_module_with_anonymous_ports() {
@@ -61,7 +61,7 @@ fn test_module_with_typed_ports() {
     });
 }
 
-// ==================== 变量与参数 ====================
+// ==================== Variables and parameters ====================
 
 #[test]
 fn test_module_with_logic_var() {
@@ -121,7 +121,7 @@ fn test_multi_var_decl_all_init() {
     });
 }
 
-// ==================== 连续赋值 ====================
+// ==================== Continuous assignment ====================
 
 #[test]
 fn test_continuous_assign_single() {
@@ -157,7 +157,7 @@ fn test_continuous_assign_with_concat_lhs() {
     });
 }
 
-// ==================== 过程块 ====================
+// ==================== Procedural blocks ====================
 
 #[test]
 fn test_initial_block() {
@@ -237,7 +237,7 @@ fn test_final_block() {
     });
 }
 
-// ==================== 事件控制与时序 ====================
+// ==================== Event control and timing ====================
 
 #[test]
 fn test_always_at_posedge() {
@@ -271,7 +271,7 @@ fn test_wait_statement() {
     });
 }
 
-// ==================== 赋值 ====================
+// ==================== Assignment ====================
 
 #[test]
 fn test_nonblocking_assign_in_initial() {
@@ -299,7 +299,7 @@ fn test_force_and_release() {
     });
 }
 
-// ==================== 条件与分支 ====================
+// ==================== Conditionals and branches ====================
 
 #[test]
 fn test_if_statement() {
@@ -428,7 +428,7 @@ fn test_priority_case_statement() {
     });
 }
 
-// ==================== 循环 ====================
+// ==================== Loops ====================
 
 #[test]
 fn test_for_loop() {
@@ -582,7 +582,7 @@ fn test_disable_fork() {
     });
 }
 
-// ==================== 断言 ====================
+// ==================== Assertions ====================
 
 #[test]
 fn test_concurrent_assert() {
@@ -607,7 +607,7 @@ fn test_immediate_assert_with_action() {
     });
 }
 
-// ==================== 函数与任务 ====================
+// ==================== Functions and tasks ====================
 
 #[test]
 fn test_function_decl() {
@@ -658,7 +658,7 @@ fn test_task_with_args() {
     });
 }
 
-// ==================== 模块实例化 ====================
+// ==================== Module instantiation ====================
 
 #[test]
 fn test_module_instantiation() {
@@ -739,7 +739,7 @@ fn test_generate_case() {
     });
 }
 
-// ==================== 类型定义 ====================
+// ==================== Type definitions ====================
 
 #[test]
 fn test_typedef() {
@@ -793,7 +793,7 @@ fn test_union_decl() {
     });
 }
 
-// ==================== 表达式 ====================
+// ==================== Expressions ====================
 
 #[test]
 fn test_concatenation() {
@@ -855,7 +855,7 @@ fn test_part_select() {
     });
 }
 
-// ==================== 类 ====================
+// ==================== Classes ====================
 
 #[test]
 fn test_class_decl() {
@@ -984,7 +984,7 @@ fn test_constraint_block() {
     });
 }
 
-// ==================== 接口 ====================
+// ==================== Interfaces ====================
 
 #[test]
 fn test_interface_decl() {
@@ -1049,7 +1049,7 @@ fn test_clocking_block() {
     });
 }
 
-// ==================== 包与导入 ====================
+// ==================== Packages and imports ====================
 
 #[test]
 fn test_package_decl() {
@@ -1115,7 +1115,7 @@ fn test_program_automatic() {
     });
 }
 
-// ==================== 覆盖组 ====================
+// ==================== Covergroups ====================
 
 #[test]
 fn test_covergroup_decl() {
@@ -1134,7 +1134,7 @@ fn test_covergroup_decl() {
     });
 }
 
-// ==================== 时间单位 ====================
+// ==================== Time units ====================
 
 #[test]
 fn test_timeunit_and_timeprecision() {
@@ -1150,7 +1150,7 @@ fn test_timeunit_and_timeprecision() {
     });
 }
 
-// ==================== 杂项 ====================
+// ==================== Miscellaneous ====================
 
 #[test]
 fn test_let_declaration() {

@@ -1,4 +1,4 @@
-//! Graph 层级优化 Pass（Sea-of-Nodes 图变换）
+//! Graph-level optimization passes (Sea-of-Nodes graph transformations)
 
 pub mod combine;
 pub mod cond_const_prop;
@@ -13,19 +13,19 @@ pub mod simplify;
 use crate::hir::node::{ConstValue, IRKind, NodeId};
 use crate::hir::pool::OptPool;
 
-/// Graph Pass 执行结果
+/// Result of a Graph pass run
 #[derive(Debug, Clone, Default)]
 pub struct GraphPassResult {
     pub nodes_changed: usize,
 }
 
-/// Graph Pass 上下文
+/// Graph pass context
 #[derive(Debug, Clone)]
 pub struct GraphPassContext {
     pub block_nodes: Vec<(NodeId, Vec<NodeId>)>,
 }
 
-/// Graph Pass 统计
+/// Graph pass statistics
 #[derive(Debug, Default, Clone)]
 pub struct GraphPassStats {
     pub const_prop: usize,
@@ -54,7 +54,7 @@ impl GraphPassStats {
     }
 }
 
-/// Graph 优化 Pass trait
+/// Trait for graph optimization passes
 pub trait GraphPass {
     fn name(&self) -> &str;
     fn run(
@@ -64,7 +64,7 @@ pub trait GraphPass {
     ) -> GraphPassResult;
 }
 
-/// 辅助: 提取整数常量值
+/// Helper: extract the integer constant value
 pub fn int_value(kind: &IRKind) -> Option<u64> {
     match kind {
         IRKind::Const { value: ConstValue::Int(v), .. } => Some(*v),
@@ -72,22 +72,22 @@ pub fn int_value(kind: &IRKind) -> Option<u64> {
     }
 }
 
-/// 辅助: 判断是否为常量 0
+/// Helper: check whether it is the constant 0
 pub fn is_const_zero(kind: &IRKind) -> bool {
     int_value(kind) == Some(0)
 }
 
-/// 辅助: 判断是否为常量 1
+/// Helper: check whether it is the constant 1
 pub fn is_const_one(kind: &IRKind) -> bool {
     int_value(kind) == Some(1)
 }
 
-/// 辅助: 判断是否为常量 (任意值)
+/// Helper: check whether it is a constant (any value)
 pub fn is_const(kind: &IRKind) -> bool {
     matches!(kind, IRKind::Const { .. })
 }
 
-/// 辅助: 判断是否有副作用
+/// Helper: check whether it has side effects
 pub fn has_side_effect(kind: &IRKind) -> bool {
     matches!(
         kind,
@@ -95,7 +95,7 @@ pub fn has_side_effect(kind: &IRKind) -> bool {
     )
 }
 
-/// 辅助: 重定向所有对 old 的引用到 new
+/// Helper: redirect all references to `old` to `new`
 pub fn redirect_uses(pool: &mut OptPool, old: NodeId, new: NodeId) {
     let ids: Vec<NodeId> = pool.iter_ids().collect();
     for id in ids {
@@ -117,7 +117,7 @@ pub fn redirect_uses(pool: &mut OptPool, old: NodeId, new: NodeId) {
     }
 }
 
-/// 运行所有 Graph 层级优化
+/// Run all graph-level optimizations
 pub fn run_all(pool: &mut OptPool) -> GraphPassStats {
     let mut stats = GraphPassStats::default();
     let ctx = GraphPassContext { block_nodes: Vec::new() };

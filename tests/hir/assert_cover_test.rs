@@ -1,4 +1,5 @@
-//! HIR 断言与覆盖率测试：ImmediateAssert / Covergroup / Coverpoint / CoverCross
+//! HIR assertion and coverage tests:
+//! ImmediateAssert / Covergroup / Coverpoint / CoverCross
 
 use hdlsim::driver::hir_check;
 use hdlsim::hir::IRKind;
@@ -22,13 +23,13 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let ia = out.find(|k| matches!(k, IRKind::ImmediateAssert { .. }));
-    assert!(ia.is_some(), "找不到 ImmediateAssert");
+    assert!(ia.is_some(), "ImmediateAssert not found");
 
     if let Some(aid) = ia {
         assert_eq!(
             out.hir_pool.data_in_len(aid),
             1,
-            "ImmediateAssert 应有 1 个 cond data_in"
+            "ImmediateAssert should have 1 cond data_in"
         );
     }
 }
@@ -48,13 +49,13 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let ia = out.find(|k| matches!(k, IRKind::ImmediateAssert { .. }));
-    assert!(ia.is_some(), "找不到 ImmediateAssert");
+    assert!(ia.is_some(), "ImmediateAssert not found");
 
     if let Some(aid) = ia {
         // control_in: [then_branch?, else_branch?]
         assert!(
             out.hir_pool.control_in_len(aid) >= 1,
-            "ImmediateAssert with else 应有 control_in 分支"
+            "ImmediateAssert with else should have control_in branch"
         );
     }
 }
@@ -79,7 +80,7 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let cg = out.find(|k| matches!(k, IRKind::Covergroup { .. }));
-    assert!(cg.is_some(), "找不到 Covergroup 节点");
+    assert!(cg.is_some(), "Covergroup node not found");
 }
 
 #[test]
@@ -100,16 +101,16 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let cross = out.find(|k| matches!(k, IRKind::CoverCross { .. }));
-    assert!(cross.is_some(), "找不到 CoverCross 节点");
+    assert!(cross.is_some(), "CoverCross node not found");
 
-    // CoverCross 应是 Covergroup 的子节点
+    // CoverCross should be a child of Covergroup
     let cg = out.find(|k| matches!(k, IRKind::Covergroup { .. }));
     assert!(cg.is_some());
     if let Some(cgid) = cg {
         let has_cross = out.hir_pool.data_in(cgid).iter().any(|&child| {
             matches!(out.hir_pool.kind(child), IRKind::CoverCross { .. })
         });
-        assert!(has_cross, "Covergroup 的 data_in 中应有 CoverCross");
+        assert!(has_cross, "Covergroup's data_in should contain CoverCross");
     }
 }
 
@@ -126,11 +127,11 @@ endmodule
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
     let ca = out.find(|k| matches!(k, IRKind::ConcurrentAssert { .. }));
-    assert!(ca.is_some(), "找不到 ConcurrentAssert");
+    assert!(ca.is_some(), "ConcurrentAssert not found");
 }
 
 // ================================================================
-// 综合场景
+// Integration scenario
 // ================================================================
 
 #[test]
@@ -164,7 +165,7 @@ endmodule
     );
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
-    // 检查关键节点都存在
+    // Verify all key nodes are present
     assert!(out.find(|k| matches!(k, IRKind::Module { .. })).is_some());
     assert!(out.find(|k| matches!(k, IRKind::Port { .. })).is_some());
     assert!(out.find(|k| matches!(k, IRKind::Signal { .. })).is_some());
@@ -175,10 +176,10 @@ endmodule
     );
     assert!(out.find(|k| matches!(k, IRKind::BinaryOp { .. })).is_some());
 
-    // 验证节点总数合理性
+    // Verify total node count is reasonable
     assert!(
         out.hir_pool.num_nodes() > 15,
-        "复杂模块应有 >15 个节点，实际 {}",
+        "Complex module should have >15 nodes, got {}",
         out.hir_pool.num_nodes()
     );
 }

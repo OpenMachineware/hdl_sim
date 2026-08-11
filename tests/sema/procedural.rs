@@ -1,13 +1,17 @@
-//! 过程块变体：always / always_ff / always_comb / always_latch
-//! 配套事件控制 @(posedge clk) / @(negedge clk) / @(edge clk)
+//! Procedural block variants: always / always_ff /
+//! always_comb / always_latch
+//! With event controls: @(posedge clk) / @(negedge clk) /
+//! @(edge clk)
 //!
-//! 注：`@(*)` 隐式敏感列表与 `@(a or b)` 多信号敏感列表当前 parser
-//! 不支持（parse_event_control 仅支持单表达式 + 可选 edge 关键字），
-//! 相关用例标 #[ignore] 留作 gap 记录。
+//! Note: `@(*)` implicit sensitivity list and `@(a or b)`
+//! multi-signal sensitivity lists are not yet supported by the
+//! parser (parse_event_control only supports single expression
+//! + optional edge keyword); related cases are marked
+//! #[ignore] as gap records.
 
 use hdlsim::driver::sema_check;
 
-// ==================== always 系列 ====================
+// ==================== always family ====================
 
 #[test]
 fn test_plain_always_with_posedge() {
@@ -83,7 +87,8 @@ fn test_always_comb_with_temp_var() {
 
 #[test]
 fn test_always_latch_with_explicit_event() {
-    // always_latch 可以带显式 @(...) — 我们刚在 parser 加了支持
+    // always_latch can have explicit @(...) — we just added
+    // support in the parser
     let src = r#"
     module m;
         logic en, d, q;
@@ -93,18 +98,19 @@ fn test_always_latch_with_explicit_event() {
     endmodule
     "#;
     let out = sema_check(src);
-    // parser 当前可能不支持 `or` 在 event control 内；先看是否 parse fail
+    // parser may not yet support `or` inside event control;
+    // first check if it fails to parse
     if out.parse_errors().is_empty() {
         assert!(out.ok(), "errors: {:?}", out.sema_errors());
     } else {
-        // parser gap：`@(en or d)` 不支持，记录缺口
+        // parser gap: `@(en or d)` not supported, record it
         eprintln!("parser gap: event control with `or`");
     }
 }
 
 #[test]
 fn test_always_latch_implicit() {
-    // always_latch 不带显式 @(...) — 经典写法
+    // always_latch without explicit @(...) — classic style
     let src = r#"
     module m;
         logic en, d, q;
@@ -117,7 +123,7 @@ fn test_always_latch_implicit() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 隐式敏感列表 @(*) ====================
+// ==================== Implicit sensitivity list @(*) ====================
 
 #[test]
 fn test_always_with_star_sensitivity() {
@@ -147,7 +153,7 @@ fn test_always_with_star_no_paren() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 多信号敏感列表 ====================
+// ==================== Multi-signal sensitivity list ====================
 
 #[test]
 fn test_always_with_or_sensitivity() {
@@ -192,7 +198,7 @@ fn test_always_ff_with_two_edges() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_undeclared_in_always_ff() {

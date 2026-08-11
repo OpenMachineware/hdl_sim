@@ -1,6 +1,6 @@
-//! Sema 阶段错误定义
+//! Sema-phase error definitions
 //!
-//! 所有语义错误在进入 HIR 之前必须被捕获
+//! All semantic errors must be caught before entering HIR
 
 use crate::base::SyntaxId;
 use crate::base::{Span, SymbolId, TypeId};
@@ -11,8 +11,8 @@ use crate::base::{Span, SymbolId, TypeId};
 
 #[derive(Debug, Clone)]
 pub struct SemaError {
-    /// 关联触发该错误的 AST 语法节点
-    /// 与 Span 互补：Span 定位文本位置，SyntaxNodeId 定位语法树节点
+    /// AST syntax node that triggered this error.
+    /// Complements Span: Span locates text, SyntaxNodeId locates AST node.
     pub syntax_id: SyntaxId,
     pub kind: SemaErrorKind,
     pub span: Span,
@@ -188,7 +188,7 @@ impl SemaError {
 #[derive(Debug, Clone)]
 pub enum SemaErrorKind {
     // ========================================================================
-    // 类型错误
+    // Type errors
     // ========================================================================
     TypeMismatch {
         expected: TypeId,
@@ -221,7 +221,7 @@ pub enum SemaErrorKind {
     },
 
     // ========================================================================
-    // 符号错误
+    // Symbol errors
     // ========================================================================
     SymbolNotFound {
         name: String,
@@ -234,7 +234,7 @@ pub enum SemaErrorKind {
     },
 
     // ========================================================================
-    // 作用域错误
+    // Scope errors
     // ========================================================================
     ScopeError {
         message: String,
@@ -244,7 +244,7 @@ pub enum SemaErrorKind {
     },
 
     // ========================================================================
-    // 赋值错误
+    // Assignment errors
     // ========================================================================
     AssignmentError {
         message: String,
@@ -257,7 +257,7 @@ pub enum SemaErrorKind {
     },
 
     // ========================================================================
-    // 端口/连接错误
+    // Port / connection errors
     // ========================================================================
     PortMismatch {
         port_name: String,
@@ -272,7 +272,7 @@ pub enum SemaErrorKind {
     UnconnectedPort {
         name: String,
     },
-    /// 模块实例化时端口连接数与定义不匹配
+    /// Instantiation port count does not match module definition
     PortCountMismatch {
         module: SymbolId,
         expected: usize,
@@ -280,7 +280,7 @@ pub enum SemaErrorKind {
     },
 
     // ========================================================================
-    // 数组错误
+    // Array errors
     // ========================================================================
     ArrayIndexError {
         message: String,
@@ -290,7 +290,7 @@ pub enum SemaErrorKind {
     },
 
     // ========================================================================
-    // 模块错误
+    // Module errors
     // ========================================================================
     ModuleNotFound {
         name: SymbolId,
@@ -300,30 +300,30 @@ pub enum SemaErrorKind {
     },
 
     // ========================================================================
-    // 常量求值错误
+    // Constant evaluation errors
     // ========================================================================
     ConstEvalError {
         message: String,
     },
 
     // ========================================================================
-    // 事件控制错误
+    // Event control errors
     // ========================================================================
     EventControlError {
         message: String,
     },
 
     // ========================================================================
-    // 综合错误
+    // Synthesis errors
     // ========================================================================
-    /// 不可综合的构造（仅在综合模式下报告）
+    /// Not synthesizable construct (reported in synthesis mode only)
     NotSynthesizable {
         construct: String,
         note: String,
     },
 
     // ========================================================================
-    // 通用错误
+    // General errors
     // ========================================================================
     NotImplemented {
         feature: String,
@@ -388,7 +388,7 @@ impl SemaErrorCollector {
 }
 
 // ============================================================================
-// 便捷宏
+// Convenience macros
 // ============================================================================
 
 #[macro_export]

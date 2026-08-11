@@ -1,8 +1,9 @@
-//! 类型：bit/logic/int/real/struct/union/enum/typedef/packed array
+//! Types: bit/logic/int/real/struct/union/enum/typedef/
+//! packed array
 
 use hdlsim::driver::sema_check;
 
-// ==================== 内置标量类型 ====================
+// ==================== Built-in scalar types ====================
 
 #[test]
 fn test_logic_scalar() {
@@ -25,7 +26,7 @@ fn test_reg_scalar() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 向量类型 ====================
+// ==================== Vector types ====================
 
 #[test]
 fn test_logic_width() {
@@ -48,7 +49,7 @@ fn test_logic_signed() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 整数类型 ====================
+// ==================== Integer types ====================
 
 #[test]
 fn test_int_types() {
@@ -71,7 +72,7 @@ fn test_time_type() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 实数类型 ====================
+// ==================== Real types ====================
 
 #[test]
 fn test_real_types() {
@@ -80,7 +81,7 @@ fn test_real_types() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 字符串类型 ====================
+// ==================== String types ====================
 
 #[test]
 fn test_string_type() {
@@ -89,7 +90,7 @@ fn test_string_type() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 结构体 / 联合体 / 枚举 ====================
+// ==================== Struct / Union / Enum ====================
 
 #[test]
 fn test_struct_decl() {
@@ -170,11 +171,11 @@ fn test_typedef_struct() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_undeclared_type_var() {
-    // 变量声明后使用未声明变量
+    // use undeclared variable after variable declaration
     let src = "module m; logic a; assign a = undeclared_var; endmodule";
     let out = sema_check(src);
     assert!(out.has_undeclared());

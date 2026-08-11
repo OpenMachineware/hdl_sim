@@ -7,7 +7,7 @@ use criterion::{
 use hdlsim::base::string_pool::StringPool;
 
 // ============================================================================
-// 基础 intern 性能
+// Basic intern performance
 // ============================================================================
 
 fn bench_intern_short_string(c: &mut Criterion) {
@@ -30,7 +30,7 @@ fn bench_intern_long_string(c: &mut Criterion) {
 }
 
 // ============================================================================
-// 重复字符串（命中缓存）
+// Duplicate strings (cache hits)
 // ============================================================================
 
 fn bench_intern_duplicate(c: &mut Criterion) {
@@ -47,7 +47,7 @@ fn bench_intern_duplicate(c: &mut Criterion) {
 }
 
 // ============================================================================
-// 唯一字符串（不命中缓存）
+// Unique strings (cache misses)
 // ============================================================================
 
 fn bench_intern_unique(c: &mut Criterion) {
@@ -63,7 +63,7 @@ fn bench_intern_unique(c: &mut Criterion) {
 }
 
 // ============================================================================
-// get 性能
+// get performance
 // ============================================================================
 
 fn bench_get(c: &mut Criterion) {
@@ -77,7 +77,7 @@ fn bench_get(c: &mut Criterion) {
 }
 
 // ============================================================================
-// 不同大小字符串的 intern
+// intern strings of various sizes
 // ============================================================================
 
 fn bench_intern_various_sizes(c: &mut Criterion) {

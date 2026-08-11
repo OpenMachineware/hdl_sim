@@ -1,9 +1,9 @@
-//! 运算符与表达式：位选/切片/concat/replicate/inside/dist
-//! 以及各种二元/一元运算符覆盖
+//! Operators and expressions: bit-select/slice/concat/replicate/
+//! inside/dist, plus various binary/unary operator coverage
 
 use hdlsim::driver::sema_check;
 
-// ==================== 位选 / 切片 ====================
+// ==================== Bit-select / Slice ====================
 
 #[test]
 fn test_bit_select_in_assign() {
@@ -61,7 +61,7 @@ fn test_slice_assignment() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 连接 / 复制 ====================
+// ==================== Concat / Replicate ====================
 
 #[test]
 fn test_concatenation() {
@@ -143,7 +143,7 @@ fn test_dist_operator() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 二元运算符全覆盖 ====================
+// ==================== Binary operator coverage ====================
 
 #[test]
 fn test_arithmetic_ops() {
@@ -270,7 +270,7 @@ fn test_conditional_op() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_bit_select_undeclared() {

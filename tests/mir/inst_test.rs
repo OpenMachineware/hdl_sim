@@ -1,6 +1,7 @@
-//! MIR 指令数据结构测试
+//! MIR instruction data structure tests
 //!
-//! 测试 MIRInst, MIRBlock, MIRFunction, MIRModule 的构造和操作。
+//! Tests construction and operations of MIRInst, MIRBlock,
+//! MIRFunction, and MIRModule.
 
 use hdlsim::base::SymbolId;
 use hdlsim::mir::inst::*;
@@ -80,7 +81,7 @@ fn inst_block_has_terminator() {
     let mut func = MIRFunction::new(name);
     let bid = func.alloc_block();
 
-    // 无 terminator
+    // No terminator
     let block = func.get_block(bid);
     assert!(block.terminator().is_none());
 
@@ -99,7 +100,7 @@ fn inst_block_predecessors() {
     let bid_a = func.alloc_block();
     let bid_b = func.alloc_block();
 
-    // 手动添加前驱
+    // Manually add predecessor
     let block_b = func.get_block_mut(bid_b);
     block_b.preds.push(bid_a);
 
@@ -212,7 +213,7 @@ fn inst_src_values_const() {
         ty: hdlsim::base::TypeId::INVALID,
     };
     let srcs = inst.src_values();
-    assert!(srcs.is_empty(), "Const 的 src_values 应为空");
+    assert!(srcs.is_empty(), "Const's src_values should be empty");
 }
 
 #[test]
@@ -300,7 +301,7 @@ fn inst_successors_jump() {
 fn inst_successors_return() {
     let inst = MIRInst::Return;
     let succs = inst.successors();
-    assert!(succs.is_empty(), "Return 无后继");
+    assert!(succs.is_empty(), "Return has no successors");
 }
 
 // ================================================================

@@ -1,12 +1,14 @@
-//! 高级 generate 测试
+//! Advanced generate tests
 //!
-//! 覆盖：genvar 声明、名字块、内存内建（generate 展开属于 HIR 阶段）
+//! Coverage: genvar declarations, named blocks, memory builtins
+//! (generate expansion belongs to the HIR phase)
 //!
-//! generate for / if / case 的展开在 HIR 阶段，sema 仅检查声明语法
+//! Expansion of generate for / if / case happens in the HIR phase;
+//! sema only checks declaration syntax
 
 use hdlsim::driver::sema_check;
 
-// ── genvar 声明 ───────────────────────────────────────
+// ── genvar declaration ──────────────────────────────────
 
 #[test]
 fn genvar_single() {
@@ -32,7 +34,8 @@ endmodule
     assert!(out.ok(), "{:?}", out.sema_errors());
 }
 
-// ── generate for（展开在 HIR，sema 仅保证不崩溃） ──────
+// ── generate for (expansion in HIR, sema only ensures
+//    no crash) ─────────────────────────────────────────
 
 #[test]
 fn generate_for_with_const_bound() {
@@ -104,7 +107,7 @@ endmodule
     );
 }
 
-// ── generate 有名字块 ─────────────────────────────────
+// ── generate with named block ────────────────────────────
 
 #[test]
 fn named_generate_block_hier() {

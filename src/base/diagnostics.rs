@@ -1,6 +1,6 @@
-//! 诊断系统 - 面向用户的错误报告
+//! Diagnostic system - user-facing error reporting
 //!
-//! 参考 rustc 风格，克制彩色使用
+//! Inspired by rustc style, with restrained use of color
 
 use crate::base::color::{Style, StyledString};
 use crate::base::source_db::SourceDb;
@@ -179,23 +179,23 @@ impl Diagnostic {
     }
 
     fn emit_internal(&self, db: &SourceDb, indent: &str) {
-        // 标题行
+        // header line
         let header = self.format_header();
         eprintln!("{}{}", indent, header);
 
-        // 主要 Span
+        // primary Span
         if let Some(span) = &self.primary_span {
             self.emit_span(db, span, indent);
         }
 
-        // 额外 Span labels
+        // extra Span labels
         for label in &self.span_labels {
             if !label.primary {
                 self.emit_span_label(db, label, indent);
             }
         }
 
-        // Notes
+        // notes
         for note in &self.notes {
             let note_str = StyledString::styled(
                 format!(
@@ -208,7 +208,7 @@ impl Diagnostic {
             eprintln!("{}{}", indent, note_str);
         }
 
-        // Helps
+        // help messages
         for help in &self.helps {
             let help_str = StyledString::styled(
                 format!(
@@ -221,12 +221,12 @@ impl Diagnostic {
             eprintln!("{}{}", indent, help_str);
         }
 
-        // Suggestions
+        // suggestions
         for suggestion in &self.suggestions {
             eprintln!("{}{}", indent, self.format_suggestion(suggestion, db));
         }
 
-        // Children
+        // child diagnostics
         for child in &self.children {
             child.emit_internal(db, &format!("{}  ", indent));
         }
@@ -269,14 +269,14 @@ impl Diagnostic {
                 StyledString::styled(format!("{} |", line + 1), Style::new());
             eprintln!("{}  {}", indent, line_num);
 
-            // 高亮当前行
+            // highlight the current line
             let content = StyledString::styled(line_content, Style::new());
             eprintln!("{}  {} {}", indent, line_num, content);
         }
 
-        // 下划线标记
+        // underline marker
         let start_col = span.start_col(db).unwrap_or(0);
-        let len = span.len().min(80); // 限制长度防止溢出
+        let len = span.len().min(80); // cap length to prevent overflow
         let indent_str = " ".repeat(start_col + 4);
         let underline = "^".repeat(len);
 
@@ -315,7 +315,7 @@ impl Diagnostic {
 }
 
 // ============================================================================
-// DiagnosticBuilder - 构建器模式
+// DiagnosticBuilder - builder pattern
 // ============================================================================
 
 pub struct DiagnosticBuilder {
@@ -358,7 +358,7 @@ impl DiagnosticBuilder {
 }
 
 // ============================================================================
-// 测试
+// Tests
 // ============================================================================
 
 #[cfg(test)]

@@ -1,8 +1,9 @@
-//! 作用域：变量声明+使用 / 未声明标识符（负例）/ 嵌套作用域
+//! Scope: variable declaration+use / undeclared identifiers
+//! (negative) / nested scope
 
 use hdlsim::driver::sema_check;
 
-// ==================== 变量声明与使用 ====================
+// ==================== Variable declaration and use ====================
 
 #[test]
 fn test_var_decl_and_use() {
@@ -41,7 +42,7 @@ fn test_port_declared_and_used() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 未声明标识符（负例）====================
+// ==================== Undeclared identifiers (negative) ====================
 
 #[test]
 fn test_undeclared_in_module() {
@@ -113,7 +114,7 @@ fn test_undeclared_in_case() {
     assert!(out.has_undeclared(), "expected undeclared in case");
 }
 
-// ==================== 函数参数作用域 ====================
+// ==================== Function parameter scope ====================
 
 #[test]
 fn test_function_param_in_scope() {
@@ -130,7 +131,7 @@ fn test_function_param_in_scope() {
 
 #[test]
 fn test_undeclared_outside_function() {
-    // 函数参数不应泄漏到函数外
+    // function parameters should not leak outside the function
     let src = r#"
     module m;
         function int foo(int a);
@@ -148,7 +149,7 @@ fn test_undeclared_outside_function() {
     );
 }
 
-// ==================== 模块端口作用域 ====================
+// ==================== Module port scope ====================
 
 #[test]
 fn test_port_used_in_body() {

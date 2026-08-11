@@ -1,25 +1,27 @@
-//! SystemVerilog 类型系统 AST
+//! SystemVerilog type system AST
 //!
-//! 所有类型节点在 Arena 中分配，生命周期绑定到 'a
+//! All type nodes are allocated in the Arena, with a lifetime bound to 'a
 
 use crate::ast::expr::AstExpr;
 use crate::base::{Span, SymbolId, SyntaxId};
 
 // ============================================================================
-// AstType — 类型节点（带 type_id 槽位）
+// AstType — the type node (with a type_id slot)
 // ============================================================================
 
-/// 类型节点（在 Arena 中分配）
+/// Type node (allocated in the Arena)
 #[derive(Debug, Clone)]
 pub struct AstType<'a> {
-    /// AST节点唯一全局ID，Parser创建时分配，永不修改
+    /// Unique global node ID, assigned by the Parser when creating the node;
+    /// never modified.
     pub syntax_id: SyntaxId,
     pub kind: AstTypeKind<'a>,
     pub span: Span,
 }
 
 impl<'a> AstType<'a> {
-    /// NodeId必须由Parser在创建AST节点时分配，AST自身不生成ID
+    /// The NodeId must be assigned by the Parser when creating an AST node;
+    /// the AST itself does not generate IDs.
     pub fn new(syntax_id: SyntaxId, kind: AstTypeKind<'a>, span: Span) -> Self {
         AstType { syntax_id, kind, span }
     }
@@ -30,13 +32,13 @@ impl<'a> AstType<'a> {
 }
 
 // ============================================================================
-// AstTypeKind — 类型种类
+// AstTypeKind — type kinds
 // ============================================================================
 
 #[derive(Debug, Clone)]
 pub enum AstTypeKind<'a> {
     // ========================================================================
-    // 二值类型 (2-state)
+    // Two-state types (2-state)
     // ========================================================================
     Bit {
         signed: bool,
@@ -56,7 +58,7 @@ pub enum AstTypeKind<'a> {
     },
 
     // ========================================================================
-    // 四值类型 (4-state)
+    // Four-state types (4-state)
     // ========================================================================
     Logic {
         signed: bool,
@@ -76,13 +78,13 @@ pub enum AstTypeKind<'a> {
     Time,
 
     // ========================================================================
-    // 浮点类型
+    // Floating-point types
     // ========================================================================
     Real,
     ShortReal,
 
     // ========================================================================
-    // 特殊类型
+    // Special types
     // ========================================================================
     String,
     Void,
@@ -93,7 +95,7 @@ pub enum AstTypeKind<'a> {
     Genvar,
 
     // ========================================================================
-    // 数组类型
+    // Array types
     // ========================================================================
     PackedArray {
         elem_ty: &'a AstType<'a>,
@@ -116,7 +118,7 @@ pub enum AstTypeKind<'a> {
     },
 
     // ========================================================================
-    // 复合类型
+    // Composite types
     // ========================================================================
     Struct {
         fields: &'a [AstStructField<'a>],
@@ -134,21 +136,21 @@ pub enum AstTypeKind<'a> {
     },
 
     // ========================================================================
-    // virtual interface 类型
+    // virtual interface type
     // ========================================================================
     VirtualInterface {
         name: SymbolId,
     },
 
     // ========================================================================
-    // 用户自定义类型引用
+    // User-defined type references
     // ========================================================================
     Named {
         name: SymbolId,
     },
 
     // ========================================================================
-    // 类型参数（泛型）
+    // Type parameters (generics)
     // ========================================================================
     TypeParam {
         name: SymbolId,
@@ -156,21 +158,21 @@ pub enum AstTypeKind<'a> {
     },
 
     // ========================================================================
-    // 占位符（用于解析阶段）
+    // Placeholder (for the parse stage)
     // ========================================================================
     Placeholder,
 }
 
 impl<'a> AstTypeKind<'a> {
     pub fn span(&self) -> Span {
-        // 这个方法是辅助的，实际 span 在 AstType 中
-        // 这里的实现仅供部分代码过渡使用
+        // This method is a helper; the actual span lives in AstType.
+        // The implementation here is only for transitional use by some code.
         unimplemented!("Use AstType::span() instead")
     }
 }
 
 // ============================================================================
-// 辅助结构体（也带生命周期）
+// Helper structures (also with a lifetime)
 // ============================================================================
 
 #[derive(Debug, Clone)]

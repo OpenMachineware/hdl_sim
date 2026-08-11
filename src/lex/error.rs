@@ -1,8 +1,8 @@
-//! Lex 阶段的错误定义
+//! Lex-phase error definitions
 //!
-//! 职责：定义 Lex 阶段可能产生的所有错误类型
-//! 不负责：错误格式化、颜色输出、诊断建议
-//! 错误标定 + 上下文信息收集
+//! Role: defines all error types the lex phase can produce.
+//! Not responsible for: formatting, color output, diagnostic suggestions.
+//! Error classification + context collection.
 
 use crate::base::Span;
 use crate::base::string_pool::StringId;
@@ -11,7 +11,7 @@ use crate::base::string_pool::StringId;
 // LexError
 // ============================================================================
 
-/// Lex 阶段的错误（纯数据，不包含输出逻辑）
+/// Lex-phase error (pure data, no output logic)
 #[derive(Debug, Clone)]
 pub struct LexError {
     pub kind: LexErrorKind,
@@ -19,16 +19,16 @@ pub struct LexError {
     pub context: LexErrorContext,
 }
 
-/// 错误上下文（帮助诊断）
+/// Error context (aids diagnostics)
 #[derive(Debug, Clone, Default)]
 pub struct LexErrorContext {
-    /// 当前处理的 token 文本（如果有）
+    /// current token text being processed (if any)
     pub current_text: Option<StringId>,
-    /// 当前行内容
+    /// current line content
     pub line_content: Option<StringId>,
-    /// 额外的位置信息
+    /// additional position information
     pub secondary_span: Option<Span>,
-    /// 当前文件路径
+    /// current file path
     pub file_path: Option<StringId>,
 }
 
@@ -39,40 +39,40 @@ pub struct LexErrorContext {
 #[derive(Debug, Clone)]
 pub enum LexErrorKind {
     // ========================================================================
-    // 字符相关
+    // Character-related
     // ========================================================================
-    /// 无效字符
+    /// Invalid character
     InvalidCharacter {
         char: char,
     },
-    /// 未闭合的字符串
+    /// Unclosed string
     UnclosedString,
-    /// 未闭合的转义标识符
+    /// Unclosed escaped identifier
     UnclosedEscapedIdentifier,
-    /// 未闭合的块注释
+    /// Unclosed block comment
     UnclosedBlockComment,
-    /// 未闭合的宏调用
+    /// Unclosed macro call
     UnclosedMacroCall,
-    /// 未闭合的分组（( { [）
+    /// Unclosed group (( { [)
     UnclosedGroup {
         expected: char,
     },
 
     // ========================================================================
-    // 操作符相关
+    // Operator-related
     // ========================================================================
-    /// 无效操作符 (^^)
+    /// Invalid operator (^^)
     InvalidOperator {
         operator: String,
     },
 
     // ========================================================================
-    // 数字相关
+    // Number-related
     // ========================================================================
     NumberParseError(NumberErrorKind),
 
     // ========================================================================
-    // 字符串相关
+    // String-related
     // ========================================================================
     InvalidEscapeSequence {
         sequence: String,
@@ -81,27 +81,27 @@ pub enum LexErrorKind {
     InvalidSystemName,
 
     // ========================================================================
-    // 预处理相关
+    // Preprocessing-related
     // ========================================================================
-    /// 未知的预处理指令
+    /// Unknown preprocessor directive
     UnknownPreprocessorDirective {
         name: String,
     },
-    /// 宏展开深度超出限制
+    /// Macro expansion depth exceeded
     MacroExpansionDepthExceeded {
         name: String,
     },
-    /// 宏定义递归
+    /// Recursive macro definition
     MacroRecursiveDef {
         name: String,
     },
-    /// 包含文件未找到
+    /// Include file not found
     IncludeFileNotFound {
         path: String,
     },
-    /// 条件编译不匹配（ifdef/else/endif 不匹配）
+    /// Mismatched conditional compilation (ifdef/else/endif)
     MismatchedConditionalCompilation,
-    /// 预处理指令出现在宏展开中
+    /// Preprocessor directive inside macro expansion
     PreprocessorDirectiveInMacro {
         directive: String,
     },
@@ -111,47 +111,47 @@ pub enum LexErrorKind {
     MacroRedefined {
         name: String,
     },
-    /// 宏展开后产生了 `include 指令（不支持，已忽略）
+    /// Macro expanded to an `include directive (unsupported, ignored)
     MacroExpandsToInclude {
         macro_name: String,
     },
     InvalidTimescale,
 
     // ========================================================================
-    // 一般错误
+    // General errors
     // ========================================================================
-    /// 意外的 Token
+    /// Unexpected token
     UnexpectedToken {
         expected: Vec<String>,
         found: String,
     },
-    /// 未终止的预处理指令
+    /// Unterminated preprocessor directive
     UnterminatedPreprocessor,
 
     // ========================================================================
-    // 版本控制
+    // Version control
     // ========================================================================
-    /// 不支持的语言版本
+    /// Unsupported language version
     UnsupportedVersion {
         version: String,
     },
 
     // ========================================================================
-    // 宏相关
+    // Macro-related
     // ========================================================================
-    /// 宏参数数量不匹配
+    /// Macro argument count mismatch
     MacroArgCountMismatch {
         name: String,
         expected: usize,
         found: usize,
     },
-    /// 无宏参数，不应该有参数
+    /// No macro parameters, arguments should not be present
     UnexpectedMacroArguments,
-    /// 无效宏参数
+    /// Invalid macro argument
     InvalidMacroArgument,
-    /// 宏参数未闭合
+    /// Unclosed macro argument
     MacroArgUnclosed,
-    /// 无效的宏符号操作符 (`", `\``, 等)
+    /// Invalid macro operator (`", `\``, etc.)
     InvalidMacroOperator {
         operator: String,
     },
@@ -164,24 +164,24 @@ pub enum LexErrorKind {
 
 #[derive(Debug, Clone)]
 pub enum NumberErrorKind {
-    /// 无效的数字基（如 `'b` 后跟非二进制字符）
+    /// Invalid number base (e.g., non-binary char after `'b`)
     InvalidBaseCharacter,
-    /// 数字过大（超出 64 位）
+    /// Number too large (exceeds 64 bits)
     Overflow,
-    /// 无效的实数格式
+    /// Invalid real number format
     InvalidRealFormat,
-    /// 无效的指数格式
+    /// Invalid exponent format
     InvalidExponent,
-    /// 未知的 base（如 `'q`）
+    /// Unknown base (e.g., `'q`)
     UnknownBase,
-    /// 未指定位宽的数字
+    /// Number literal with unspecified width
     UnspecifiedWidth,
-    /// 空数字基（`'` 后没有字符）
+    /// Empty number base (no character after `'`)
     EmptyBase,
 }
 
 // ============================================================================
-// LexError 实现
+// LexError impl
 // ============================================================================
 
 impl LexError {
@@ -214,7 +214,7 @@ impl LexError {
         self
     }
 
-    /// 获取错误的基本描述（用于快速了解错误类型）
+    /// Get a basic description of the error (for quick type overview)
     pub fn message(&self) -> String {
         match &self.kind {
             LexErrorKind::InvalidCharacter { char } => {
@@ -345,7 +345,7 @@ impl LexError {
         }
     }
 
-    /// 获取错误级别（用于诊断）
+    /// Get error severity (for diagnostics)
     pub fn is_fatal(&self) -> bool {
         matches!(
             &self.kind,
@@ -357,10 +357,10 @@ impl LexError {
 }
 
 // ============================================================================
-// LexError 收集器
+// LexError collector
 // ============================================================================
 
-/// 错误收集器（用于 Lex 阶段）
+/// Error collector (for the Lex phase)
 #[derive(Debug, Clone, Default)]
 pub struct LexErrorCollector {
     errors: Vec<LexError>,
@@ -411,7 +411,7 @@ impl LexErrorCollector {
         self.errors
     }
 
-    /// 合并两个收集器
+    /// Merge two collectors
     pub fn merge(&mut self, other: LexErrorCollector) {
         self.extend(other.errors);
         self.has_fatal = self.has_fatal || other.has_fatal;

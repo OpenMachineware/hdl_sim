@@ -1,4 +1,4 @@
-//! 死 Phi 消除
+//! Dead Phi elimination
 
 use crate::mir::MIRModule;
 use crate::mir::inst::*;
@@ -22,7 +22,7 @@ pub fn run(module: &mut MIRModule) -> DeadPhiEliminationResult {
 fn eliminate_dead_phis(func: &mut MIRFunction) -> usize {
     let mut removed = 0;
 
-    // 收集所有被使用的值
+    // Collect all used values
     let mut used: FxHashSet<ValueId> = FxHashSet::default();
     for block in &func.blocks {
         for inst in &block.insts {
@@ -32,7 +32,7 @@ fn eliminate_dead_phis(func: &mut MIRFunction) -> usize {
         }
     }
 
-    // 移除未使用的 Phi
+    // Remove unused Phis
     for block in &mut func.blocks {
         let new_insts: Vec<MIRInst> = block
             .insts
@@ -56,7 +56,7 @@ fn eliminate_dead_phis(func: &mut MIRFunction) -> usize {
     removed
 }
 
-/// 提取指令的所有值操作数
+/// Extract all value operands of an instruction
 fn inst_value_operands(inst: &MIRInst) -> Vec<ValueId> {
     let mut ops = Vec::new();
     match inst {

@@ -1,4 +1,4 @@
-//! 死值消除
+//! Dead value elimination
 
 use crate::mir::MIRModule;
 use crate::mir::inst::*;

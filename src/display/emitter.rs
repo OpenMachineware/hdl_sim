@@ -1,15 +1,15 @@
-//! 诊断发射器
+//! Diagnostic emitter
 //!
-//! 统一收集和输出 Lex、Parser、Sema 阶段的错误
+//! Unified collection and output of Lex, Parser, and Sema phase errors
 
 use crate::base::{SourceDb, StringPool};
 use crate::lex::LexError;
 use crate::parser::ParserError;
 use crate::sema::SemaError;
 
-/// 诊断发射器
+/// Diagnostic emitter
 ///
-/// 收集所有阶段的错误，统一输出
+/// Collects errors from all phases and outputs them in a unified way
 pub struct DiagnosticEmitter<'a> {
     db: &'a SourceDb,
     string_pool: &'a StringPool,
@@ -30,7 +30,7 @@ impl<'a> DiagnosticEmitter<'a> {
     }
 
     // ========================================================================
-    // 错误发射
+    // Error emission
     // ========================================================================
 
     pub fn emit_lex_error(&mut self, error: &LexError) {
@@ -100,32 +100,32 @@ impl<'a> DiagnosticEmitter<'a> {
     }
 
     // ========================================================================
-    // 状态查询
+    // Status queries
     // ========================================================================
 
-    /// 是否有错误
+    /// Whether there were any errors
     pub fn has_errors(&self) -> bool {
         self.has_errors
     }
 
-    /// 错误数量
+    /// Number of errors
     pub fn error_count(&self) -> usize {
         self.error_count
     }
 
-    /// 警告数量
+    /// Number of warnings
     pub fn warning_count(&self) -> usize {
         self.warning_count
     }
 
-    /// 重置状态
+    /// Reset state
     pub fn reset(&mut self) {
         self.has_errors = false;
         self.error_count = 0;
         self.warning_count = 0;
     }
 
-    /// 输出统计摘要
+    /// Print statistics summary
     pub fn emit_summary(&self) {
         if self.error_count > 0 {
             eprintln!(

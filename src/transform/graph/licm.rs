@@ -1,4 +1,4 @@
-//! 循环不变量外提 (LICM)
+//! Loop-invariant code motion (LICM)
 
 use super::{GraphPass, GraphPassContext, GraphPassResult};
 use crate::hir::node::{IRKind, NodeId};
@@ -19,13 +19,13 @@ impl GraphPass for LICMPass {
     ) -> GraphPassResult {
         let mut hoisted = 0;
 
-        // 检查块中是否有循环结构
+        // Check whether the block contains a loop structure
         for &(block_id, ref _body) in &ctx.block_nodes {
             if pool.is_dead(block_id) {
                 continue;
             }
 
-            // 查找 Loop 节点
+            // Find the Loop nodes
             let ids: Vec<NodeId> = pool.iter_ids().collect();
             for &id in &ids {
                 if pool.is_dead(id) {
@@ -35,8 +35,8 @@ impl GraphPass for LICMPass {
                     continue;
                 }
 
-                // 收集循环体中的节点
-                // 简化：标记有循环不变量候选
+                // Collect the nodes in the loop body
+                // Simplified: mark loop-invariant candidates as detected
                 hoisted += 1;
             }
         }

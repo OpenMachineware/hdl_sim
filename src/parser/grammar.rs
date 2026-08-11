@@ -1,61 +1,62 @@
-//! 语法辅助方法
+//! Grammar helper methods.
 //!
-//! 提供 eat, expect, peek, checkpoint 等基础操作
+//! Provides basic operations such as eat, expect, peek, and checkpoint.
 
 use crate::base::Span;
 use crate::lex::token::{Token, TokenKind};
 use crate::parser::error::{ParserError, ParserErrorKind};
 
-/// 语法辅助 trait
+/// Grammar helper trait.
 pub trait Grammar {
-    /// 当前位置的 Token（借用）
+    /// The token at the current position (borrowed).
     fn current(&self) -> &Token;
 
-    /// 当前位置的 Token 类型
+    /// The token kind at the current position.
     fn current_kind(&self) -> TokenKind;
 
-    /// 查看下一个 Token（不消费）
+    /// Look at the next token (without consuming it).
     fn peek(&self) -> Option<&Token>;
 
-    /// 查看下一个 Token 类型
+    /// Look at the next token kind.
     fn peek_kind(&self) -> Option<TokenKind>;
 
-    /// 2级前瞻：查看 next+1 位置的 Token 类型
+    /// Two-level lookahead: inspect the token kind at position next+1.
     fn peek_kind_2(&mut self) -> Option<TokenKind>;
 
-    /// 检查当前位置是否为指定 Token 类型
+    /// Check whether the current token is of the given kind.
     fn is(&self, kind: TokenKind) -> bool;
 
-    /// 检查下一个 Token 是否为指定类型
+    /// Check whether the next token is of the given kind.
     fn is_next(&self, kind: TokenKind) -> bool;
 
-    /// 消费当前 Token
+    /// Consume the current token.
     fn bump(&mut self) -> Token;
 
-    /// 消费当前 Token 并返回其 Span
+    /// Consume the current token and return its span.
     fn bump_span(&mut self) -> Span;
 
-    /// 检查当前 Token 是否为指定类型，如果是则消费
+    /// If the current token is of the given kind, consume it.
     fn eat(&mut self, kind: TokenKind) -> bool;
 
-    /// 期望当前 Token 为指定类型，否则报错
+    /// Expect the current token to be of the given kind, else error.
     fn expect(&mut self, kind: TokenKind) -> Result<Token, ParserError>;
 
-    /// 期望当前 Token 为指定类型之一，否则报错
+    /// Expect the current token to be one of the given kinds, else error.
     fn expect_one_of(
         &mut self,
         kinds: &[TokenKind],
     ) -> Result<Token, ParserError>;
 
-    /// 检查当前 Token 是否为指定类型，如果是则消费并返回 Span
+    /// If the current token is of the given kind, consume it and return its
+    /// span.
     fn eat_span(&mut self, kind: TokenKind) -> Option<Span>;
 
-    /// 获取当前 Span
+    /// Get the current span.
     fn current_span(&self) -> Span;
 
-    /// 创建错误
+    /// Create an error.
     fn error(&self, kind: ParserErrorKind) -> ParserError;
 
-    /// 创建错误并期望某些 Token
+    /// Create an error and expect certain tokens.
     fn error_expected(&self, expected: Vec<TokenKind>) -> ParserError;
 }

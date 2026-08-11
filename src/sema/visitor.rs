@@ -21,17 +21,19 @@ use crate::sema::error::{SemaError, SemaErrorKind};
 use crate::sema::resolver::TypeResolver;
 use rustc_hash::FxHashMap;
 
-// 双生命周期：
-// - `'a`：SemaContext 内部的 arena / pool 借用，也是 AST 的生命周期。
-// - `'ctx`：visitor 对 SemaContext 的可变借用，独立于 `'a`。
+// Dual lifetime:
+// - `'a`: the arena/pool borrow inside SemaContext, which is also the AST's
+//   lifetime.
+// - `'ctx`: the visitor's mutable borrow of SemaContext, independent of `'a`.
 //
-// 拆分目的：visitor drop 后 `'ctx` 立即结束，driver 即可访问
-// `sema_ctx.errors` / 重新借用 sema_ctx 给 HIRBuilder；否则 `'a`（被
-// `units: AstNode<'a>` 持有）会把 visitor 的 &mut 锁住到 units 释放。
+// Purpose of the split: after the visitor drops, `'ctx` ends immediately, so
+// the driver can access `sema_ctx.errors` / re-borrow sema_ctx for the
+// HIRBuilder; otherwise `'a` (held by `units: AstNode<'a>`) would lock the
+// visitor's &mut until units is released.
 pub struct SemaVisitor<'a, 'ctx> {
     ctx: &'ctx mut SemaContext<'a>,
     scopes: Vec<FxHashMap<SymbolId, (SyntaxId, TypeId)>>,
-    /// 综合模式：检查不可综合的语句并报错
+    /// Synthesis mode: checks non-synthesizable statements and reports errors
     synthesis_mode: bool,
 }
 
@@ -42,7 +44,7 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
         SemaVisitor { ctx, scopes, synthesis_mode: false }
     }
 
-    /// 设置综合模式（启用不可综合语句检查）
+    /// Enables synthesis mode (checks for non-synthesizable statements)
     pub fn with_synthesis_mode(mut self, mode: bool) -> Self {
         self.synthesis_mode = mode;
         self
@@ -60,7 +62,8 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     }
 
     fn declare(&mut self, name: SymbolId, def_syntax_id: SyntaxId, ty: TypeId) {
-        // 重复定义检查：当前作用域（同名）已声明 → SymbolAlreadyDefined
+        // Duplicate-declaration check: if the current scope already declares
+        // the same name → SymbolAlreadyDefined
         if let Some(current) = self.scopes.last() {
             if current.contains_key(&name) {
                 let span =
@@ -139,7 +142,8 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 span,
             } => match self.ctx.try_register_design_unit(*name, *syntax_id) {
                 Ok(()) => {
-                    // 注册模块端口列表（用于实例化时验证）
+                    // Register the module port list (for validation at
+                    // instantiation)
                     let port_names: Vec<SymbolId> =
                         ports.iter().map(|p| p.name).collect();
                     self.ctx.module_ports.insert(*name, port_names);
@@ -255,8 +259,9 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 stmts,
                 ..
             } => {
-                // 先解析返回值类型并注册函数名到外层作用域，
-                // 然后 push 函数作用域并遍历形参/语句。
+                // First resolve the return type and register the function name
+                // in the outer scope, then push a function scope and walk the
+                // params/statements.
                 self.resolve_type(return_ty.syntax_id, return_ty);
                 if let Some(ret_ty_id) =
                     self.ctx.syntax_to_type.get(&return_ty.syntax_id).copied()
@@ -297,11 +302,11 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
             }
             AstDecl::StructDef { syntax_id, name, fields, packed, .. } => {
-                // 先解析字段类型（填充 syntax_to_type）
+                // First resolve the field types (populating syntax_to_type)
                 for field in *fields {
                     self.resolve_type(field.ty.syntax_id, field.ty);
                 }
-                // 创建 struct 类型本身
+                // Create the struct type itself
                 let ty_id = {
                     #[allow(unused_variables)]
                     let resolver = TypeResolver::new(
@@ -406,7 +411,8 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
                 if let Some(expr) = default {
                     self.visit_expr(expr);
-                    // 常量折叠：求值 default 表达式，成功则登记 const_values
+                    // Constant folding: evaluate the default expression and,
+                    // on success, register const_values
                     if let Some(v) = self.eval_constant_expr(expr) {
                         let _ = self.ctx.try_register_const_value(*name, v);
                     }
@@ -420,9 +426,11 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 if let Some(v) = self.eval_constant_expr(value) {
                     let _ = self.ctx.try_register_const_value(*name, v);
                 }
-                // LocalParam 也应当作为 symbol 登记到 scope（之后 const fold 可查）
-                // 使用 logic 类型占位：localparam 最常见是 int 类型，
-                // 类型不匹配不影响 const fold（查的是 const_values 表）。
+                // LocalParam should also be registered as a symbol on the scope
+                // (so later const folding can look it up). Use logic as a
+                // placeholder type: localparam is most often int, and a type
+                // mismatch does not affect const folding (which reads the
+                // const_values table).
                 let fallback_ty = self.ctx.type_pool.logic();
                 self.declare(*name, *syntax_id, fallback_ty);
             }
@@ -484,7 +492,7 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 span,
                 ..
             } => {
-                // 验证模块名是否在已注册的设计单元中
+                // Validate that the module name is among registered design units
                 if !self.ctx.defined_design_units.contains_key(module) {
                     let err = SemaError::new(
                         *syntax_id,
@@ -493,7 +501,8 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     );
                     self.ctx.errors.push(err);
                 }
-                // 验证端口连接数与定义匹配
+                // Validate that the number of port connections matches the
+                // definition
                 if let Some(module_ports) = self.ctx.module_ports.get(module) {
                     if conns.len() != module_ports.len() {
                         let err = SemaError::new(
@@ -508,7 +517,8 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                         self.ctx.errors.push(err);
                     }
                 }
-                // 实例化：参数重载表达式 + 端口连接表达式都需做符号查找
+                // Instantiation: both parameter-override expressions and port
+                // connection expressions need symbol lookup
                 for param in *params {
                     self.visit_expr(param.expr);
                 }
@@ -525,7 +535,7 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
             }
             AstDecl::Import { syntax_id, pkg, target: _, span } => {
-                // 验证被导入的包是否存在
+                // Validate that the imported package exists
                 if !self.ctx.defined_design_units.contains_key(pkg) {
                     let err = SemaError::new(
                         *syntax_id,
@@ -534,7 +544,8 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     );
                     self.ctx.errors.push(err);
                 }
-                // TODO: 解析导入的类型并注册到当前作用域
+                // TODO: resolve the imported types and register them in the
+                // current scope
             }
             _ => {}
         }
@@ -559,17 +570,19 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     Some(ty.syntax_id),
                 )
             } else {
-                // 无类型参数：用 int 作为默认类型
-                // TODO: SV 规范要求继承前一个参数的类型，本批简化为 int
+                // No type parameter: use int as the default type
+                // TODO: the SV spec requires inheriting the previous parameter's
+                // type; this batch simplifies it to int
                 (Some(self.ctx.type_pool.int()), None)
             };
         if let Some(ty_id) = ty_id {
-            // declare 到作用域栈（lookup 用）
+            // declare on the scope stack (for lookup)
             if let Some(current) = self.scopes.last_mut() {
                 let sid = def_syntax_id.unwrap_or(SyntaxId(0));
                 current.insert(param.name, (sid, ty_id));
             }
-            // 仅在有有效 syntax_id 时登记 def 映射（无类型参数无定义点）
+            // Register the def mapping only when there is a valid syntax_id
+            // (a param without a type has no definition site)
             if let Some(sid) = def_syntax_id {
                 self.ctx.symbol_to_def_syntax.insert(param.name, sid);
                 self.ctx.syntax_to_def_symbol.insert(sid, param.name);
@@ -584,7 +597,8 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     // Statements
     // ========================================================================
 
-    /// 综合模式检查：若当前在综合模式下，报 NotSynthesizable 错误。
+    /// Synthesis-mode check: if synthesis mode is active, report a
+    /// NotSynthesizable error.
     fn check_synthesis(
         &mut self,
         syntax_id: SyntaxId,
@@ -607,8 +621,9 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     pub fn visit_stmt(&mut self, stmt: &AstStmt<'a>) {
         match stmt {
             AstStmt::Begin { syntax_id, label, items, .. } => {
-                // block label 声明在外层 scope（整个外层作用域可见），
-                // 然后 push 新 scope 用于块内部变量等。
+                // The block label is declared on the outer scope (visible
+                // throughout the outer scope), then a new scope is pushed for
+                // variables inside the block, etc.
                 if let Some(lbl) = label {
                     let lbl_ty = self.ctx.type_pool.event();
                     self.declare(*lbl, *syntax_id, lbl_ty);
@@ -783,7 +798,7 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                         );
                     }
                     DisableTarget::Label(lbl) => {
-                        // block label：走同 lookup 路径（未找到 → undeclared）
+                        // block label: same lookup path (not found → undeclared)
                         self.lookup(*lbl, *syntax_id, *span);
                     }
                     DisableTarget::Expr(expr) => {
@@ -977,7 +992,7 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
             }
             AstExpr::EventWildcard { .. } => {
-                // `@(*)` 通配：无显式事件表达式，留空
+                // `@(*)` wildcard: no explicit event expression, leave empty
             }
             AstExpr::ArrayLiteral { elems, .. } => {
                 for elem in *elems {
@@ -1000,9 +1015,11 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                 }
             }
             AstExpr::LiteralInt { syntax_id, .. } => {
-                // 整数字面量：登记为 int 类型，使 BinaryOp/Conditional
-                // 等靠 expr_syntax_id(child) 传播类型的逻辑对含字面量
-                // 表达式生效（之前落入 `_ => {}` 导致类型传播失效）
+                // integer literal: register as int type so that
+                // BinaryOp/Conditional etc. propagation via
+                // expr_syntax_id(child) works for expressions
+                // containing literals (previously `_ => {}` broke
+                // type propagation)
                 self.ctx
                     .syntax_to_type
                     .insert(*syntax_id, self.ctx.type_pool.int());
@@ -1023,7 +1040,7 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
                     .insert(*syntax_id, self.ctx.type_pool.time());
             }
             AstExpr::HierarchicalPath { .. } => {
-                // TODO: hierarchical path resolution — 本批不实现，记缺口
+                // TODO: hierarchical path resolution — deferred, noted
             }
             AstExpr::Identifier { syntax_id: ident_sid, name, span } => {
                 let ty = self.lookup(*name, *ident_sid, *span);
@@ -1208,15 +1225,18 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
         self.ctx.syntax_to_type.insert(syntax_id, id);
     }
 
-    /// 对常量表达式求值（用于 localparam/parameter 常量折叠）。
-    /// 内部 new 一个临时 TypeResolver 复用 eval_constant_expression 逻辑，
-    /// 但 TypeResolver 的 type_pool 和 errors 是 mut 借用，此处传入空引用
-    /// （eval_constant_expression 只读取 const_values，无需其他字段）。
-    /// 为避免冲突，此处用一个静态方法。
+    /// Evaluate constant expressions (for localparam/parameter folding).
+    /// Internally constructs a temporary TypeResolver to reuse the
+    /// eval_constant_expression logic, but TypeResolver's type_pool and
+    /// errors are mut-borrowed — here we pass dummy references
+    /// (eval_constant_expression only reads const_values; no other
+    /// fields are needed). To avoid borrow conflicts, uses a static
+    /// method.
     fn eval_constant_expr(&self, expr: &AstExpr<'a>) -> Option<u64> {
-        // 直接复用 resolver 的 eval 逻辑：TypeResolver 提供的 eval_constant_expression
-        // 只访问 &self.const_values，type_pool/errors 未用到。为避免对 mut ctx 借用
-        // 冲突，用独立函数 eval_const_expr_fallback。
+        // directly reuse the resolver's eval logic: TypeResolver's
+        // eval_constant_expression only accesses &self.const_values,
+        // type_pool/errors are unused. To avoid conflicting mut
+        // borrows on ctx, use the standalone fn eval_const_expr_fallback.
         eval_constant_fallback(expr, &self.ctx.const_values)
     }
 
@@ -1263,9 +1283,10 @@ impl<'a, 'ctx> SemaVisitor<'a, 'ctx> {
     }
 }
 
-/// 常量表达式求值（localparam/parameter 折叠）。
-/// 与 resolver.rs 中 TypeResolver::eval_constant_expression 保持语义一致，
-/// 此处作为 visitor 侧独立入口，避免借用 ctx.type_pool / ctx.errors 的冲突。
+/// Constant expression evaluation (localparam/parameter folding).
+/// Semantically consistent with TypeResolver::eval_constant_expression
+/// in resolver.rs. This is a standalone entry point on the visitor side,
+/// avoiding borrow conflicts on ctx.type_pool / ctx.errors.
 fn eval_constant_fallback(
     expr: &AstExpr<'_>,
     values: &FxHashMap<SymbolId, u64>,

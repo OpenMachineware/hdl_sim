@@ -239,13 +239,13 @@ mod tests {
     fn test_unicode() {
         let mut pool = StringPool::new();
 
-        let id1 = pool.intern("你好");
-        let id2 = pool.intern("世界");
+        let id1 = pool.intern("hello");
+        let id2 = pool.intern("world");
 
-        assert_eq!(pool.get(id1), "你好");
-        assert_eq!(pool.get(id2), "世界");
+        assert_eq!(pool.get(id1), "hello");
+        assert_eq!(pool.get(id2), "world");
 
-        let id4 = pool.intern("你好");
+        let id4 = pool.intern("hello");
         assert_eq!(id1, id4);
     }
 

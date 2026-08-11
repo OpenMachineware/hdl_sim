@@ -1,12 +1,12 @@
-//! MIR - 中间表示（优化层）
+//! MIR - Mid-level Intermediate Representation (optimization layer)
 //!
-//! MIR 是统一的中间表示，包含：
-//! - CFG 构建（cfg）
-//! - SSA 构造（ssa）与销毁（unssa）
-//! - 层级扫描（scanner）
-//! - 线性指令序列（inst）
-//! - HIR → MIR 降级（builder）
-//! - MIRPool 容器（pool）
+//! MIR is the unified intermediate representation, including:
+//! - CFG construction (cfg)
+//! - SSA construction (ssa) and destruction (unssa)
+//! - Hierarchy scanning (scanner)
+//! - Linear instruction sequence (inst)
+//! - HIR → MIR lowering (builder)
+//! - MIRPool container (pool)
 
 pub mod builder;
 pub mod cfg;
@@ -27,7 +27,7 @@ use crate::base::global::GlobalContext;
 use crate::hir::OptPool;
 use crate::transform;
 
-/// 运行完整的 MIR 流水线：HIR → CFG + SSA → MIR 构建 → 优化
+/// Run the full MIR pipeline: HIR → CFG + SSA → MIR build → optimize
 pub fn run_mir_pipeline(
     pool: &OptPool<'_>,
     cfg_infos: &[scanner::CFGInfo],
@@ -49,7 +49,7 @@ pub fn run_mir_pipeline(
         }
     }
 
-    // 运行 MIR 优化
+    // run MIR optimizations
     transform::run_mir_passes(&mut module);
 
     MIRPool::new(module, ctx)

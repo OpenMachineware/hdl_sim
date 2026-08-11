@@ -1,9 +1,9 @@
-//! Parser 阶段的错误定义
+//! Error definitions for the Parser phase.
 
 use crate::base::Span;
 use crate::lex::token::TokenKind;
 
-/// Parser 阶段错误
+/// Parser phase error.
 #[derive(Debug, Clone)]
 pub struct ParserError {
     pub kind: ParserErrorKind,
@@ -11,7 +11,7 @@ pub struct ParserError {
     pub context: ParserErrorContext,
 }
 
-/// Parser 错误上下文
+/// Parser error context.
 #[derive(Debug, Clone, Default)]
 pub struct ParserErrorContext {
     pub current_token: Option<TokenKind>,
@@ -35,91 +35,91 @@ impl ParserError {
     }
 }
 
-/// Parser 错误类型
+/// Parser error kinds.
 #[derive(Debug, Clone)]
 pub enum ParserErrorKind {
     // ========================================================================
-    // Token 相关
+    // Token related
     // ========================================================================
-    /// 意外的 Token
+    /// Unexpected token.
     UnexpectedToken {
         found: TokenKind,
     },
-    /// 期望 Token 但遇到 EOF
+    /// Expected a token but reached EOF.
     UnexpectedEof {
         expected: Vec<TokenKind>,
     },
-    /// 无效的 Token 序列
+    /// Invalid token sequence.
     InvalidTokenSequence,
 
     // ========================================================================
-    // 表达式相关
+    // Expression related
     // ========================================================================
-    /// 表达式解析失败
+    /// Expression parsing failed.
     InvalidExpression,
-    /// 无效的运算符
+    /// Invalid operator.
     InvalidOperator {
         op: String,
     },
-    /// 运算符优先级错误
+    /// Operator precedence error.
     PrecedenceError,
-    /// 未闭合的括号
+    /// Unclosed parenthesis.
     UnclosedParen,
-    /// 未闭合的方括号
+    /// Unclosed bracket.
     UnclosedBracket,
-    /// 未闭合的花括号
+    /// Unclosed brace.
     UnclosedBrace,
 
     // ========================================================================
-    // 声明相关
+    // Declaration related
     // ========================================================================
-    /// 无效的模块声明
+    /// Invalid module declaration.
     InvalidModuleDecl,
-    /// 无效的接口声明
+    /// Invalid interface declaration.
     InvalidInterfaceDecl,
-    /// 无效的类声明
+    /// Invalid class declaration.
     InvalidClassDecl,
-    /// 无效的函数/任务声明
+    /// Invalid function/task declaration.
     InvalidSubroutineDecl,
-    /// 无效的类型声明
+    /// Invalid type declaration.
     InvalidTypeDecl,
     InvalidProgramDecl,
     InvalidPackageDecl,
 
     // ========================================================================
-    // 类型相关
+    // Type related
     // ========================================================================
-    /// 无效的类型
+    /// Invalid type.
     InvalidType,
-    /// 未知的类型
+    /// Unknown type.
     UnknownType {
         name: String,
     },
-    /// 类型参数错误
+    /// Invalid type parameter.
     InvalidTypeParam,
 
     // ========================================================================
-    // 语句相关
+    // Statement related
     // ========================================================================
-    /// 无效的语句
+    /// Invalid statement.
     InvalidStatement,
-    /// 无效的控制流
+    /// Invalid control flow.
     InvalidControlFlow,
-    /// 无效的赋值
+    /// Invalid assignment.
     InvalidAssignment,
 
     // ========================================================================
-    // 语法错误
+    // Syntax errors
     // ========================================================================
-    /// 语法错误（通用）
+    /// Syntax error (generic).
     SyntaxError {
         message: String,
     },
-    /// 缺失的分隔符
+    /// Missing separator.
     MissingSeparator {
         expected: char,
     },
-    /// 多余的 Token
+    /// Extra token.
     ExtraToken {
         found: TokenKind,
     },
@@ -129,7 +129,7 @@ pub enum ParserErrorKind {
 // ParserErrorCollector
 // ============================================================================
 
-/// Parser 错误收集器
+/// Parser error collector.
 #[derive(Debug, Clone, Default)]
 pub struct ParserErrorCollector {
     errors: Vec<ParserError>,

@@ -1,5 +1,6 @@
-//! generate 块：generate for / if / case
-//! SystemVerilog 中 generate 块用于参数化构造硬件
+//! Generate blocks: generate for / if / case
+//! SystemVerilog generate blocks are used for parameterized hardware
+//! construction
 
 use hdlsim::driver::sema_check;
 
@@ -19,7 +20,8 @@ fn test_generate_for() {
     endmodule
     "#;
     let out = sema_check(src);
-    // generate 展开是 HIR 的工作，sema 至少应解析不崩溃
+    // generate expansion is HIR's job; sema should at least parse
+    // without crashing
     assert!(
         out.parse_errors().is_empty(),
         "parse errors: {:?}",
@@ -79,7 +81,7 @@ fn test_generate_case() {
     );
 }
 
-// ==================== genvar 声明 ====================
+// ==================== genvar declaration ====================
 
 #[test]
 fn test_genvar_declaration() {

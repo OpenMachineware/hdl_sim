@@ -1,4 +1,4 @@
-//! 字符流管理 - 零拷贝源文件访问
+//! Character stream management - zero-copy source file access
 use crate::base::{FileId, SourceDb, Span};
 use std::ops::Range;
 
@@ -34,12 +34,12 @@ impl<'a> CharStream<'a> {
         self.db.content(self.current_file)
     }
 
-    /// 获取关联的 SourceDb 引用（只读）
+    /// Get the associated SourceDb reference (read-only)
     pub fn db(&self) -> &'a SourceDb {
         self.db
     }
 
-    /// 获取 [start..end) 范围的文本切片
+    /// Get the text slice for the [start..end) range
     pub fn get_content_slice(&self, start: usize, end: usize) -> &'a str {
         let content = self.content();
         if start < content.len() && end <= content.len() {
@@ -62,15 +62,17 @@ impl<'a> CharStream<'a> {
     }
 
     pub fn set_pos(&mut self, pos: usize) {
-        // 不变价1：pos不能超出当前文件的长度
+        // Invariant 1: pos cannot exceed the length of the current file
         debug_assert!(
             pos <= self.content().len(),
             "CharStream::set_pos: pos {} exceeds file length {}",
             pos,
             self.content().len()
         );
-        // 不变价2：pos不能落在UTF-8多字节字符的连续字节上
-        // UTF-8规范：连续字节最高两位为10xxxxxx，即 (b & 0xC0) == 0x80
+        // Invariant 2: pos cannot land on a continuation byte of a UTF-8
+        // multi-byte character.
+        // UTF-8 spec: continuation bytes have the top two bits set to 10,
+        // i.e. (b & 0xC0) == 0x80
         if pos > 0 && pos < self.content().len() {
             let b = self.content().as_bytes()[pos];
             debug_assert!(
@@ -170,7 +172,8 @@ impl<'a> CharStream<'a> {
         });
     }
 
-    /// 切换文件 - 所有文件都在同一个 SourceDb 里，只需改 FileId
+    /// Switch files - all files live in the same SourceDb, so only the
+    /// FileId needs to change
     pub fn switch_file(&mut self, file_id: FileId) {
         self.current_file = file_id;
         self.pos = 0;

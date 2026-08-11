@@ -1,19 +1,19 @@
-//! HIR module 结构测试：Module / Port / Signal / Instance / Connection
+//! HIR module structure tests: Module / Port / Signal / Instance / Connection
 
 use hdlsim::driver::hir_check;
 use hdlsim::hir::{IRKind, NodeId, PortDirection};
 
 // ================================================================
-// 辅助
+// Helpers
 // ================================================================
 
 fn first_module(out: &hdlsim::driver::HirTestOutput) -> NodeId {
-    assert!(!out.module_ids.is_empty(), "没有顶层 module");
+    assert!(!out.module_ids.is_empty(), "No top-level module");
     out.module_ids[0]
 }
 
 // ================================================================
-// Module 基础结构
+// Module basic structure
 // ================================================================
 
 #[test]
@@ -45,14 +45,14 @@ fn module_with_ports() {
     } else {
         panic!("not a Module");
     }
-    // data_in[0..port_cnt] 是 port 节点
+    // data_in[0..port_cnt] are port nodes
     assert!(out.hir_pool.data_in_len(m) >= 2);
 
-    // 检查 port 节点
+    // Check port nodes
     let ports: Vec<NodeId> = out.hir_pool.data_in(m).to_vec();
     assert!(ports.len() >= 2);
 
-    // 第一个是 input（Port 有 direction 字段）
+    // First is input (Port has direction field)
     for &pid in &ports[..2] {
         if let IRKind::Port { direction, .. } = out.hir_pool.kind(pid) {
             assert!(matches!(
@@ -94,24 +94,24 @@ endmodule
     );
     assert!(out.ok(), "{:?} {:?}", out.parse_errors(), out.sema_errors());
 
-    // top 模块应有 Instance 节点
+    // top module should have Instance node
     let top_ids: Vec<_> = out.find_all(|k| matches!(k, IRKind::Module { .. }));
     assert!(top_ids.len() >= 2, "expected at least 2 modules");
 
-    // 找含 Instance 的模块
+    // Find the module containing Instance
     let top = top_ids.into_iter().find(|&mid| {
         out.hir_pool.data_in(mid).iter().any(|&child| {
             matches!(out.hir_pool.kind(child), IRKind::Instance { .. })
         })
     });
-    assert!(top.is_some(), "找不到含 Instance 的模块");
+    assert!(top.is_some(), "No module containing Instance found");
 
-    // 验证 Instance 子节点
+    // Verify Instance children
     let inst = out.find(|k| matches!(k, IRKind::Instance { .. }));
-    assert!(inst.is_some(), "找不到 Instance 节点");
+    assert!(inst.is_some(), "Instance node not found");
 
     if let Some(inst_id) = inst {
-        // Instance data_in 应含 Connection 子节点
+        // Instance data_in should contain Connection child nodes
         let conns: Vec<_> = out
             .hir_pool
             .data_in(inst_id)
@@ -120,6 +120,9 @@ endmodule
                 matches!(out.hir_pool.kind(c), IRKind::Connection { .. })
             })
             .collect();
-        assert!(!conns.is_empty(), "Instance 应有 Connection 子节点");
+        assert!(
+            !conns.is_empty(),
+            "Instance should have Connection child nodes"
+        );
     }
 }

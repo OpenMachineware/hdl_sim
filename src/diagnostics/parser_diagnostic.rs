@@ -1,4 +1,4 @@
-//! Parser 阶段错误到诊断的转换
+//! Parser-phase error to diagnostic conversion
 
 use crate::base::Diagnostic;
 use crate::base::string_pool::StringPool;
@@ -6,7 +6,7 @@ use crate::lex::token::TokenKind;
 use crate::parser::error::{ParserError, ParserErrorKind};
 
 impl ParserError {
-    /// 将 ParserError 转换为诊断信息
+    /// Convert ParserError to diagnostic information
     #[allow(unused_variables)]
     pub fn to_diagnostic(&self, strings: &StringPool) -> Diagnostic {
         let mut diag = match &self.kind {
@@ -162,17 +162,17 @@ impl ParserError {
             }
         };
 
-        // 添加主 Span
+        // add primary Span
         diag = diag.with_span(self.span);
 
-        // 如果有期望的 token 列表，添加到 note
+        // if there is an expected token list, add to note
         if !self.context.expected_tokens.is_empty() {
             let expected_str =
                 Self::token_kinds_to_string(&self.context.expected_tokens);
             diag = diag.with_note(format!("expected: {}", expected_str));
         }
 
-        // 如果有额外的 note
+        // if there is an additional note
         if let Some(note) = &self.context.note {
             diag = diag.with_note(note);
         }
@@ -180,7 +180,7 @@ impl ParserError {
         diag
     }
 
-    /// 将 TokenKind 转换为可读的字符串
+    /// Convert TokenKind to a human-readable string
     fn token_kind_to_string(kind: &TokenKind) -> String {
         match kind {
             TokenKind::Identifier(_) => "identifier".to_string(),
@@ -194,7 +194,7 @@ impl ParserError {
             TokenKind::Whitespace => "whitespace".to_string(),
             TokenKind::Eof => "end of file".to_string(),
             TokenKind::Error => "invalid token".to_string(),
-            // 关键字
+            // keywords
             TokenKind::KwModule => "module".to_string(),
             TokenKind::KwEndmodule => "endmodule".to_string(),
             TokenKind::KwInterface => "interface".to_string(),
@@ -246,7 +246,7 @@ impl ParserError {
             TokenKind::KwEndgroup => "endgroup".to_string(),
             TokenKind::KwGenerate => "generate".to_string(),
             TokenKind::KwEndgenerate => "endgenerate".to_string(),
-            // 运算符
+            // operators
             TokenKind::OpPlus => "+".to_string(),
             TokenKind::OpMinus => "-".to_string(),
             TokenKind::OpStar => "*".to_string(),
@@ -286,7 +286,7 @@ impl ParserError {
         }
     }
 
-    /// 将 TokenKind 列表转换为可读的字符串
+    /// Convert TokenKind list to a human-readable string
     fn token_kinds_to_string(kinds: &[TokenKind]) -> String {
         if kinds.is_empty() {
             return "nothing".to_string();
@@ -299,7 +299,7 @@ impl ParserError {
     }
 }
 
-/// 批量转换 Parser 错误
+/// Batch convert Parser errors
 pub fn convert_parser_errors(
     errors: Vec<ParserError>,
     strings: &StringPool,

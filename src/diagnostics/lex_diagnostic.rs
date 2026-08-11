@@ -1,11 +1,11 @@
-//! Lex 阶段错误到诊断的转换
+//! Lex-phase error to diagnostic conversion
 
 use crate::base::string_pool::StringPool;
 use crate::base::{Diagnostic, SpanLabel};
 use crate::lex::error::{LexError, LexErrorKind, NumberErrorKind};
 
 impl LexError {
-    /// 将 LexError 转换为诊断信息
+    /// Convert LexError to diagnostic information
     pub fn to_diagnostic(&self, strings: &StringPool) -> Diagnostic {
         let mut diag = match &self.kind {
             LexErrorKind::InvalidCharacter { char } => {
@@ -213,10 +213,10 @@ impl LexError {
             }
         };
 
-        // 添加 Span
+        // add Span
         diag = diag.with_span(self.span);
 
-        // 如果有次要 Span
+        // if there is a secondary Span
         if let Some(secondary) = self.context.secondary_span {
             diag = diag.with_label(SpanLabel::secondary(
                 secondary,
@@ -224,12 +224,12 @@ impl LexError {
             ));
         }
 
-        // 添加当前文本上下文
+        // add current text context
         if let Some(text) = &self.context.current_text {
             diag = diag.with_note(format!("near: `{}`", strings.get(*text)));
         }
 
-        // 添加文件路径
+        // add file path
         if let Some(path) = &self.context.file_path {
             diag = diag.with_note(format!("in file: {}", strings.get(*path)));
         }
@@ -238,7 +238,7 @@ impl LexError {
     }
 }
 
-/// 批量转换错误
+/// Batch convert errors
 pub fn convert_lex_errors(
     errors: Vec<LexError>,
     strings: &StringPool,

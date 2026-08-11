@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 // ================================================================
-// 配置
+// Configuration
 // ================================================================
 
 #[derive(Debug, Clone)]
@@ -22,20 +22,20 @@ pub struct AppConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunMode {
-    /// 仅编译，不做仿真也不输出网表
+    /// Compile only, no simulation and no netlist output
     Compile,
-    /// JIT 解释执行
+    /// JIT interpreted execution
     Simulate,
-    /// C++ 代码生成 + 编译 + 运行
+    /// C++ code generation + compile + run
     Cpp,
-    /// 输出 RTLIL 网表
+    /// Output RTLIL netlist
     Rtlil,
-    /// 输出 FIRRTL 网表
+    /// Output FIRRTL netlist
     Firrtl,
 }
 
 // ================================================================
-// 入口（main.rs 调用）
+// Entry point (called from main.rs)
 // ================================================================
 
 pub fn hdlsim_main() -> i32 {
@@ -66,7 +66,7 @@ pub fn hdlsim_main() -> i32 {
 }
 
 // ================================================================
-// 模式实现
+// Mode implementations
 // ================================================================
 
 fn run_compile(app: &AppConfig) -> i32 {
@@ -98,7 +98,7 @@ fn run_simulate(app: &AppConfig) -> i32 {
     use crate::mir;
     use rayon::prelude::*;
 
-    // 并行编译所有文件
+    // Compile all files in parallel
     let _compile_span = timer::span("compile");
     let modules: Vec<(&str, mir::MIRModule)> = app
         .files
@@ -113,7 +113,7 @@ fn run_simulate(app: &AppConfig) -> i32 {
             });
             match driver::run(ctx) {
                 Ok(result) => {
-                    // 走完整 MIR 流水线
+                    // Run through the full MIR pipeline
                     let reader = result.hir_pool.view();
                     let mut scanner = mir::scanner::MIRScanner::new(&reader);
                     let (_hierarchy, cfg_infos) = scanner.scan();
@@ -168,7 +168,7 @@ fn run_simulate(app: &AppConfig) -> i32 {
         .collect();
     drop(_compile_span);
 
-    // 并行解释执行
+    // Interpret and execute in parallel
     let _sim_span = timer::span("simulation");
     modules.par_iter().for_each(|(file, module)| {
         let mut interp = crate::jit::Interpreter::new(module);
@@ -191,7 +191,7 @@ fn run_cpp(app: &AppConfig) -> i32 {
     use crate::mir;
     use rayon::prelude::*;
 
-    // 并行编译 → MIR 模块
+    // Compile in parallel -> MIR module
     let _compile_span = timer::span("compile");
     let results: Vec<(&str, Result<mir::MIRModule, String>)> = app
         .files
@@ -273,7 +273,8 @@ fn run_cpp(app: &AppConfig) -> i32 {
         }
     }
 
-    // 生成 C++ + 编译 + 运行（串行，因为 ninja/build 限单目录）
+    // Generate C++ + compile + run (serial, because
+    // ninja/build is limited to a single directory)
     for (file, result) in &results {
         if let Ok(module) = result {
             if module.functions.is_empty() {
@@ -387,7 +388,7 @@ fn run_netlist(app: &AppConfig, format: crate::lir::NetlistFormat) -> i32 {
         }
     }
 
-    // 写入网表
+    // Write netlist
     for (file, result) in &results {
         if let Ok(module) = result {
             let out_path = match &app.netlist_out {
@@ -439,7 +440,7 @@ fn run_netlist(app: &AppConfig, format: crate::lir::NetlistFormat) -> i32 {
 }
 
 // ================================================================
-// 参数解析
+// Argument parsing
 // ================================================================
 
 fn parse_args(args: &[String]) -> Result<AppConfig, String> {
@@ -581,23 +582,25 @@ fn parse_args(args: &[String]) -> Result<AppConfig, String> {
 fn print_help() {
     eprintln!("Usage: hdlsim [options] <files...>");
     eprintln!();
-    eprintln!("运行模式 (互斥，默认仅编译):");
-    eprintln!("  --simulate, --sim    解释执行（JIT 解释器）");
-    eprintln!("  --cpp                C++ 代码生成 + 编译 + 运行");
-    eprintln!("  --netlist <fmt>      输出网表: rtlil | firrtl");
-    eprintln!("  --netlist-out <path> 网表输出路径（可选，默认 <stem>.<ext>）");
+    eprintln!("Run modes (mutually exclusive, default: compile only):");
+    eprintln!("  --simulate, --sim    Interpreted execution (JIT interpreter)");
+    eprintln!("  --cpp                C++ code generation + compile + run");
+    eprintln!("  --netlist <fmt>      Output netlist: rtlil | firrtl");
+    eprintln!(
+        "  --netlist-out <path> Netlist output path (optional, default <stem>.<ext>)"
+    );
     eprintln!();
-    eprintln!("通用选项:");
+    eprintln!("General options:");
     eprintln!("  --simd <backend>     SIMD: auto|neon|avx2|soft");
-    eprintln!("  -O0,-O1,-O2,-O3     优化级别");
-    eprintln!("  --max-time <n>       最大时间步");
+    eprintln!("  -O0,-O1,-O2,-O3     Optimization level");
+    eprintln!("  --max-time <n>       Maximum time steps");
     eprintln!();
-    eprintln!("C++ 模式:");
-    eprintln!("  --cpp-compiler <exe>  编译器（默认: clang++）");
-    eprintln!("  --cpp-build-tool <exe> 构建工具（默认: ninja）");
-    eprintln!("  --cpp-out-dir <dir>   输出目录（默认: build_cpp）");
-    eprintln!("  --cpp-flags <...>     额外编译 flags");
+    eprintln!("C++ mode:");
+    eprintln!("  --cpp-compiler <exe>   Compiler (default: clang++)");
+    eprintln!("  --cpp-build-tool <exe> Build tool (default: ninja)");
+    eprintln!("  --cpp-out-dir <dir>    Output directory (default: build_cpp)");
+    eprintln!("  --cpp-flags <...>      Extra compile flags");
     eprintln!();
-    eprintln!("  --timing,-t          打印计时");
-    eprintln!("  --help,-h            帮助");
+    eprintln!("  --timing,-t          Print timing");
+    eprintln!("  --help,-h            Help");
 }

@@ -11,15 +11,16 @@ x = `ADD(`UNDEF, 1);
 
     with_lexer(src, &[], |lt, _path_to_id| {
         let tokens = Tokens::collect_simple(lt);
-        // 不崩、正常结束
+        // no crash, normal exit
         tokens.assert_last_is_eof();
-        // 允许有 warning/error，但不能 panic
+        // warning/error is fine, but must not panic
     });
 }
 
 #[test]
 fn test_deep_nesting_exceeds_max_depth() {
-    // 生成 200 层嵌套宏定义，远超默认的 max_expand_depth（通常是 100 或 200）
+    // Generate 200 levels of nested macro defs, far exceeding the
+    // default max_expand_depth (typically 100 or 200)
     let mut defs = String::new();
     for i in 0..200 {
         defs.push_str(&format!("`define M{} `M{}\n", i, i + 1));
@@ -30,7 +31,8 @@ fn test_deep_nesting_exceeds_max_depth() {
 
     with_lexer(&src, &[], |lt, _path_to_id| {
         let tokens = Tokens::collect_simple(lt);
-        // 不崩、正常结束（要么截断报错，要么成功展开）
+        // no crash, normal exit (either truncates with error, or
+        // successfully expands)
         tokens.assert_last_is_eof();
     });
 }

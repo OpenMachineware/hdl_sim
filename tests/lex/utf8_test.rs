@@ -36,12 +36,12 @@ fn test_utf8_multibyte_boundary() {
     // 3. LexToken
     let mut lt = LexToken::new(&db, file_id, &mut symbols);
 
-    // 4. 收集tokens
+    // 4. collect tokens
     let tokens = Tokens::collect_simple(&mut lt);
     tokens.assert_no_errors();
     tokens.assert_last_is_eof();
 
-    // 5. 验证spans（用db的真实内容，不是src）
+    // 5. verify spans
     let file_content = db.content(file_id);
     let file_bytes = file_content.as_bytes();
 

@@ -1,6 +1,6 @@
-//! MIR 层次结构扫描器
+//! MIR hierarchy scanner
 //!
-//! 在 HIR 扫描器基础上，为每个 Process 构建 CFG。
+//! Builds a CFG for each Process on top of the HIR scanner.
 
 use crate::hir::PoolReader;
 use crate::hir::node::NodeId;
@@ -18,7 +18,7 @@ impl<'a> MIRScanner<'a> {
         MIRScanner { pool, hir_scanner: HIRScanner::new(pool) }
     }
 
-    /// 扫描层次结构 + 为每个 Process 构建 CFG
+    /// Scan the hierarchy and build a CFG for each Process
     pub fn scan(&mut self) -> (ModuleHierarchy, Vec<CFGInfo>) {
         let hierarchy = self.hir_scanner.scan();
         let mut cfg_infos = Vec::new();
@@ -45,7 +45,7 @@ impl<'a> MIRScanner<'a> {
 pub struct CFGInfo {
     pub process_node: NodeId,
     pub entry_block: BlockId,
-    /// 包含所有基本块（构建时已计算 preds/succs）
+    /// Contains all basic blocks (preds/succs computed at build time)
     pub blocks: Vec<CfgBlock>,
 }
 
@@ -58,7 +58,7 @@ impl CFGInfo {
         self.blocks.len() as u32
     }
 
-    /// 构建前驱映射
+    /// Build a predecessor map
     pub fn preds_map(&self) -> rustc_hash::FxHashMap<BlockId, Vec<BlockId>> {
         let mut map = rustc_hash::FxHashMap::default();
         for block in &self.blocks {

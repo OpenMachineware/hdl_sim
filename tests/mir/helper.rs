@@ -1,12 +1,13 @@
-//! MIR 测试辅助扩展 trait
+//! MIR test helper extension trait
 //!
-//! 提供 `FourStateValue` 的便捷查询方法。
+//! Provides convenience query methods for `FourStateValue`.
 
 use hdlsim::base::FourStateValue;
 
-/// 对 FourStateValue 的便捷判断扩展。
+/// Convenience judgment extension for FourStateValue.
 pub trait ConstValueExt {
-    /// 判断值是否为指定整数（无 X/Z 的纯值）。
+    /// Returns true if the value is the specified integer
+    /// (a pure value without X/Z).
     fn is_int(&self, n: u64) -> bool;
 }
 

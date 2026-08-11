@@ -1,6 +1,6 @@
-//! 开发者日志 —— 插桩找 bug 用，找到就删
+//! Developer log - for instrumenting to find bugs, remove when done.
 //!
-//! 用法跟 println! 一模一样，自动带颜色、文件名、行号、函数名
+//! Usage is identical to println!, auto-colored with file, line, and func.
 //!
 //! ```rust,ignore
 //! log_info!("parsed {} tokens", count);
@@ -12,7 +12,7 @@ use crate::base::color::{Color, Style, StyledString};
 use std::fmt::Write;
 
 // ============================================================================
-// 内部输出函数 —— 宏调用它，不直接用
+// Internal output function — macros call this, not called directly
 // ============================================================================
 #[allow(dead_code)]
 pub(crate) fn log_raw(
@@ -24,7 +24,7 @@ pub(crate) fn log_raw(
 ) {
     let mut line_out = String::new();
 
-    // 时间戳（进程启动到现在）
+    // timestamp (process start to now)
     static START: std::sync::OnceLock<std::time::Instant> =
         std::sync::OnceLock::new();
     let elapsed = START.get_or_init(std::time::Instant::now).elapsed();
@@ -42,7 +42,7 @@ pub(crate) fn log_raw(
     )
     .unwrap();
 
-    // 级别 + 图标
+    // level + icon
     write!(
         line_out,
         "{} ",
@@ -53,7 +53,7 @@ pub(crate) fn log_raw(
     )
     .unwrap();
 
-    // 位置
+    // location
     write!(
         line_out,
         "{} ",
@@ -61,7 +61,7 @@ pub(crate) fn log_raw(
     )
     .unwrap();
 
-    // 函数名
+    // function name
     if !func.is_empty() {
         write!(
             line_out,
@@ -71,7 +71,7 @@ pub(crate) fn log_raw(
         .unwrap();
     }
 
-    // 用户消息（白色）
+    // user message (white)
     write!(
         line_out,
         "{}",
@@ -86,7 +86,7 @@ pub(crate) fn log_raw(
 }
 
 // ============================================================================
-// LogLevel —— 精简版，只留样式/图标/标签
+// LogLevel — slim version, just style/icon/label
 // ============================================================================
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy)]
@@ -135,7 +135,7 @@ impl LogLevel {
 }
 
 // ============================================================================
-// 宏 —— 跟 println! 语法完全一致
+// Macros — syntax identical to println!
 // ============================================================================
 
 /// `log_info!("hello {}", name);`

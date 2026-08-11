@@ -1,10 +1,11 @@
 // src/mir/cfg.rs
 
-//! MIR 控制流图构建
+//! MIR control-flow graph construction
 //!
-//! 从 HIR 图构建基本块和控制流图，直接生成 MIR 指令。
-//! 支持所有控制流结构：If、Case、For/While/Repeat/Forever/DoWhile、
-//! EventControl、Fork/Join、Block。
+//! Builds basic blocks and a control-flow graph from the HIR graph,
+//! directly generating MIR instructions.
+//! Supports all control-flow constructs: If, Case,
+//! For/While/Repeat/Forever/DoWhile, EventControl, Fork/Join, Block.
 
 use crate::hir::node::LoopKind;
 use crate::hir::{IRKind, NodeId, PoolReader};
@@ -12,30 +13,30 @@ use crate::mir::inst::BlockId;
 use rustc_hash::FxHashMap;
 
 // ============================================================================
-// 终止符（CFG 构建时的过渡表示）
+// Terminator (intermediate representation during CFG construction)
 // ============================================================================
 
 #[derive(Debug, Clone)]
 pub enum Terminator {
-    /// 无条件跳转
+    /// Unconditional jump
     Jump { target: BlockId },
-    /// 条件分支：if cond then true_block else false_block
+    /// Conditional branch: if cond then true_block else false_block
     Branch { cond: NodeId, true_block: BlockId, false_block: BlockId },
-    /// Case 分支：switch expr { pattern => block, ... }
+    /// Case branch: switch expr { pattern => block, ... }
     Switch { expr: NodeId, cases: Vec<SwitchCase>, default: Option<BlockId> },
-    /// 事件控制：@(event) -> target
+    /// Event control: @(event) -> target
     EventControl { event: NodeId, target: BlockId },
-    /// 延时：#delay -> target
+    /// Delay: #delay -> target
     Delay { delay: NodeId, target: BlockId },
-    /// 等待：wait(cond) -> target
+    /// Wait: wait(cond) -> target
     Wait { cond: NodeId, target: BlockId },
-    /// 并行分支：fork { branch0, branch1, ... } -> join_block
+    /// Parallel branch: fork { branch0, branch1, ... } -> join_block
     Fork { branches: Vec<BlockId>, join_block: BlockId },
-    /// 并行汇合：join -> next_block
+    /// Parallel merge: join -> next_block
     Join { next_block: BlockId },
-    /// 返回/结束
+    /// Return / end
     Return,
-    /// 阻塞：无后继（等待事件）
+    /// Block: no successor (waiting for an event)
     Block,
 }
 
@@ -46,21 +47,21 @@ pub struct SwitchCase {
 }
 
 // ============================================================================
-// CFG 构建块（HIR 节点 ID 列表 + 终止符）
+// CFG building block (HIR node ID list + terminator)
 // ============================================================================
 
 #[derive(Debug, Clone)]
 pub struct CfgBlock {
     pub id: BlockId,
-    /// 属于哪个 Process
+    /// Which Process this block belongs to
     pub process_node: NodeId,
-    /// 块内的节点（HIR 节点 ID 列表），按顺序执行
+    /// Nodes inside the block (list of HIR node IDs), executed in order
     pub nodes: Vec<NodeId>,
-    /// 终止符
+    /// The terminator
     pub terminator: Option<Terminator>,
-    /// 前驱基本块
+    /// Predecessor basic blocks
     pub preds: Vec<BlockId>,
-    /// 后继基本块（由 terminator 决定，缓存）
+    /// Successor basic blocks (determined by the terminator, cached)
     pub succs: Vec<BlockId>,
 }
 
@@ -88,29 +89,29 @@ impl CfgBlock {
         self.nodes.is_empty() && self.terminator.is_none()
     }
 
-    /// 包括终止符在内的所有节点
+    /// All nodes, including the terminator
     pub fn all_node_ids(&self) -> Vec<NodeId> {
         self.nodes.clone()
     }
 }
 
 // ============================================================================
-// CFG 构建器
+// CFG builder
 // ============================================================================
 
 pub struct CFGBuilder<'a> {
     pool: &'a PoolReader,
-    /// 当前正在处理的 Process 节点
+    /// The Process node currently being processed
     current_process: NodeId,
-    /// 基本块存储
+    /// Basic block storage
     blocks: Vec<CfgBlock>,
-    /// 下一个块 ID
+    /// Next block ID
     next_block_id: u32,
-    /// 当前正在填充的块
+    /// The block currently being filled
     current_block: Option<BlockId>,
-    /// 循环归并点栈（LoopKind, merge_block, 条件块）
+    /// Loop merge-point stack (LoopKind, merge_block, condition block)
     loop_break_stack: Vec<(LoopKind, BlockId, Option<BlockId>)>,
-    /// 已处理的节点（防止重复遍历）
+    /// Processed nodes (to prevent duplicate traversal)
     visited: FxHashMap<NodeId, BlockId>,
 }
 
@@ -128,11 +129,11 @@ impl<'a> CFGBuilder<'a> {
     }
 
     // ========================================================================
-    // 公共接口
+    // Public interface
     // ========================================================================
 
-    /// 为指定 Process 构建 CFG。
-    /// 返回 (entry_block_id, blocks).
+    /// Build the CFG for the given Process.
+    /// Returns (entry_block_id, blocks).
     pub fn build_for_process(
         &mut self,
         process_node: NodeId,
@@ -141,14 +142,16 @@ impl<'a> CFGBuilder<'a> {
         self.visited.clear();
         self.loop_break_stack.clear();
 
-        // 创建入口块
+        // Create the entry block
         let entry = self.new_block(process_node);
         self.current_block = Some(entry);
 
-        // 检查 Process 是否带 event（data_in 中的事件节点）
+        // Check whether the Process has an event (the event node in
+        // data_in)
         let events = self.pool.data_in(process_node).to_vec();
         if !events.is_empty() {
-            // 入口块终止于事件等待，新建块作为事件触发后的入口
+            // The entry block terminates at an event wait; create a new
+            // block as the entry after the event triggers
             let body_block = self.new_block(process_node);
             self.add_terminator_to(
                 entry,
@@ -160,24 +163,25 @@ impl<'a> CFGBuilder<'a> {
             self.current_block = Some(body_block);
         }
 
-        // 获取 Process 的 body（control_in 第一个节点）
+        // Get the body of the Process (the first control_in node)
         let body = self.pool.control_in(process_node).first().copied();
 
         if let Some(body_node) = body {
             self.visit_node(body_node);
         }
 
-        // 如果当前块非空但没有终止符，添加 Return
+        // If the current block is non-empty but has no terminator, add a
+        // Return
         self.finalize_current_block_if_empty(Some(Terminator::Return));
 
-        // 计算前驱/后继边
+        // Compute predecessor/successor edges
         self.compute_edges();
 
         let blocks = std::mem::take(&mut self.blocks);
         (entry, blocks)
     }
 
-    /// 获取所有基本块（构建完成后调用）
+    /// Get all basic blocks (call after construction is complete)
     pub fn blocks(&self) -> &[CfgBlock] {
         &self.blocks
     }
@@ -191,7 +195,7 @@ impl<'a> CFGBuilder<'a> {
     }
 
     // ========================================================================
-    // 核心遍历
+    // Core traversal
     // ========================================================================
 
     fn visit_node(&mut self, node: NodeId) -> BlockId {
@@ -200,16 +204,16 @@ impl<'a> CFGBuilder<'a> {
         }
 
         match self.pool.kind(node) {
-            // ---- 基本块边界 ----
+            // ---- Basic-block boundary ----
             IRKind::Block => self.visit_block(node),
 
-            // ---- 条件分支 ----
+            // ---- Conditional branch ----
             IRKind::If => self.visit_if(node),
 
             // ---- Loop ----
             IRKind::Loop { kind } => self.visit_loop(node, *kind),
 
-            // ---- 跳转 ----
+            // ---- Jump ----
             IRKind::Jump { kind } => self.visit_jump(node, *kind),
 
             // ---- EventControl / Delay / Wait ----
@@ -226,7 +230,7 @@ impl<'a> CFGBuilder<'a> {
             // ---- Case ----
             IRKind::Case { .. } => self.visit_case(node),
 
-            // ---- 普通语句：添加到当前块 ----
+            // ---- Ordinary statement: add to the current block ----
             _ => self.visit_leaf(node),
         }
     }
@@ -243,7 +247,8 @@ impl<'a> CFGBuilder<'a> {
         for &child in &children {
             let child_block = self.visit_node(child);
             if child_block != block_id {
-                // 子节点创建了新块，可能需要链接
+                // The child node created a new block, which may need to
+                // be linked
                 let cur_block_empty = self
                     .get_block(block_id)
                     .map(|b| b.terminator.is_none())
@@ -276,7 +281,7 @@ impl<'a> CFGBuilder<'a> {
         let else_block = if has_else {
             self.new_block(self.current_process)
         } else {
-            // 无 else 时，直接跳到 merge_block
+            // Without an else, jump directly to the merge_block
             self.new_block(self.current_process)
         };
 
@@ -289,7 +294,7 @@ impl<'a> CFGBuilder<'a> {
             },
         );
 
-        // then 分支
+        // then branch
         self.current_block = Some(then_block);
         if let Some(tn) = then_node {
             self.visit_node(tn);
@@ -298,7 +303,7 @@ impl<'a> CFGBuilder<'a> {
             target: else_block,
         }));
 
-        // else 分支
+        // else branch
         self.current_block = Some(else_block);
         if let Some(en) = else_node {
             self.visit_node(en);
@@ -311,7 +316,7 @@ impl<'a> CFGBuilder<'a> {
     }
 
     // ========================================================================
-    // Loop（完整支持所有类型）
+    // Loop (full support for all types)
     // ========================================================================
 
     fn visit_loop(&mut self, node: NodeId, kind: LoopKind) -> BlockId {
@@ -324,7 +329,7 @@ impl<'a> CFGBuilder<'a> {
             LoopKind::Repeat => self.visit_repeat_loop(node, &data),
             LoopKind::Forever => self.visit_forever_loop(node, &data),
             LoopKind::Foreach => {
-                self.visit_forever_loop(node, &data) // 暂时简单处理
+                self.visit_forever_loop(node, &data) // handled simply for now
             }
         }
     }
@@ -337,14 +342,14 @@ impl<'a> CFGBuilder<'a> {
         let body_block = self.new_block(self.current_process);
         let merge_block = self.new_block(self.current_process);
 
-        // 推入 break 栈
+        // Push onto the break stack
         self.loop_break_stack.push((
             LoopKind::While,
             merge_block,
             Some(header_block),
         ));
 
-        // 条件块 -> body / merge
+        // Condition block -> body / merge
         self.add_terminator_to(
             header_block,
             Terminator::Branch {
@@ -379,9 +384,9 @@ impl<'a> CFGBuilder<'a> {
 
         let init_block = self.current_block.unwrap();
 
-        // init 语句放在当前块
+        // Place the init statement in the current block
         if let Some(init_n) = init {
-            // init 是 Assign 节点，添加到当前块
+            // init is an Assign node; add it to the current block
             self.add_node_to(init_block, init_n);
         }
 
@@ -484,7 +489,7 @@ impl<'a> CFGBuilder<'a> {
 
     fn visit_repeat_loop(&mut self, node: NodeId, data: &[NodeId]) -> BlockId {
         // data: [count, body]
-        // 硬件中展开为计数器 + while
+        // Unrolled into a counter + while in hardware
         let body = data.get(1).copied();
 
         let header = self.current_block.unwrap();
@@ -497,7 +502,8 @@ impl<'a> CFGBuilder<'a> {
             Some(header),
         ));
 
-        // 简化：count 作为条件（实际应由 HIR 展开生成计数逻辑）
+        // Simplified: count acts as the condition (the HIR should
+        // actually unroll and generate the counting logic)
         let count = data.first().copied().unwrap_or(NodeId::INVALID);
         self.add_terminator_to(
             header,
@@ -530,13 +536,13 @@ impl<'a> CFGBuilder<'a> {
 
         let body_block = self.current_block.unwrap();
 
-        // forever 没有自然出口，但 break 可以跳出
-        // 为 break 创建一个 merge 块
+        // forever has no natural exit, but break can jump out
+        // Create a merge block for break
         let merge_block = self.new_block(self.current_process);
 
         self.loop_break_stack.push((LoopKind::Forever, merge_block, None));
 
-        // body -> 无条件跳回 body
+        // body -> unconditionally jump back to body
         self.current_block = Some(body_block);
         if let Some(b) = body {
             self.visit_node(b);
@@ -553,7 +559,7 @@ impl<'a> CFGBuilder<'a> {
     }
 
     // ========================================================================
-    // 跳转
+    // Jumps
     // ========================================================================
 
     fn visit_jump(
@@ -567,19 +573,20 @@ impl<'a> CFGBuilder<'a> {
 
         match kind {
             crate::hir::node::JumpKind::Break => {
-                // 跳转到最内层循环的 merge_block
+                // Jump to the merge_block of the innermost loop
                 if let Some(&(_, merge, _)) = self.loop_break_stack.last() {
                     self.add_terminator_to(
                         block_id,
                         Terminator::Jump { target: merge },
                     );
                 }
-                // 创建新块（不可达，但在 CFG 中占位）
+                // Create a new block (unreachable, but occupies a slot
+                // in the CFG)
                 let unreachable = self.new_block(self.current_process);
                 self.current_block = Some(unreachable);
             }
             crate::hir::node::JumpKind::Continue => {
-                // 跳转到最内层循环的条件块
+                // Jump to the condition block of the innermost loop
                 if let Some(&(_, _, Some(cond))) = self.loop_break_stack.last()
                 {
                     self.add_terminator_to(
@@ -596,7 +603,7 @@ impl<'a> CFGBuilder<'a> {
                 self.current_block = Some(unreachable);
             }
             _ => {
-                // disable, disable fork: 简化为 Return
+                // disable, disable fork: simplified to Return
                 self.add_terminator_to(block_id, Terminator::Return);
                 let unreachable = self.new_block(self.current_process);
                 self.current_block = Some(unreachable);
@@ -611,11 +618,12 @@ impl<'a> CFGBuilder<'a> {
     // ========================================================================
 
     fn visit_event_block(&mut self, node: NodeId) -> BlockId {
-        // EventControl / Wait：当前块终止于事件等待，
-        // 新建块作为事件触发后的代码入口
+        // EventControl / Wait: the current block terminates at an event
+        // wait; create a new block as the code entry after the event
+        // triggers
         let cur_block = self.current_block.unwrap();
 
-        // 事件节点本身放入当前块
+        // Put the event node itself into the current block
         self.add_node_to(cur_block, node);
         self.visited.insert(node, cur_block);
 
@@ -700,8 +708,9 @@ impl<'a> CFGBuilder<'a> {
         let header_block = self.current_block.unwrap();
         let merge_block = self.new_block(self.current_process);
 
-        // Case 结构: data_in = [expr, pattern0, body0, pattern1, body1, ..., default_body?]
-        // has_default 指示最后一项是否为 default body
+        // Case structure: data_in = [expr, pattern0, body0, pattern1,
+        // body1, ..., default_body?]
+        // has_default indicates whether the last item is the default body
         let has_default =
             if let IRKind::Case { has_default, .. } = self.pool.kind(node) {
                 *has_default
@@ -713,7 +722,7 @@ impl<'a> CFGBuilder<'a> {
         while idx < data.len() {
             let is_last = idx + 1 >= data.len();
             if has_default && is_last {
-                // 最后一项是 default body（无 pattern）
+                // The last item is the default body (no pattern)
                 let case_block = self.new_block(self.current_process);
                 self.current_block = Some(case_block);
                 self.visit_node(data[idx]);
@@ -723,7 +732,7 @@ impl<'a> CFGBuilder<'a> {
                 default = Some(case_block);
                 break;
             } else if idx + 1 < data.len() {
-                // pattern, body 对
+                // pattern, body pair
                 let pattern = data[idx];
                 let body = data[idx + 1];
                 idx += 2;
@@ -752,7 +761,7 @@ impl<'a> CFGBuilder<'a> {
     }
 
     // ========================================================================
-    // 叶子节点（普通语句）
+    // Leaf nodes (ordinary statements)
     // ========================================================================
 
     fn visit_leaf(&mut self, node: NodeId) -> BlockId {
@@ -763,7 +772,7 @@ impl<'a> CFGBuilder<'a> {
     }
 
     // ========================================================================
-    // 辅助方法
+    // Helper methods
     // ========================================================================
 
     fn new_block(&mut self, process_node: NodeId) -> BlockId {
@@ -787,7 +796,7 @@ impl<'a> CFGBuilder<'a> {
         }
     }
 
-    /// 如果当前块没有终止符，则添加默认终止符
+    /// If the current block has no terminator, add the default terminator
     fn finalize_current_block_if_empty(
         &mut self,
         default_term: Option<Terminator>,
@@ -810,11 +819,11 @@ impl<'a> CFGBuilder<'a> {
     }
 
     // ========================================================================
-    // 边计算（构建完成后调用）
+    // Edge computation (call after construction is complete)
     // ========================================================================
 
     fn compute_edges(&mut self) {
-        // 收集 succs
+        // Collect succs
         let mut succ_map: FxHashMap<BlockId, Vec<BlockId>> =
             FxHashMap::default();
 
@@ -826,7 +835,7 @@ impl<'a> CFGBuilder<'a> {
             succ_map.insert(block.id, succs);
         }
 
-        // 写回 preds / succs
+        // Write back preds / succs
         for (id, succs) in &succ_map {
             if let Some(block) = self.get_block_mut(*id) {
                 block.succs = succs.clone();

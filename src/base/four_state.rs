@@ -1,17 +1,17 @@
-//! 4态值 (0, 1, X, Z) 的表示和运算
+//! Representation and operations of 4-state values (0, 1, X, Z)
 //!
-//! 编码方式（每 bit 用 2 bit 编码）：
+//! Encoding (2 bits per bit):
 //! 00 = 0
 //! 01 = 1
 //! 10 = X
 //! 11 = Z
 //!
-//! 对于 64-bit 值，用两个 u64 表示：
-//! - value: 存储 0/1 位 (bit 0 = 0, bit 1 = 1, 按位存储)
-//! - xz_mask: 存储 X/Z 位 (bit 0 = 0/1, bit 1 = X/Z)
-//!   组合判断：
-//!   - xz_mask & (1<<i) == 0 → 0/1，看 value 对应位
-//!   - xz_mask & (1<<i) != 0 → X/Z，看 value 对应位 (0=X, 1=Z)
+//! For a 64-bit value, two u64s are used:
+//! - value: stores 0/1 bits (bit 0 = 0, bit 1 = 1, per-bit)
+//! - xz_mask: stores X/Z bits (bit 0 = 0/1, bit 1 = X/Z)
+//!   Combined interpretation:
+//!   - xz_mask & (1<<i) == 0 → 0/1, look at the value bit
+//!   - xz_mask & (1<<i) != 0 → X/Z, look at value bit (0=X, 1=Z)
 
 use crate::hir::ConstValue;
 use std::fmt;
@@ -19,9 +19,9 @@ use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FourStateValue {
-    /// 0/1 值位 (当 xz_mask 位为 0 时有效)
+    /// 0/1 value bits (valid when xz_mask bit is 0)
     pub value: u64,
-    /// X/Z 标记位 (1 表示该位为 X 或 Z)
+    /// X/Z mask bits (1 means the bit is X or Z)
     pub xz_mask: u64,
 }
 
@@ -29,7 +29,7 @@ impl FourStateValue {
     pub const WIDTH: usize = 64;
 
     // ========================================================================
-    // 构造函数
+    // Constructors
     // ========================================================================
 
     pub fn zero() -> Self {
@@ -56,7 +56,8 @@ impl FourStateValue {
         FourStateValue { value: v, xz_mask: 0 }
     }
 
-    /// 创建特定位宽的值（高位截断或零扩展）
+    /// Create a value with a specific width (upper bits truncated
+    /// or zero-extended)
     pub fn with_width(mut self, width: usize) -> Self {
         let mask =
             if width >= Self::WIDTH { u64::MAX } else { (1u64 << width) - 1 };
@@ -66,7 +67,7 @@ impl FourStateValue {
     }
 
     // ========================================================================
-    // 位访问
+    // Bit access
     // ========================================================================
 
     pub fn get_bit(&self, idx: usize) -> u8 {
@@ -75,7 +76,7 @@ impl FourStateValue {
         }
         let mask = 1u64 << idx;
         if (self.xz_mask & mask) != 0 {
-            // X 或 Z
+            // X or Z
             if (self.value & mask) != 0 {
                 3 // Z
             } else {
@@ -119,7 +120,7 @@ impl FourStateValue {
     }
 
     // ========================================================================
-    // 位宽转换
+    // Width conversion
     // ========================================================================
 
     pub fn to_u64(&self) -> u64 {
@@ -135,12 +136,12 @@ impl FourStateValue {
     }
 
     pub fn to_bool(&self) -> bool {
-        // 按位转换：非零且无 X/Z
+        // bitwise: non-zero and no X/Z
         self.xz_mask == 0 && self.value != 0
     }
 
     // ========================================================================
-    // 4态运算（位宽感知）
+    // 4-state operations (width-aware)
     // ========================================================================
 
     pub fn add(&self, rhs: &Self, width: Option<usize>) -> Self {
@@ -191,13 +192,14 @@ impl FourStateValue {
         val
     }
 
-    /// 4态按位与：有 X/Z 的位结果为 X，其余按普通位与
+    /// 4-state bitwise AND: bits with X/Z produce X, others
+    /// use normal bitwise AND
     pub fn bit_and(&self, rhs: &Self) -> Self {
-        // 快路径：无 X/Z
+        // fast path: no X/Z
         if (self.xz_mask | rhs.xz_mask) == 0 {
             return Self { value: self.value & rhs.value, xz_mask: 0 };
         }
-        // SIMD: 仅两者都已知的位参与运算
+        // SIMD: only bits known by both operands participate
         let both_known = !self.xz_mask & !rhs.xz_mask;
         Self {
             value: both_known & (self.value & rhs.value),
@@ -205,7 +207,8 @@ impl FourStateValue {
         }
     }
 
-    /// 4态按位或：有 X/Z 的位结果为 X，其余按普通位或
+    /// 4-state bitwise OR: bits with X/Z produce X, others
+    /// use normal bitwise OR
     pub fn bit_or(&self, rhs: &Self) -> Self {
         if (self.xz_mask | rhs.xz_mask) == 0 {
             return Self { value: self.value | rhs.value, xz_mask: 0 };
@@ -217,7 +220,8 @@ impl FourStateValue {
         }
     }
 
-    /// 4态按位异或：有 X/Z 的位结果为 X，其余按普通位异或
+    /// 4-state bitwise XOR: bits with X/Z produce X, others
+    /// use normal bitwise XOR
     pub fn bit_xor(&self, rhs: &Self) -> Self {
         if (self.xz_mask | rhs.xz_mask) == 0 {
             return Self { value: self.value ^ rhs.value, xz_mask: 0 };
@@ -229,12 +233,13 @@ impl FourStateValue {
         }
     }
 
-    /// 4态按位非：已知位翻转，X/Z 位保持不变
+    /// 4-state bitwise NOT: known bits are flipped, X/Z bits
+    /// remain unchanged
     pub fn bit_not(&self) -> Self {
         if self.xz_mask == 0 {
             return Self { value: !self.value, xz_mask: 0 };
         }
-        // 已知位翻转（value ^ !xz_mask），X/Z 位保持
+        // known bits flipped (value ^ !xz_mask), X/Z bits preserved
         let known = !self.xz_mask;
         Self { value: self.value ^ known, xz_mask: self.xz_mask }
     }
@@ -268,7 +273,7 @@ impl FourStateValue {
     }
 
     // ========================================================================
-    // 比较 — 直接返回 FourStateValue
+    // Comparison — returns FourStateValue directly
     // ========================================================================
 
     pub fn eq(&self, rhs: &Self) -> FourStateValue {
@@ -328,10 +333,10 @@ impl FourStateValue {
     }
 
     // ========================================================================
-    // ConstValue 转换
+    // ConstValue conversion
     // ========================================================================
 
-    /// 从 ConstValue 创建 FourStateValue
+    /// Create a FourStateValue from a ConstValue
     pub fn from_const(v: &ConstValue) -> Self {
         match v {
             ConstValue::Int(i) => FourStateValue::from_u64(*i),
@@ -342,12 +347,12 @@ impl FourStateValue {
         }
     }
 
-    /// 从 bool 创建 FourStateValue
+    /// Create a FourStateValue from a bool
     pub fn from_bool(b: bool) -> Self {
         if b { FourStateValue::one() } else { FourStateValue::zero() }
     }
 
-    /// 取模运算
+    /// Modulo operation
     pub fn modulo(&self, rhs: &Self, width: Option<usize>) -> Self {
         if (self.xz_mask | rhs.xz_mask) != 0 || rhs.value == 0 {
             return Self::x();
@@ -360,7 +365,7 @@ impl FourStateValue {
         val
     }
 
-    /// 取负
+    /// Negation
     pub fn neg(&self) -> Self {
         if self.xz_mask != 0 {
             Self::x()
@@ -371,13 +376,13 @@ impl FourStateValue {
 }
 
 // ========================================================================
-// 显示
+// Display
 // ========================================================================
 
 impl fmt::Display for FourStateValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.xz_mask == 0 {
-            // 纯 0/1
+            // pure 0/1
             write!(f, "{}", self.value)
         } else {
             let mut s = String::new();
@@ -391,7 +396,7 @@ impl fmt::Display for FourStateValue {
                     _ => s.push('?'),
                 }
             }
-            // 去掉前导零（但保留至少一位）
+            // strip leading zeros (but keep at least one digit)
             let trimmed =
                 s.trim_start_matches(|c| c == '0' || c == 'X' || c == 'Z');
             if trimmed.is_empty() {
@@ -415,7 +420,7 @@ impl Hash for FourStateValue {
 }
 
 // ========================================================================
-// 测试
+// Tests
 // ========================================================================
 
 #[cfg(test)]

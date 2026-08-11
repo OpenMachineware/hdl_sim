@@ -1,4 +1,4 @@
-//! 错误诊断转换层
+//! Error diagnostic conversion layer
 
 pub mod lex_diagnostic;
 pub mod parser_diagnostic;

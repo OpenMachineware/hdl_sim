@@ -1,43 +1,43 @@
-//! 运算符优先级和结合性表
+//! Operator precedence and associativity table.
 //!
-//! 用于 Pratt Parser (优先级爬升)
-//! 参考 SystemVerilog IEEE 1800-2017 第 11.4 节
+//! Used for a Pratt parser (precedence climbing).
+//! Reference: SystemVerilog IEEE 1800-2017, Section 11.4.
 
-/// 运算符优先级
+/// Operator precedence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Precedence {
-    /// 最低优先级 (赋值)
+    /// Lowest precedence (assignment).
     Assignment,
-    /// 条件运算 (?:)
+    /// Conditional operation (?:).
     Conditional,
-    /// 逻辑或 (||)
+    /// Logical OR (||).
     LogicalOr,
-    /// 逻辑与 (&&)
+    /// Logical AND (&&).
     LogicalAnd,
-    /// 位或 (|)
+    /// Bitwise OR (|).
     BitOr,
-    /// 位异或 (^, ^~, ~^)
+    /// Bitwise XOR (^, ^~, ~^).
     BitXor,
-    /// 位与 (&)
+    /// Bitwise AND (&).
     BitAnd,
-    /// 相等比较 (==, !=, ===, !==, ==?, !=?)
+    /// Equality comparison (==, !=, ===, !==, ==?, !=?).
     Equality,
-    /// 关系比较 (<, >, <=, >=)
+    /// Relational comparison (<, >, <=, >=).
     Relational,
-    /// 移位 (<<, >>, <<<, >>>)
+    /// Shift (<<, >>, <<<, >>>).
     Shift,
-    /// 加法 (+, -)
+    /// Addition (+, -).
     Additive,
-    /// 乘法 (*, /, %)
+    /// Multiplication (*, /, %).
     Multiplicative,
-    /// 幂 (**)
+    /// Power (**).
     Power,
-    /// 一元运算符 (最高)
+    /// Unary operators (highest).
     Unary,
 }
 
 impl Precedence {
-    /// 获取下一个更高优先级
+    /// Get the next higher precedence.
     pub fn next(self) -> Self {
         use Precedence::*;
         match self {
@@ -58,7 +58,7 @@ impl Precedence {
         }
     }
 
-    /// 获取优先级对应的数值（用于比较）
+    /// Get the numeric value of the precedence (used for comparison).
     pub fn value(self) -> u8 {
         use Precedence::*;
         match self {

@@ -1,14 +1,14 @@
-//! SystemVerilog 表达式 AST
+//! SystemVerilog expression AST
 
 use crate::ast::literal::{IntegerBase, TimeUnit};
 use crate::ast::r#type::AstType;
 use crate::base::{Span, StringId, SymbolId, SyntaxId};
 
-/// 表达式节点（带生命周期，在 Arena 中分配）
+/// Expression node (with a lifetime, allocated in the Arena)
 #[derive(Debug, Clone)]
 pub enum AstExpr<'a> {
     // ========================================================================
-    // 字面量
+    // Literals
     // ========================================================================
     LiteralInt {
         syntax_id: SyntaxId,
@@ -36,7 +36,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 标识符 / 路径
+    // Identifiers / paths
     // ========================================================================
     Identifier {
         syntax_id: SyntaxId,
@@ -50,7 +50,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 一元运算
+    // Unary operations
     // ========================================================================
     UnaryOp {
         syntax_id: SyntaxId,
@@ -66,7 +66,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 二元运算
+    // Binary operations
     // ========================================================================
     BinaryOp {
         syntax_id: SyntaxId,
@@ -77,7 +77,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 序列延迟: a ##1 b
+    // Sequence delay: a ##1 b
     // ========================================================================
     SeqDelay {
         syntax_id: SyntaxId,
@@ -88,7 +88,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 条件运算 ( ? : )
+    // Conditional operation ( ? : )
     // ========================================================================
     Conditional {
         syntax_id: SyntaxId,
@@ -99,7 +99,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 成员访问 / 索引 / 切片
+    // Member access / indexing / slicing
     // ========================================================================
     MemberAccess {
         syntax_id: SyntaxId,
@@ -129,7 +129,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 函数 / 任务调用
+    // Function / task calls
     // ========================================================================
     Call {
         syntax_id: SyntaxId,
@@ -139,7 +139,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 系统调用 ($display, $time, etc.)
+    // System calls ($display, $time, etc.)
     // ========================================================================
     SystemCall {
         syntax_id: SyntaxId,
@@ -149,7 +149,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 类型转换 ( ' )
+    // Type cast ( ' )
     // ========================================================================
     Cast {
         syntax_id: SyntaxId,
@@ -159,7 +159,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 连接 / 复制
+    // Concatenation / replication
     // ========================================================================
     Concatenate {
         syntax_id: SyntaxId,
@@ -174,7 +174,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 流操作符 (<<, >>)
+    // Stream operators (<<, >>)
     // ========================================================================
     Stream {
         syntax_id: SyntaxId,
@@ -184,7 +184,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 通配符 (inside, dist, matches)
+    // Wildcard (inside, dist, matches)
     // ========================================================================
     Inside {
         syntax_id: SyntaxId,
@@ -206,7 +206,7 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // 事件表达式
+    // Event expressions
     // ========================================================================
     EventExpr {
         syntax_id: SyntaxId,
@@ -214,24 +214,27 @@ pub enum AstExpr<'a> {
         expr: &'a AstExpr<'a>,
         span: Span,
     },
-    /// 多事件列表 —— 用于 `@(a or b or posedge rst)` 组合事件控制。
-    /// 当 `parse_event_control` 返回单个 `AstEvent` 时，其 `expr` 字段
-    /// 可能是 `EventList` 而非单一 signal，提醒下游（HIR build_event）
-    /// 需遍历展开为多个 EventControl 节点。
+    /// A multi-event list — used for combined event controls such as
+    /// `@(a or b or posedge rst)`.
+    /// When `parse_event_control` returns a single `AstEvent`, its `expr`
+    /// field may be an `EventList` rather than a single signal, so downstream
+    /// (HIR build_event) must iterate and expand it into multiple
+    /// EventControl nodes.
     EventList {
         syntax_id: SyntaxId,
         events: &'a [&'a AstEvent<'a>],
         span: Span,
     },
-    /// `@(*)` / `@*` 隐式敏感列表占位 —— 没有显式事件表达式，
-    /// 实际敏感列表由后续 HIR 从过程块 body 推导。
+    /// `@(*)` / `@*` implicit sensitivity-list placeholder — there is no
+    /// explicit event expression; the actual sensitivity list is derived
+    /// later in the HIR from the procedural block body.
     EventWildcard {
         syntax_id: SyntaxId,
         span: Span,
     },
 
     // ========================================================================
-    // 数组字面量
+    // Array literals
     // ========================================================================
     ArrayLiteral {
         syntax_id: SyntaxId,
@@ -245,18 +248,18 @@ pub enum AstExpr<'a> {
     },
 
     // ========================================================================
-    // constraint
+    // Constraint
     // ========================================================================
     Range {
         syntax_id: SyntaxId,
         range: &'a AstRange<'a>,
         span: Span,
     },
-    // dist 里的单项: value := weight 或 value :/ weight
+    // A single item in a dist: value := weight or value :/ weight
     DistItem {
         syntax_id: SyntaxId,
         value: &'a AstExpr<'a>,
-        weight: Option<&'a AstExpr<'a>>, // := w 有，否则 None
+        weight: Option<&'a AstExpr<'a>>, // present with := w, otherwise None
         span: Span,
     },
 }
@@ -341,7 +344,7 @@ impl<'a> AstExpr<'a> {
 }
 
 // ============================================================================
-// 运算符枚举
+// Operator enums
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -355,7 +358,7 @@ pub enum UnaryOp {
     BitOr,      // | (reduction)
     BitNor,     // ~|
     BitXor,     // ^ (reduction)
-    BitXnor,    // ~^ 或 ^~
+    BitXnor,    // ~^ or ^~
     ReductionAnd,
     ReductionOr,
     ReductionXor,
@@ -440,10 +443,10 @@ pub struct AstEvent<'a> {
 pub enum EdgeKind {
     Posedge,
     Negedge,
-    Edge, // SV 里的 `edge`
+    Edge, // `edge` in SV
 }
 
-/// `[msb:lsb]` 范围，用于类型位宽声明
+/// A `[msb:lsb]` range, used for type bit-width declarations
 #[derive(Debug, Clone)]
 pub struct AstRange<'a> {
     pub syntax_id: SyntaxId,

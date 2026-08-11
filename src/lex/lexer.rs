@@ -1,7 +1,7 @@
-//! SystemVerilog 词法分析器
+//! SystemVerilog lexer
 //!
-//! 职责：纯词法分析，输入 &str，输出 Token 流
-//! 不依赖 Preprocessor
+//! Responsibility: pure lexical analysis; takes &str as input and produces
+//! a Token stream. Does not depend on the Preprocessor.
 
 use crate::base::{FileId, Span, SymbolKind, SymbolPool};
 use crate::lex::token::{
@@ -19,7 +19,8 @@ impl Lexer {
     }
 
     // ========================================================================
-    // Span 计算辅助：消除重复的字节偏移计算模式
+    // Span computation helper: eliminates duplicate byte-offset calculation
+    // patterns
     // ========================================================================
     fn span_of(
         &self,
@@ -40,14 +41,14 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 关键字映射（完整 SV 关键字）
+    // Keyword mapping (complete set of SV keywords)
     // ========================================================================
 
     fn build_keyword_map() -> FxHashMap<String, TokenKind> {
         use TokenKind::*;
         let mut map = FxHashMap::default();
 
-        // ----- 模块/设计 -----
+        // ----- modules / design -----
         map.insert("module".to_string(), KwModule);
         map.insert("endmodule".to_string(), KwEndmodule);
         map.insert("macromodule".to_string(), KwMacromodule);
@@ -64,7 +65,7 @@ impl Lexer {
         map.insert("cell".to_string(), KwCell);
         map.insert("bind".to_string(), KwBind);
 
-        // ----- 数据类型 -----
+        // ----- data types -----
         map.insert("bit".to_string(), KwBit);
         map.insert("logic".to_string(), KwLogic);
         map.insert("reg".to_string(), KwReg);
@@ -85,7 +86,7 @@ impl Lexer {
         map.insert("mailbox".to_string(), KwMailbox);
         map.insert("semaphore".to_string(), KwSemaphore);
 
-        // ----- 结构化 -----
+        // ----- structured -----
         map.insert("struct".to_string(), KwStruct);
         map.insert("union".to_string(), KwUnion);
         map.insert("enum".to_string(), KwEnum);
@@ -101,7 +102,7 @@ impl Lexer {
         map.insert("wait_fork".to_string(), TokenKind::KwWaitFork);
         map.insert("wait_order".to_string(), TokenKind::KwWaitOrder);
 
-        // ----- 过程块 -----
+        // ----- procedural blocks -----
         map.insert("always".to_string(), KwAlways);
         map.insert("always_comb".to_string(), KwAlwaysComb);
         map.insert("always_latch".to_string(), KwAlwaysLatch);
@@ -168,7 +169,7 @@ impl Lexer {
         map.insert("parameter".to_string(), KwParameter);
         map.insert("assign".to_string(), KwAssign);
 
-        // ----- 模块/端口 -----
+        // ----- modules / ports -----
         map.insert("input".to_string(), KwInput);
         map.insert("output".to_string(), KwOutput);
         map.insert("inout".to_string(), KwInout);
@@ -178,7 +179,7 @@ impl Lexer {
         map.insert("import".to_string(), KwImport);
         map.insert("export".to_string(), KwExport);
 
-        // ----- 函数/任务 -----
+        // ----- functions / tasks -----
         map.insert("function".to_string(), KwFunction);
         map.insert("endfunction".to_string(), KwEndfunction);
         map.insert("task".to_string(), KwTask);
@@ -187,7 +188,7 @@ impl Lexer {
         map.insert("pure".to_string(), KwPure);
         map.insert("extern".to_string(), KwExtern);
 
-        // ----- 断言 -----
+        // ----- assertions -----
         map.insert("assert".to_string(), KwAssert);
         map.insert("assume".to_string(), KwAssume);
         map.insert("cover".to_string(), KwCover);
@@ -201,7 +202,7 @@ impl Lexer {
         map.insert("property".to_string(), KwProperty);
         map.insert("endproperty".to_string(), KwEndproperty);
 
-        // ----- 覆盖率 -----
+        // ----- coverage -----
         map.insert("covergroup".to_string(), KwCovergroup);
         map.insert("endgroup".to_string(), KwEndgroup);
         map.insert("coverpoint".to_string(), KwCoverpoint);
@@ -212,7 +213,7 @@ impl Lexer {
         map.insert("with".to_string(), KwWith);
         map.insert("sample".to_string(), KwSample);
 
-        // ----- 其他 -----
+        // ----- misc -----
         map.insert("specify".to_string(), KwSpecify);
         map.insert("endspecify".to_string(), KwEndspecify);
         map.insert("pulldown".to_string(), KwPulldown);
@@ -239,23 +240,27 @@ impl Lexer {
         map.insert("deassign".to_string(), KwDeassign);
         map.insert("edge".to_string(), KwEdge);
         map.insert("let".to_string(), KwLet);
-        // 这三个关键字只在一个特定上下文里有意义：
-        // covergroup 内部的 bins / illegal_bins / ignore_bins 块里。
-        // 所以它们本身还是关键字，只是不再作为裸关键字拦截标识
-        // 它们在 SV 标准里不是全局关键字，
-        // 只在 covergroup 的 bin 声明语法里作为上下文关键字出现。
-        // 留在这里注释掉，仅表示逻辑如此。
-        // 可能是信号名
+        // These three keywords are only meaningful in one specific context:
+        // inside the bins / illegal_bins / ignore_bins blocks within a
+        // covergroup.
+        // So they are still keywords themselves, just no longer intercepted
+        // as bare keywords for identifiers.
+        // They are not global keywords in the SV standard;
+        // they only appear as context keywords in the covergroup bin
+        // declaration syntax.
+        // Left commented out here, simply to indicate the logic is so.
+        // Possibly a signal name
         // map.insert("show".to_string(), KwShow);
-        // 方法名常用
+        // Commonly used as a method name
         // map.insert("set".to_string(), KwSet);
-        // 只出现在 coverage 块内部
+        // Only appears inside coverage blocks
         // map.insert("type_option".to_string(), KwTypeOption);
 
         // ----- DPI -----
-        // NOTE: 这些DPI相关的关键字，等真正写 DPI 解析时，
-        // 在字符串字面量的 match 里处理，不走 identifier 关键字表。
-        // 留在这里注释掉，仅表示逻辑如此。
+        // NOTE: When DPI parsing is actually written, these DPI-related
+        // keywords are handled in the match on string literals, not through
+        // the identifier keyword table.
+        // Left commented out here, simply to indicate the logic is so.
         // map.insert("dpi".to_string(), KwDpi);
         // map.insert("c".to_string(), KwC);
         // map.insert("cpp".to_string(), KwCpp);
@@ -268,7 +273,7 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 主入口
+    // Main entry point
     // ========================================================================
 
     pub fn tokenize(
@@ -333,24 +338,26 @@ impl Lexer {
             );
         }
         if ch.is_ascii_digit() {
-            // 先尝试解析数字
+            // First try to parse a number.
             if let Some((token, len)) =
                 self.tokenize_number(chars, start, file_id, byte_offset)
             {
-                // 检查后面是否跟随时间单位
+                // Check whether a time unit follows.
                 if start + len < chars.len() {
                     let unit_str: String = chars[start + len..]
                         .iter()
                         .take_while(|c| c.is_ascii_alphabetic())
                         .collect();
                     if let Some(unit) = TimeUnit::from_str(&unit_str) {
-                        // 获取数字值
+                        // Get the numeric value.
                         if let TokenKind::IntegerLiteral(int_val) = token.kind {
-                            // 从 digits 解析 f64（时间字面量一定是十进制数字，不会含 x/z/?）
+                            // Parse f64 from digits (a time literal is always
+                            // decimal digits and will never contain x/z/?)
                             let value =
                                 int_val.digits.parse::<f64>().unwrap_or(0.0);
                             let time_val = TimeValue { value, unit };
-                            // 时间单位字符全为 ASCII，unit_str.len() 即字符数
+                            // The time unit characters are all ASCII, so
+                            // unit_str.len() is the character count.
                             let total_len = len + unit_str.len();
                             let span = self.span_of(
                                 chars,
@@ -377,7 +384,7 @@ impl Lexer {
                 && start + 1 < chars.len()
                 && chars[start + 1].is_ascii_digit())
         {
-            // 先检查是否为实数
+            // First check whether it is a real number.
             if self.is_real_number(chars, start) {
                 return self.tokenize_real(chars, start, file_id, byte_offset);
             }
@@ -400,12 +407,12 @@ impl Lexer {
     }
 
     fn is_real_number(&self, chars: &[char], start: usize) -> bool {
-        // 检查是否包含 . 或 e/E
+        // Check whether it contains a . or e/E
         let mut has_dot = false;
         let mut has_exp = false;
         let mut i = start;
 
-        // 跳过可选的符号
+        // Skip the optional sign.
         if i < chars.len() && (chars[i] == '+' || chars[i] == '-') {
             i += 1;
         }
@@ -422,7 +429,7 @@ impl Lexer {
                     return false;
                 }
                 has_exp = true;
-                // 指数后面可以有符号
+                // The exponent can be followed by a sign.
                 if i + 1 < chars.len()
                     && (chars[i + 1] == '+' || chars[i + 1] == '-')
                 {
@@ -446,7 +453,7 @@ impl Lexer {
     ) -> Option<(Token, usize)> {
         let mut pos = start;
 
-        // 读取完整的实数
+        // Read the complete real number.
         let mut has_dot = false;
         let mut has_exp = false;
 
@@ -462,7 +469,7 @@ impl Lexer {
                     break;
                 }
                 has_exp = true;
-                // 指数后面可以跟符号
+                // The exponent can be followed by a sign.
                 if pos + 1 < chars.len()
                     && (chars[pos + 1] == '+' || chars[pos + 1] == '-')
                 {
@@ -489,7 +496,7 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 标识符
+    // Identifiers
     // ========================================================================
 
     fn tokenize_identifier(
@@ -500,7 +507,7 @@ impl Lexer {
         byte_offset: usize,
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
-        // 检查是否为转义标识符
+        // Check whether it is an escaped identifier.
         if chars[start] == '\\' {
             return self.tokenize_escaped_identifier(
                 chars,
@@ -540,8 +547,8 @@ impl Lexer {
         byte_offset: usize,
         symbols: &mut SymbolPool,
     ) -> Option<(Token, usize)> {
-        // 转义标识符: \ 开头，空格结尾
-        let mut len = 1; // 跳过 '\'
+        // Escaped identifier: starts with \, ends with whitespace.
+        let mut len = 1; // skip the '\'
         while start + len < chars.len() {
             let c = chars[start + len];
             if c.is_whitespace() {
@@ -550,12 +557,13 @@ impl Lexer {
             len += 1;
         }
         if start + len >= chars.len() {
-            // 未闭合的转义标识符，报错
+            // Unterminated escaped identifier; report an error.
             return None;
         }
-        len += 1; // 包含结束空格
+        len += 1; // include the trailing whitespace
 
-        // 转义标识符内容（不含 \ 和结尾空格）
+        // Escaped identifier content (without the \ and the trailing
+        // whitespace).
         let name: String = chars[start + 1..start + len - 1].iter().collect();
         let sym = symbols.create_symbol(&name, SymbolKind::Variable);
         let span = self.span_of(chars, start, len, byte_offset, file_id);
@@ -563,7 +571,7 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 数字
+    // Numbers
     // ========================================================================
 
     fn tokenize_number(
@@ -579,7 +587,7 @@ impl Lexer {
         let mut base = IntegerBase::Decimal;
         let mut has_base = false;
 
-        // 检查是否有位宽
+        // Check for a bit width.
         let mut width_len = 0;
         while pos + width_len < chars.len()
             && chars[pos + width_len].is_ascii_digit()
@@ -600,18 +608,18 @@ impl Lexer {
             pos += width_len;
         }
 
-        // 检查基
+        // Check the base.
         if pos < chars.len() && chars[pos] == '\'' {
             pos += 1;
             has_base = true;
 
-            // 检查是否有 s 前缀（有符号）
+            // Check for an s prefix (signed).
             if pos < chars.len() && (chars[pos] == 's' || chars[pos] == 'S') {
                 signed = true;
                 pos += 1;
             }
 
-            // 基字符
+            // Base character.
             if pos < chars.len() {
                 match chars[pos] {
                     'b' | 'B' => {
@@ -631,21 +639,21 @@ impl Lexer {
                         pos += 1;
                     }
                     _ => {
-                        // 无效基，返回错误
+                        // Invalid base; report an error.
                         return None;
                     }
                 }
             } else {
-                return None; // ' 后无字符
+                return None; // no character after '
             }
         }
 
-        // 读取数字体（允许下划线）
+        // Read the digit body (underscores allowed).
         let mut num_len = 0;
         while pos + num_len < chars.len() {
             let c = chars[pos + num_len];
-            // 如果没有基，只允许数字和下划线
-            // 如果有基，允许该基对应的字符
+            // Without a base, only digits and underscores are allowed.
+            // With a base, the characters valid for that base are allowed.
             let valid = if has_base {
                 match base {
                     IntegerBase::Binary => {
@@ -688,7 +696,7 @@ impl Lexer {
                     IntegerBase::Unbased => c.is_ascii_digit() || c == '_',
                 }
             } else {
-                // 没有基，只允许数字和下划线
+                // Without a base, only digits and underscores are allowed.
                 c.is_ascii_digit() || c == '_'
             };
             if !valid {
@@ -697,17 +705,17 @@ impl Lexer {
             num_len += 1;
         }
 
-        // 检查是否为空数字
+        // Check for an empty number.
         if num_len == 0 {
             return None;
         }
 
-        // 清除下划线并解析
+        // Remove underscores and parse.
         let num_str: String =
             chars[pos..pos + num_len].iter().filter(|&&c| c != '_').collect();
 
-        // 所有数字统一存储，不做数值计算
-        // num_str 已经去除了下划线，保留了 x/z/? 等字符
+        // All numbers are stored uniformly; no arithmetic is performed.
+        // num_str has had underscores removed and retains x/z/? characters.
         let total_len = (pos + num_len) - start;
         let span = self.span_of(chars, start, total_len, byte_offset, file_id);
 
@@ -716,7 +724,7 @@ impl Lexer {
                 width,
                 signed,
                 base,
-                digits: num_str, // 直接存字符串
+                digits: num_str, // store the string directly
             }),
             span,
         );
@@ -724,7 +732,7 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 字符串
+    // Strings
     // ========================================================================
 
     fn tokenize_string(
@@ -751,7 +759,7 @@ impl Lexer {
                 ));
             }
             if c == '\\' {
-                // 转义序列
+                // Escape sequence.
                 if start + len + 1 < chars.len() {
                     let next = chars[start + len + 1];
                     let escaped = match next {
@@ -767,7 +775,7 @@ impl Lexer {
                     content.push(escaped);
                     len += 2;
                 } else {
-                    // 未完成的转义序列
+                    // Incomplete escape sequence.
                     return None;
                 }
             } else {
@@ -776,12 +784,12 @@ impl Lexer {
             }
         }
 
-        // 未闭合的字符串
+        // Unterminated string.
         None
     }
 
     // ========================================================================
-    // 单引号
+    // Single quote
     // ========================================================================
 
     fn tokenize_quote(
@@ -791,17 +799,18 @@ impl Lexer {
         file_id: FileId,
         byte_offset: usize,
     ) -> Option<(Token, usize)> {
-        // ' 在 SV 中主要有两种用途：
-        // 1. 类型转换 / 填充常量: '0, '1, 'z, 'x
-        // 2. 数字基指示符: 'b, 'o, 'd, 'h (在数字内部，由 tokenize_number 处理)
-        //    或者单独出现时当作基指示符 (如 `'b1010`)
+        // ' in SV has two main uses:
+        // 1. Type conversion / fill constants: '0, '1, 'z, 'x
+        // 2. Number base indicators: 'b, 'o, 'd, 'h (inside a number, handled
+        //    by tokenize_number)
+        //    Or appearing alone as a base indicator (e.g. `'b1010`)
 
-        // 检查下一个字符
+        // Check the next character.
         let next =
             if start + 1 < chars.len() { Some(chars[start + 1]) } else { None };
 
         match next {
-            // 基指示符: 'b, 'B, 'o, 'O, 'd, 'D, 'h, 'H
+            // Base indicator: 'b, 'B, 'o, 'O, 'd, 'D, 'h, 'H
             Some('b') | Some('B') | Some('o') | Some('O') | Some('d')
             | Some('D') | Some('h') | Some('H') => {
                 let base_char = chars[start + 1];
@@ -814,7 +823,7 @@ impl Lexer {
                         break;
                     }
                 }
-                // 去下划线，存 digits
+                // Remove underscores; store the digits.
                 let digits: String = chars[start + 2..start + len]
                     .iter()
                     .filter(|&&c| c != '_')
@@ -841,7 +850,7 @@ impl Lexer {
                 return Some((token, len));
             }
 
-            // 类型转换/填充常量: '0, '1, 'z, 'x
+            // Type conversion / fill constants: '0, '1, 'z, 'x
             Some('0') | Some('1') | Some('z') | Some('Z') | Some('x')
             | Some('X') | Some('?') => {
                 let digit = chars[start + 1];
@@ -851,13 +860,14 @@ impl Lexer {
                         width: None,
                         signed: false,
                         base: IntegerBase::Unbased,
-                        digits: digit.to_string(), // 存 '0', '1', 'x', 'z', '?' 原样
+                        digits: digit.to_string(), // store '0', '1', 'x', 'z', '?' as-is
                     }),
                     span,
                 );
                 return Some((token, 2));
             }
-            // 空基指示符: ' 后无字符 (错误，但返回 Quote)
+            // Empty base indicator: no character after ' (error, but return
+            // Quote).
             _ => {
                 let span = self.span_of(chars, start, 1, byte_offset, file_id);
                 Some((Token::new(TokenKind::Quote, span), 1))
@@ -866,8 +876,7 @@ impl Lexer {
     }
 
     // ========================================================================
-    // ========================================================================
-    // 行注释
+    // Line comment
     // ========================================================================
     fn tokenize_line_comment(
         &mut self,
@@ -896,7 +905,7 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 块注释
+    // Block comment
     // ========================================================================
     fn tokenize_block_comment(
         &mut self,
@@ -937,7 +946,7 @@ impl Lexer {
     }
 
     // ========================================================================
-    // 系统名称
+    // System names
     // ========================================================================
     fn tokenize_system_name(
         &mut self,
@@ -961,7 +970,7 @@ impl Lexer {
         Some((Token::new(TokenKind::SystemName(sym), span), len))
     }
 
-    // 运算符
+    // Operators
     // ========================================================================
 
     fn tokenize_operator(
@@ -978,9 +987,9 @@ impl Lexer {
         let next2 =
             if start + 2 < chars.len() { Some(chars[start + 2]) } else { None };
 
-        // 三字符运算符（极少）
+        // Three-character operators (very rare).
         let (kind, len) = match (ch, next, next2) {
-            // 必须匹配三字符的精确组合
+            // Must match the exact three-character combination.
             ('=', Some('='), Some('=')) => (TokenKind::OpCaseEq, 3),
             ('!', Some('='), Some('=')) => (TokenKind::OpCaseNeq, 3),
             ('=', Some('='), Some('?')) => (TokenKind::OpWildcardCaseEq, 3),
@@ -990,9 +999,9 @@ impl Lexer {
             ('<', Some('<'), Some('=')) => (TokenKind::OpArithLshiftAssign, 3),
             ('>', Some('>'), Some('=')) => (TokenKind::OpArithRshiftAssign, 3),
             _ => {
-                // 双字符运算符
+                // Two-character operators.
                 match (ch, next) {
-                    // 赋值运算符
+                    // Assignment operators.
                     ('=', Some('=')) => (TokenKind::OpEq, 2),
                     ('=', Some('>')) => (TokenKind::OpImpl, 2),
                     ('=', Some('?')) => (TokenKind::OpWildcardEq, 2),
@@ -1007,31 +1016,33 @@ impl Lexer {
                     ('<', Some('<')) => (TokenKind::OpLshift, 2),
                     ('>', Some('>')) => (TokenKind::OpRshift, 2),
 
-                    // 逻辑运算符
+                    // Logical operators.
                     ('&', Some('&')) => (TokenKind::OpLogicalAnd, 2),
                     ('|', Some('|')) => (TokenKind::OpLogicalOr, 2),
                     ('!', Some('=')) => (TokenKind::OpNeq, 2),
 
-                    // 比较运算符
+                    // Comparison operators.
                     ('<', Some('=')) => (TokenKind::OpLe, 2),
                     ('>', Some('=')) => (TokenKind::OpGe, 2),
                     ('<', Some('>')) => (TokenKind::OpEquiv, 2),
 
-                    // 关系运算符（通配符）
-                    // 前面已经有了，这里只是逻辑占位
+                    // Relational operators (wildcard).
+                    // Already handled above; this is just a logical
+                    // placeholder.
                     // ('=', Some('?')) => (TokenKind::OpWildcardEq, 2),
                     ('!', Some('?')) => (TokenKind::OpWildcardNeq, 2),
-                    // 前面已经有了，这里只是逻辑占位
+                    // Already handled above; this is just a logical
+                    // placeholder.
                     // ('=', Some('=')) => (TokenKind::OpEq, 2),
 
-                    // 延时
+                    // Delay.
                     ('#', Some('#')) => (TokenKind::OpDelay, 2),
 
-                    // 递增/递减
+                    // Increment / decrement.
                     ('+', Some('+')) => (TokenKind::OpIncrement, 2),
                     ('-', Some('-')) => (TokenKind::OpDecrement, 2),
 
-                    // 其他
+                    // Misc.
                     ('-', Some('>')) => (TokenKind::OpArrow, 2),
                     (':', Some(':')) => (TokenKind::DoubleColon, 2),
                     ('.', Some('*')) => (TokenKind::OpStar, 2),
@@ -1054,7 +1065,7 @@ impl Lexer {
                         );
                     }
                     _ => {
-                        // 单字符运算符
+                        // Single-character operators.
                         match ch {
                             '=' => (TokenKind::OpAssign, 1),
                             '!' => (TokenKind::OpLogicalNot, 1),
@@ -1103,11 +1114,11 @@ impl Lexer {
         Some((token, len))
     }
 
-    /// 从 &str 的起始位置解析单个 token
-    /// 语义完全等价于：
+    /// Parse a single token starting at the beginning of a &str.
+    /// Semantics are fully equivalent to:
     /// let chars: Vec<char> = text.chars().collect();
     /// self.tokenize_single_token(&chars, 0, symbols)
-    /// 但不分配 Vec<char>
+    /// but without allocating a Vec<char>.
     pub fn tokenize_single_token_from_str(
         &mut self,
         text: &str,
@@ -1119,7 +1130,7 @@ impl Lexer {
             return None;
         }
 
-        // 先找到第一个非空白字符的字节偏移
+        // First find the byte offset of the first non-whitespace character.
         let mut byte_pos = 0;
         for c in text.chars() {
             if !c.is_whitespace() {
@@ -1133,28 +1144,31 @@ impl Lexer {
             return None;
         }
 
-        // 把剩余部分再转成 Vec<char>（只转一次）
+        // Convert the remaining portion into a Vec<char> (only once).
         let chars: Vec<char> = trimmed.chars().collect();
         self.tokenize_single_token(&chars, 0, file_id, byte_offset, symbols)
             .map(|(mut tok, consumed_chars)| {
-                // 解析出的Token的字节数
+                // The byte length of the parsed Token.
                 let token_bytes = trimmed
                     .chars()
                     .take(consumed_chars)
                     .map(|c| c.len_utf8())
                     .sum::<usize>();
 
-                // Token的Span起点必须加上跳过的空白字节数
-                // 因为传给tokenize_single_token的byte_offset是原始位置（包含空白）
-                // 而Token实际是从空白之后开始的
+                // The Token's span start must add the skipped whitespace byte
+                // count. Because the byte_offset passed to
+                // tokenize_single_token is the original position (including
+                // whitespace), while the Token actually starts after the
+                // whitespace.
                 tok.span.start += byte_pos;
-                // 同样，终点也要修正（虽然通常tokenize_single_token算的是对的，但为了绝对安全，可以重算）
+                // Likewise, correct the end too (though tokenize_single_token
+                // usually computes it correctly, recomputing is safest).
                 tok.span.end = tok.span.start + token_bytes;
 
-                // 总消耗字节数 = 跳过的空白 + 解析的Token
+                // Total consumed bytes = skipped whitespace + parsed Token.
                 let total_consumed = byte_pos + token_bytes;
 
-                // 返回完整的字节数
+                // Return the complete byte count.
                 (tok, total_consumed)
             })
     }

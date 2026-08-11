@@ -1,6 +1,6 @@
-//! JIT 即时编译系统
+//! JIT (Just-In-Time) compilation system
 //!
-//! 包含解释执行器、SIMD 加速和 SoA 信号存储。
+//! Contains the interpreter, SIMD acceleration, and SoA signal storage.
 
 pub mod interp;
 pub mod metal;
@@ -18,12 +18,12 @@ pub use simd::{
     batch_bit_and, batch_bit_not, batch_bit_or, batch_bit_xor, batch_mux,
 };
 
-/// SIMD 后端选择
+/// SIMD backend selection
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimdBackend {
-    /// 自动选择最优后端
+    /// Auto-select best backend
     Auto,
-    /// 纯标量回退
+    /// Pure scalar fallback
     Soft,
     /// ARM NEON (128-bit)
     Neon,
@@ -32,7 +32,7 @@ pub enum SimdBackend {
 }
 
 impl SimdBackend {
-    /// 将 Auto 解析为运行时实际后端
+    /// Resolve Auto to the actual runtime backend
     pub fn resolve(self) -> Self {
         match self {
             SimdBackend::Auto => Self::resolve_auto(),
@@ -40,7 +40,7 @@ impl SimdBackend {
         }
     }
 
-    /// 运行时检测最佳后端
+    /// Detect the best backend at runtime
     #[allow(unreachable_code)]
     fn resolve_auto() -> Self {
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
@@ -54,7 +54,7 @@ impl SimdBackend {
         SimdBackend::Soft
     }
 
-    /// 此后端的名称
+    /// Name of this backend
     pub fn name(self) -> &'static str {
         match self {
             SimdBackend::Auto => "auto",

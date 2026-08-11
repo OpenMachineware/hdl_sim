@@ -1,10 +1,11 @@
-//! SystemVerilog Parser - 递归下降解析器
+//! SystemVerilog Parser - recursive-descent parser
 //!
-//! 职责：
-//! 1. 从 Lex 层获取 Token 流
-//! 2. 根据语法规则构建 AST
-//! 3. 语法错误检测和报告
-//! 4. 不进行任何语义分析（类型检查、符号绑定等留给 Sema 阶段）
+//! Responsibilities:
+//! 1. Obtain a Token stream from the Lex layer
+//! 2. Build an AST according to grammar rules
+//! 3. Syntax error detection and reporting
+//! 4. No semantic analysis (type checking, symbol binding, etc.
+//!    are deferred to the Sema phase)
 
 pub mod error;
 pub mod grammar;

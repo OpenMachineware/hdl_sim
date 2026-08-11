@@ -1,18 +1,23 @@
-//! HIR 构建器
+//! HIR builder.
 //!
-//! 从 AST + SemaContext 注解池构建 Sea of Nodes 风格的 HIR。
+//! Builds a Sea-of-Nodes-style HIR from the AST and the SemaContext
+//! annotation pool.
 //!
-//! 设计要点：
-//! - 类型不再从 `AstType::type_id`（已删除）读取，而是通过
-//!   `SemaContext::type_of(syntax_id)` 查语义注解池；未覆盖的节点
-//!   fallback 到 `type_pool.int()`，不阻塞通路（后续 sema 增强 TODO）。
-//! - 节点无 NodeId 字段，所有结构/控制关系走 HIRPool 的全局边池：
-//!   `data_in` 放操作数与结构子节点，`control_in` 放控制流后继
-//!   （过程体、Block 子语句、Fork 分支等）。
-//! - 时间节点：Process / Delay / EventControl / Wait / Fork / Join 一等公民，
-//!   保留 event-driven 语义，为后续 MIR JIT 与 C++ 翻译打基础。
-//! - HIR 不做优化（gcc generic 角色），仅做 1:1 语义落地 + 必要去糖
-//!   （如 `a += b` → `a = a + b`）。
+//! Design notes:
+//! - Types are no longer read from `AstType::type_id` (removed); they are
+//!   instead looked up in the semantic annotation pool via
+//!   `SemaContext::type_of(syntax_id)`. Nodes not covered fall back to
+//!   `type_pool.int()` so the pipeline is not blocked (see sema TODO).
+//! - Nodes carry no NodeId field; all structural/control relationships go
+//!   through HIRPool's global edge pool: `data_in` holds operands and
+//!   structural children, `control_in` holds control-flow successors
+//!   (process bodies, Block children, Fork branches, etc.).
+//! - Time nodes are first-class citizens: Process / Delay / EventControl /
+//!   Wait / Fork / Join preserve event-driven semantics, laying the
+//!   groundwork for the later MIR JIT and C++ translation.
+//! - HIR does no optimization (the gcc-generic role); it only performs
+//!   1:1 semantic lowering plus necessary desugaring (e.g. `a += b`
+//!   → `a = a + b`).
 
 use crate::ast::{
     AstType, IntegerBase,
@@ -40,26 +45,27 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // 类型查询（吃注解池，替代失效的 ty.type_id）
+    // Type lookup (reads the annotation pool, replaces the removed ty.type_id)
     // ========================================================================
 
-    /// 从 AstType 查 TypeId（必须已由 sema 解析）。
-    /// 未命中时 fallback 到 int，并记录 TODO（sema 覆盖率问题）。
+    /// Looks up a TypeId from an AstType (must already be resolved by sema).
+    /// On a miss, falls back to `int` and records a TODO (sema coverage).
     fn ty_of(&self, ty: &AstType) -> TypeId {
         self.ctx
             .type_of(ty.syntax_id)
             .unwrap_or_else(|| self.ctx.type_pool.int())
     }
 
-    /// 从 AstExpr 查 TypeId。
+    /// Looks up a TypeId from an AstExpr.
     fn expr_ty(&self, expr: &AstExpr) -> TypeId {
         self.ctx
             .type_of(expr.syntax_id())
             .unwrap_or_else(|| self.ctx.type_pool.int())
     }
 
-    /// 判断类型是否 reg-like（procedurally assigned）。
-    /// v1 用 Reg/Logic 近似；精确分类留待 sema 增强。
+    /// Returns whether a type is reg-like (procedurally assigned).
+    /// v1 approximates with Reg/Logic; precise classification is left for a
+    /// future sema enhancement.
     fn is_reg_type(&self, ty: TypeId) -> bool {
         matches!(
             self.ctx.type_pool.get_type(ty),
@@ -69,20 +75,20 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // 公共入口
+    // Public entry points
     // ========================================================================
 
-    /// 构建一个顶层声明（Module/Interface/...）。返回其 NodeId。
+    /// Builds a top-level declaration (Module/Interface/...). Returns its NodeId.
     pub fn build_unit(&mut self, decl: &AstDecl) -> Option<NodeId> {
         match decl {
             AstDecl::Module { name, ports, items, .. } => {
                 Some(self.build_module(*name, ports, items))
             }
-            _ => None, // 其它设计单元 v1 暂不处理
+            _ => None, // other design units are not handled in v1
         }
     }
 
-    /// 遍历顶层 AstNode 列表，构建所有 Module 节点。
+    /// Walks the top-level AstNode list, building all Module nodes.
     pub fn build_all(&mut self, ast_nodes: &[AstNode]) -> Vec<NodeId> {
         let mut unit_ids = Vec::new();
         for node in ast_nodes {
@@ -96,7 +102,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // Module 构建
+    // Module building
     // ========================================================================
 
     fn build_module(
@@ -131,14 +137,14 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                         logic_nodes.extend(ns);
                     }
                 }
-                _ => {} // TimeUnit/TimePrecision/Clocking v1 暂忽略
+                _ => {} // TimeUnit/TimePrecision/Clocking are ignored in v1
             }
         }
 
         let port_cnt = port_nodes.len() as u16;
         let signal_cnt = signal_nodes.len() as u16;
 
-        // data_in 约定: [ports..., signals..., logic...]
+        // data_in convention: [ports..., signals..., logic...]
         let mut data_in = Vec::with_capacity(
             port_nodes.len() + signal_nodes.len() + logic_nodes.len(),
         );
@@ -173,7 +179,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // Signal 声明（AstDecl::Var → 每个 name 一个 Signal 节点）
+    // Signal declarations (AstDecl::Var → one Signal node per name)
     // ========================================================================
 
     fn build_signal_decl(&mut self, decl: &AstDecl) -> Vec<NodeId> {
@@ -181,7 +187,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
             AstDecl::Var { names, ty, rand_modifier, .. } => {
                 let ty_id = self.ty_of(ty);
                 let is_reg = self.is_reg_type(ty_id);
-                let _ = rand_modifier; // rand/randc 语义留待后续
+                let _ = rand_modifier; // rand/randc semantics are left for later
                 let mut nodes = Vec::with_capacity(names.len());
                 for (name, _init) in *names {
                     nodes.push(self.pool.alloc_node(
@@ -197,7 +203,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // 其它声明（Port / Instance / ...）
+    // Other declarations (Port / Instance / ...)
     // ========================================================================
 
     fn build_decl(&mut self, decl: &AstDecl) -> Option<NodeId> {
@@ -293,7 +299,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                                 &[expr_node],
                             );
                             item_nodes.push(cp_node);
-                            // TODO: 处理 bins
+                            // TODO: handle bins
                         }
                         #[allow(unused_variables)]
                         AstCoverItem::Cross {
@@ -303,7 +309,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                             span: _,
                             syntax_id: _,
                         } => {
-                            // HIR 保留交叉覆盖点，后续 Pass 展开
+                            // HIR preserves the cross-coverage point; a later pass expands it
                             let cross_node = self.pool.alloc_node(
                                 IRKind::CoverCross { name: *name },
                                 &[],
@@ -320,7 +326,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 ))
             }
 
-            // ---- 函数 / 任务 ----
+            // ---- Functions / tasks ----
             AstDecl::Function {
                 name,
                 return_ty,
@@ -404,7 +410,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 ))
             }
 
-            // Var 已在 build_module 里通过 build_signal_decl 处理
+            // Var is handled in build_module via build_signal_decl
             _ => None,
         }
     }
@@ -419,12 +425,12 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // 语句构建
+    // Statement building
     // ========================================================================
 
     fn build_statement(&mut self, stmt: &AstStmt) -> NodeId {
         match stmt {
-            // ---- 过程块（控制流入口）----
+            // ---- Process blocks (control-flow entry points) ----
             AstStmt::Always { event, body, .. } => {
                 let ev_nodes: Vec<_> = if let Some(event) = event {
                     self.build_event(event)
@@ -488,9 +494,10 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 )
             }
 
-            // ---- 时间 / 事件控制 ----
+            // ---- Time / event control ----
             AstStmt::DelayControl { delay, body, .. } => {
-                // 尝试把 delay 折叠为常量；非常量则挂到 data_in 保留信息。
+                // Try to fold the delay into a constant; if not constant, hang
+                // it on data_in to preserve the information.
                 let amount = self.eval_const(delay);
                 let body_n = self.build_statement(body);
                 let data_in = match amount {
@@ -508,9 +515,10 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
             AstStmt::EventControl { event, stmt, .. } => {
                 let ev = self.build_event_from_expr(event);
                 let body_n = self.build_statement(stmt);
-                // EventControl 的 edge 由内部 expr 决定；这里用 ev 节点承载。
-                // 简化：直接生成 EventControl{edge:None} + data_in=[ev, body]，
-                //   control_in=[]。HIR 再建精确 CFG。
+                // EventControl's edge is determined by the internal expr; the
+                // ev node carries it here. Simplified: emit
+                // EventControl{edge:None} + data_in=[ev, body],
+                // control_in=[]. HIR then builds the precise CFG.
                 self.pool.alloc_node(
                     IRKind::EventControl { edge: None },
                     &[body_n],
@@ -536,7 +544,8 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                     JoinType::JoinAny => JoinKind::Any,
                     JoinType::JoinNone => JoinKind::None,
                 };
-                // Join 作为 Fork 的合并点；后续语句接在 Join 之后。
+                // Join is the merge point of Fork; subsequent statements attach
+                // after the Join.
                 self.pool.alloc_node(
                     IRKind::Join { kind: join_kind },
                     &[fork_n],
@@ -544,7 +553,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 )
             }
 
-            // ---- 赋值 ----
+            // ---- Assignments ----
             AstStmt::BlockingAssign { lhs, rhs, .. } => {
                 let l = self.build_expression(lhs);
                 let r = self.build_expression(rhs);
@@ -573,7 +582,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 )
             }
             AstStmt::AssignOp { op, lhs, rhs, .. } => {
-                // 去糖: a op= b  →  a = a op b (blocking)
+                // Desugar: a op= b  →  a = a op b (blocking)
                 let l = self.build_expression(lhs);
                 let r = self.build_expression(rhs);
                 let bin_ty = self.expr_ty(lhs);
@@ -592,7 +601,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 )
             }
 
-            // ---- 控制流 ----
+            // ---- Control flow ----
             AstStmt::Begin { items, .. } => {
                 let mut child = Vec::with_capacity(items.len());
                 for it in *items {
@@ -618,8 +627,9 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                         has_default = true;
                         data.push(self.build_statement(it.stmt));
                     } else {
-                        // 每个模式项: 把 patterns + stmt 平铺进 data_in
-                        // （v1 不单独建 CaseItem 节点；HIR 再结构化）
+                        // Each pattern item: flatten patterns + stmt into
+                        // data_in (v1 does not build separate CaseItem nodes;
+                        // HIR restructures later).
                         for p in it.patterns {
                             data.push(self.build_expression(p));
                         }
@@ -681,7 +691,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
             AstStmt::Foreach { array, vars, body, .. } => {
                 let a = self.build_expression(array);
                 let b = self.build_statement(body);
-                let _ = vars; // 迭代变量绑定留待 sema/HIR
+                let _ = vars; // iteration variable binding is left for sema/HIR
                 self.pool.alloc_node(
                     IRKind::Loop { kind: LoopKind::Foreach },
                     &[],
@@ -689,8 +699,9 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 )
             }
 
-            // ---- 跳转 / 过程控制 ----
-            // HIR 阶段保留跳转语义；MIR 建 CFG 时据此产生终结指令。
+            // ---- Jumps / process control ----
+            // The HIR phase preserves jump semantics; when MIR builds the CFG
+            // it produces terminator instructions from them.
             AstStmt::Return { expr, .. } => {
                 let data: Vec<NodeId> = expr
                     .map(|e| vec![self.build_expression(e)])
@@ -722,12 +733,14 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 &[],
             ),
             AstStmt::WaitFork { .. } => {
-                // wait fork; — 阻塞直到所有 fork 子进程结束，无 data_in
+                // wait fork; — blocks until all fork child processes finish,
+                // with no data_in
                 self.pool.alloc_node(IRKind::WaitFork, &[], &[])
             }
             AstStmt::WaitOrder { events, .. } => {
-                // wait_order(e1, e2, ...); — 按序等待事件
-                // 每个事件生成 EventControl 节点，按序挂在 WaitOrder 的 data_in
+                // wait_order(e1, e2, ...); — waits for events in order
+                // Each event produces an EventControl node, attached to
+                // WaitOrder's data_in in order
                 let ev_nodes: Vec<NodeId> = events
                     .iter()
                     .map(|e| self.build_event_from_expr(e))
@@ -735,7 +748,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::WaitOrder, &[], &ev_nodes)
             }
 
-            // ---- 过程赋值变体 ----
+            // ---- Procedural assignment variants ----
             AstStmt::Force { lhs, rhs, .. } => {
                 let l = self.build_expression(lhs);
                 let r = self.build_expression(rhs);
@@ -762,13 +775,13 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 )
             }
 
-            // ---- 声明语句 / 表达式语句 / 空 ----
+            // ---- Declaration statements / expression statements / empty ----
             AstStmt::Decl { decl, .. } => {
                 let sigs = self.build_signal_decl(decl);
                 if sigs.len() == 1 {
                     sigs[0]
                 } else {
-                    // 多个或零个：包一个 Block
+                    // Multiple or zero: wrap in a Block
                     self.pool.alloc_node(IRKind::Block, &sigs, &[])
                 }
             }
@@ -780,7 +793,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::Block, &[], &[])
             }
 
-            // ---- 即时断言 ----
+            // ---- Immediate assertions ----
             AstStmt::ImmediateAssert {
                 cond, then_branch, else_branch, ..
             } => {
@@ -813,7 +826,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
         match e {
             Some(expr) => self.build_expression(expr),
             None => {
-                // 默认 true
+                // Defaults to true
                 self.pool.alloc_node(
                     IRKind::Const {
                         value: ConstValue::Int(1),
@@ -827,7 +840,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // 表达式构建
+    // Expression building
     // ========================================================================
 
     fn build_expression(&mut self, expr: &AstExpr) -> NodeId {
@@ -862,7 +875,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 &[],
             ),
             AstExpr::HierarchicalPath { segments, .. } => {
-                // 每个 segment 创建 HierPathSegment 节点，通过 data_in 连接
+                // Create a HierPathSegment node per segment, linked via data_in
                 let seg_ids: Vec<NodeId> = segments
                     .iter()
                     .map(|&sym| {
@@ -884,7 +897,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 )
             }
             AstExpr::PostIncrement { operand, .. } => {
-                // i++ → UnaryOp(Plus) 近似（HIR 精确化）
+                // i++ → approximated as UnaryOp(Plus) (HIR refines it)
                 let o = self.build_expression(operand);
                 self.pool.alloc_node(
                     IRKind::UnaryOp { op: UnaryOpKind::Plus, ty },
@@ -941,7 +954,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::Slice { ty }, &[], &[a, l, r])
             }
             AstExpr::PartSelect { array, msb, lsb, .. } => {
-                // PartSelect 当作 Slice 复用（v1）
+                // PartSelect is reused as a Slice (v1)
                 let a = self.build_expression(array);
                 let m = self.build_expression(msb);
                 let l = self.build_expression(lsb);
@@ -954,7 +967,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 for a in *args {
                     data.push(self.build_expression(a));
                 }
-                // target 用 func 的 symbol（若是 Identifier）；否则 INVALID
+                // target uses func's symbol (if an Identifier); otherwise INVALID
                 let target = match func {
                     AstExpr::Identifier { name, .. } => *name,
                     _ => SymbolId::INVALID,
@@ -989,7 +1002,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::Replicate { ty }, &[], &[c, e])
             }
             AstExpr::Stream { slice, .. } => {
-                // v1: 流操作按 Concatenate 近似
+                // v1: approximates stream operations as Concatenate
                 let s = self.build_expression(slice);
                 self.pool.alloc_node(IRKind::Concatenate { ty }, &[], &[s])
             }
@@ -1016,11 +1029,11 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
             AstExpr::Matches { expr, pattern, .. } => {
                 let e = self.build_expression(expr);
                 let p = self.build_expression(pattern);
-                // v1: 用 Inside 近似 matches
+                // v1: approximates matches with Inside
                 self.pool.alloc_node(IRKind::Inside, &[], &[e, p])
             }
             AstExpr::EventExpr { kind, expr, .. } => {
-                // 作为事件表达式，直接生成 EventControl 节点
+                // As an event expression, emit an EventControl node directly
                 let inner = self.build_expression(expr);
                 let edge = map_event_kind(*kind);
                 self.pool.alloc_node(
@@ -1037,7 +1050,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::Concatenate { ty }, &[], &data)
             }
             AstExpr::StructLiteral { fields, .. } => {
-                // v1: 把各 field value 平铺为 Concatenate
+                // v1: flattens each field value into a Concatenate
                 let mut data = Vec::with_capacity(fields.len());
                 for f in *fields {
                     data.push(self.build_expression(f.value));
@@ -1045,7 +1058,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::Concatenate { ty }, &[], &data)
             }
             AstExpr::Range { range: _, .. } => {
-                // Range 节点 v1 用 Const(Undefined) 占位
+                // Range node: v1 uses Const(Undefined) as a placeholder
                 self.pool.alloc_node(
                     IRKind::Const { value: ConstValue::Undefined, ty },
                     &[],
@@ -1061,8 +1074,9 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::DistItem, &[], &data)
             }
             AstExpr::EventList { events, .. } => {
-                // EventList 不应直接作为表达式出现（应在 build_event 中展开），
-                // 兜底：拼接所有子事件的表达式用 Concatenate 聚合
+                // EventList should not appear directly as an expression (it is
+                // expanded in build_event). Fallback: aggregate the expressions
+                // of all child events using Concatenate
                 let mut data = Vec::with_capacity(events.len());
                 for ev in *events {
                     data.push(self.build_expression(ev.expr));
@@ -1070,7 +1084,8 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 self.pool.alloc_node(IRKind::Concatenate { ty }, &[], &data)
             }
             AstExpr::EventWildcard { .. } => {
-                // EventWildcard 不应作为表达式出现；返回 Const Undefined 占位
+                // EventWildcard should not appear as an expression; return a
+                // Const Undefined placeholder
                 self.pool.alloc_node(
                     IRKind::Const { value: ConstValue::Undefined, ty },
                     &[],
@@ -1081,15 +1096,16 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // 事件构建
+    // Event building
     // ========================================================================
 
-    /// 从 AstEvent 构建 EventControl 节点列表。
+    /// Builds a list of EventControl nodes from an AstEvent.
     ///
-    /// 返回 Vec 是因为 `@(a or posedge rst)` 会生成多个 EventControl 节点；
-    /// `@(*)` 通配返回空 Vec（敏感列表后续 HIR 推导）。
+    /// Returns a Vec because `@(a or posedge rst)` produces multiple
+    /// EventControl nodes; the `@(*)` wildcard returns an empty Vec (the
+    /// sensitivity list is inferred later by HIR).
     fn build_event(&mut self, event: &AstEvent) -> Vec<NodeId> {
-        // 先看 AstEvent.expr 是否是 EventList 包装（多事件）
+        // First check whether AstEvent.expr wraps an EventList (multiple events)
         if let AstExpr::EventList { events, .. } = event.expr {
             let mut result = Vec::with_capacity(events.len());
             for ev in *events {
@@ -1097,11 +1113,12 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
             }
             return result;
         }
-        // EventWildcard：保留为特殊节点，HIR 推导敏感列表
+        // EventWildcard: preserved as a special node; HIR infers the
+        // sensitivity list
         if let AstExpr::EventWildcard { .. } = event.expr {
             return vec![self.pool.alloc_node(IRKind::EventWildcard, &[], &[])];
         }
-        // 单事件：正常构建 1 个 EventControl 节点
+        // Single event: build one EventControl node normally
         let expr_n = self.build_expression(event.expr);
         let edge = event.edge.map(map_edge_kind);
         vec![self.pool.alloc_node(
@@ -1111,7 +1128,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
         )]
     }
 
-    /// 从 AstExpr（EventExpr 或普通表达式）构建事件节点。
+    /// Builds an event node from an AstExpr (EventExpr or a plain expression).
     fn build_event_from_expr(&mut self, expr: &AstExpr) -> NodeId {
         if let AstExpr::EventExpr { kind, expr: inner, .. } = expr {
             let inner_n = self.build_expression(inner);
@@ -1122,13 +1139,13 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 &[inner_n],
             );
         }
-        // 非事件表达式：生成无 edge 的事件节点
+        // Non-event expression: build an event node with no edge
         let e = self.build_expression(expr);
         self.pool.alloc_node(IRKind::EventControl { edge: None }, &[], &[e])
     }
 
     // ========================================================================
-    // 常量折叠（仅字面量；非常量返回 None）
+    // Constant folding (literals only; non-constants return None)
     // ========================================================================
 
     fn eval_const(&self, expr: &AstExpr) -> Option<ConstValue> {
@@ -1147,7 +1164,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
     }
 
     // ========================================================================
-    // Generate 展开
+    // Generate expansion
     // ========================================================================
 
     fn build_generate(&mut self, gen_decl: &AstDecl) -> Option<Vec<NodeId>> {
@@ -1169,7 +1186,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                                 out.extend(ns);
                             }
                         }
-                        // If / For generate v1 暂不展开（需 elaboration）
+                        // If / For generate are not expanded in v1 (needs elaboration)
                         _ => {}
                     }
                 }
@@ -1181,7 +1198,7 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
 }
 
 // ============================================================================
-// AST → HIR 枚举映射
+// AST → HIR enum mapping
 // ============================================================================
 
 fn map_port_dir(d: AstPortDirection) -> PortDirection {
@@ -1194,9 +1211,9 @@ fn map_port_dir(d: AstPortDirection) -> PortDirection {
     }
 }
 
-/// 根据进制基数和数字字符串解析整数字面量值。
-/// 支持二进制（b/B）、八进制（o/O）、十进制（d/D）、十六进制（h/H）。
-/// 会自动去除字符串中的下划线（如 `32'hFFFF_FFFF`）。
+/// Parses an integer literal value from a digit string and radix base.
+/// Supports binary (b/B), octal (o/O), decimal (d/D), and hex (h/H).
+/// Underscores in the string are removed automatically (e.g. `32'hFFFF_FFFF`).
 fn parse_int_literal(digits: &str, base: IntegerBase) -> u64 {
     let cleaned: String = digits.chars().filter(|c| *c != '_').collect();
     if cleaned.is_empty() {
@@ -1207,9 +1224,9 @@ fn parse_int_literal(digits: &str, base: IntegerBase) -> u64 {
         IntegerBase::Octal => 8,
         IntegerBase::Decimal => 10,
         IntegerBase::Hex => 16,
-        IntegerBase::Unbased => 10, // 默认当作十进制
+        IntegerBase::Unbased => 10, // treated as decimal by default
     };
-    // max_digits: 该进制下 64 位能表示的最大位数
+    // max_digits: max digits representable in 64 bits for that radix
     let max_digits = match radix {
         2 => 64,
         8 => 22,
@@ -1217,7 +1234,7 @@ fn parse_int_literal(digits: &str, base: IntegerBase) -> u64 {
         16 => 16,
         _ => 64,
     };
-    // 对于超长字面量（超过 64 位），取低 64 位
+    // For oversized literals (over 64 bits), take the low 64 bits
     if cleaned.len() > max_digits {
         let tail = &cleaned[cleaned.len().saturating_sub(max_digits)..];
         u64::from_str_radix(tail, radix).unwrap_or(0)

@@ -1,33 +1,38 @@
-//! HIR 内存池（Sea of Nodes 风格）
+//! HIR memory pool (Sea-of-Nodes style).
 //!
-//! 设计：
-//! - 节点存储在 `Vec<IRNode>` 中，NodeId 是其下标（无 unsafe、无 RefCell）。
-//! - 所有控制边和数据边存于两个全局 `Vec<NodeId>`（control_edges / data_edges）。
-//! - 每个节点持有两个 `EdgeRange`，分别指向 control_edges / data_edges 中的
-//!   连续区间 [offset, offset+len)。
-//! - 节点一旦分配不可移动语义：NodeId 仅作下标使用。
+//! Design:
+//! - Nodes are stored in a `Vec<IRNode>`; NodeId is the index into it
+//!   (no unsafe, no RefCell).
+//! - All control and data edges are stored in two global `Vec<NodeId>`
+//!   (control_edges / data_edges).
+//! - Each node holds two `EdgeRange`s pointing to contiguous intervals
+//!   [offset, offset+len) within control_edges / data_edges.
+//! - Nodes are immovable once allocated: NodeId is used only as an index.
 //!
-//! HIR 构造完成后，通过 `split()` 将池按 Process 拆分为：
-//! - `PoolReader`：统一只读视图（共享节点 + 所有 Process 节点 + 扩展节点）
-//! - `ProcessSubPool`：每个 Process 独享的可变子池（优化 Pass 在此分配/改写）
+//! After HIR construction, `split()` partitions the pool by Process into:
+//! - `PoolReader`: a unified read-only view (shared nodes + all Process nodes
+//!   + extension nodes)
+//! - `ProcessSubPool`: a mutable sub-pool exclusive to each Process
+//!   (optimization passes allocate/rewrite here)
 
 use crate::hir::node::{EdgeRange, IRKind, IRNode, NodeId};
 use rustc_hash::FxHashSet;
 
 // ============================================================================
-// HHIRPool — HIR 构造期（顺序构建用）
+// HIRPool — HIR construction phase (for sequential building)
 // ============================================================================
 
-/// HIR 节点池
+/// HIR node pool.
 ///
-/// 拥有所有 HIR 节点与边。可整体 move（不绑定 Arena 生命周期）。
+/// Owns all HIR nodes and edges. Can be moved as a whole (not tied to an
+/// Arena lifetime).
 #[derive(Clone)]
 pub struct HIRPool {
-    /// 节点表（NodeId = 下标）
+    /// Node table (NodeId = index)
     nodes: Vec<IRNode>,
-    /// 全局控制边池
+    /// Global control-edge pool
     control_edges: Vec<NodeId>,
-    /// 全局数据边池
+    /// Global data-edge pool
     data_edges: Vec<NodeId>,
 }
 
@@ -48,7 +53,7 @@ impl HIRPool {
         }
     }
 
-    /// 预留容量
+    /// Reserves capacity.
     pub fn reserve(&mut self, nodes: usize, edges: usize) {
         self.nodes.reserve(nodes);
         let e = edges.max(nodes);
@@ -56,7 +61,7 @@ impl HIRPool {
         self.data_edges.reserve(e);
     }
 
-    /// 分配一个新节点。
+    /// Allocates a new node.
     pub fn alloc_node(
         &mut self,
         kind: IRKind,
@@ -145,8 +150,8 @@ impl HIRPool {
         (0..self.nodes.len() as u32).map(NodeId)
     }
 
-    /// 创建只读视图（将整个池视为共享节点）。
-    /// 用于测试等不需要进程拆分的场景。
+    /// Creates a read-only view (treats the entire pool as shared nodes).
+    /// Used for scenarios such as tests that do not need process splitting.
     pub fn view(&self) -> PoolReader {
         PoolReader {
             shared_nodes: self.nodes.clone(),
@@ -158,13 +163,15 @@ impl HIRPool {
         }
     }
 
-    /// 测试用：消耗 `HIRPool` 并包装为单进程 `OptPool` 所需的 `(PoolReader, ProcessSubPool)`。
+    /// For tests: consumes `HIRPool` and wraps it into the
+    /// `(PoolReader, ProcessSubPool)` needed by a single-process `OptPool`.
     ///
-    /// reader 包含所有节点的拷贝（供扫描），ProcessSubPool 包含所有节点（供优化变异）。
-    /// 代价：节点数据额外拷贝一次。仅测试使用。
+    /// The reader contains a copy of all nodes (for scanning); the
+    /// ProcessSubPool contains all nodes (for optimization mutation).
+    /// Cost: node data is copied once more. Test-only.
     pub fn into_test_opt(self) -> (PoolReader, ProcessSubPool) {
         let count = self.nodes.len() as u32;
-        let reader = self.view(); // 拷贝一份用于扫描
+        let reader = self.view(); // copy for scanning
         (
             reader,
             ProcessSubPool {
@@ -183,19 +190,19 @@ impl HIRPool {
         )
     }
 
-    /// 测试用：从 `into_test_opt` 的状态还原 `HIRPool`。
-    /// 合并原始节点和扩展节点，重新编号。
+    /// For tests: restores an `HIRPool` from the `into_test_opt` state.
+    /// Merges the original and extension nodes and renumbers them.
     pub fn from_test_opt(proc: ProcessSubPool) -> Self {
         use rustc_hash::FxHashMap;
 
-        // 合并节点：原始 + 扩展，重新编号
+        // Merge nodes: original + extension, renumber
         let mut remap: FxHashMap<NodeId, NodeId> = FxHashMap::default();
 
-        // 原始节点保持 ID
+        // Original nodes keep their IDs
         for i in 0..proc.nodes.len() {
             remap.insert(NodeId(i as u32), NodeId(i as u32));
         }
-        // 扩展节点重编号
+        // Extension nodes get renumbered
         for i in 0..proc.ext_nodes.len() {
             remap.insert(
                 NodeId(proc.ext_base + i as u32),
@@ -207,7 +214,7 @@ impl HIRPool {
         let mut ctrl = proc.control_edges;
         let mut data = proc.data_edges;
 
-        // 扩展节点
+        // Extension nodes
         for mut node in proc.ext_nodes {
             node.control_in = EdgeRange {
                 offset: ctrl.len() as u32,
@@ -220,7 +227,7 @@ impl HIRPool {
         ctrl.extend(proc.ext_ctrl);
         data.extend(proc.ext_data);
 
-        // 重映射所有边
+        // Remap all edges
         for e in ctrl.iter_mut().chain(data.iter_mut()) {
             if let Some(&new_id) = remap.get(e) {
                 *e = new_id;
@@ -230,7 +237,7 @@ impl HIRPool {
         HIRPool { nodes, control_edges: ctrl, data_edges: data }
     }
 
-    // ——— 变异方法（仅 HIR 构造期使用）———
+    // ——— Mutation methods (HIR construction phase only) ———
 
     pub fn set_data_in_at(&mut self, id: NodeId, idx: usize, target: NodeId) {
         let r = self.nodes[id.0 as usize].data_in;
@@ -285,16 +292,17 @@ impl HIRPool {
     }
 
     // ========================================================================
-    // split: 将 HIRPool 按 Process 拆分为只读 + 可写子池
+    // split: partitions HIRPool into a read-only pool + writable sub-pools
     // ========================================================================
 
-    /// 消费 HIRPool，按 Process 边界拆分为：
-    /// - `PoolReader`：统一只读视图
-    /// - `Vec<ProcessSubPool>`：每个 Process 独立可变的子池
+    /// Consumes HIRPool, splitting it along Process boundaries into:
+    /// - `PoolReader`: a unified read-only view
+    /// - `Vec<ProcessSubPool>`: a mutable sub-pool per Process
     ///
-    /// 拆分后，每个 Process 的优化 Pass 可安全地多线程并行。
+    /// After splitting, each Process's optimization pass can safely run in
+    /// parallel on multiple threads.
     pub fn split(self) -> (PoolReader, Vec<ProcessSubPool>) {
-        // 1. 扫描所有 Process 节点
+        // 1. Scan all Process nodes
         let mut process_nodes: Vec<(NodeId, u32)> = Vec::new();
         for (i, node) in self.nodes.iter().enumerate() {
             if matches!(node.kind, IRKind::Process { .. }) {
@@ -303,7 +311,7 @@ impl HIRPool {
         }
 
         if process_nodes.is_empty() {
-            // 没有 Process：全部作为共享节点
+            // No Process: everything becomes a shared node
             let shared_count = self.nodes.len() as u32;
             let reader = PoolReader {
                 shared_nodes: self.nodes,
@@ -316,16 +324,16 @@ impl HIRPool {
             return (reader, Vec::new());
         }
 
-        // 2. 对每个 Process 做 BFS 收集其拥有的节点
+        // 2. BFS each Process to collect the nodes it owns
         let total_nodes = self.nodes.len() as u32;
-        let mut owner: Vec<u32> = vec![total_nodes; self.nodes.len()]; // u32 max = 共享
+        let mut owner: Vec<u32> = vec![total_nodes; self.nodes.len()]; // u32 max = shared
         let mut proc_ranges: Vec<(u32, u32, u32)> = Vec::new(); // (proc_idx, start, end)
 
         for (pid, &(proc_node, _)) in process_nodes.iter().enumerate() {
             let mut reachable = FxHashSet::default();
             let mut stack = Vec::new();
 
-            // 从 Process 节点的 body（control_in[0]）开始 BFS
+            // BFS starts from the Process node's body (control_in[0])
             let body_start = self.nodes[proc_node.0 as usize].control_in;
             if body_start.len > 0 {
                 let ctrl = self.control_in(proc_node);
@@ -333,7 +341,8 @@ impl HIRPool {
                     stack.push(child);
                 }
             }
-            // 也从 data_in 开始（Process 可能通过 data_in 连接子句）
+            // Also start from data_in (a Process may link child statements
+            // through data_in)
             let data = self.data_in(proc_node).to_vec();
             for &child in &data {
                 stack.push(child);
@@ -346,7 +355,7 @@ impl HIRPool {
                 if !reachable.insert(node.0) {
                     continue;
                 }
-                // 不跨越 Process 边界
+                // Do not cross Process boundaries
                 if node != proc_node
                     && matches!(
                         self.nodes[node.0 as usize].kind,
@@ -355,7 +364,7 @@ impl HIRPool {
                 {
                     continue;
                 }
-                // 不纳入 Module/Port/Signal 等顶层模块节点
+                // Do not include top-level module nodes (Module/Port/Signal...)
                 if matches!(
                     self.nodes[node.0 as usize].kind,
                     IRKind::Module { .. }
@@ -364,7 +373,7 @@ impl HIRPool {
                 ) {
                     continue;
                 }
-                // 遍历子节点
+                // Traverse child nodes
                 for &child in self.control_in(node) {
                     stack.push(child);
                 }
@@ -374,14 +383,14 @@ impl HIRPool {
                 }
             }
 
-            // 记录归属
+            // Record ownership
             for &nid in &reachable {
                 if nid < owner.len() as u32 {
                     owner[nid as usize] = pid as u32;
                 }
             }
 
-            // 找到该 Process 的节点 ID 范围
+            // Find this Process's node ID range
             let mut min_id = total_nodes;
             let mut max_id = 0u32;
             for &nid in &reachable {
@@ -400,7 +409,7 @@ impl HIRPool {
         // Mark all process nodes as owned (not shared) in the owner map
         // Nodes without a process owner → shared
 
-        // 3. 构建子池
+        // 3. Build the sub-pools
         let shared_count = self.nodes.len() as u32; // shared nodes keep original index
         let mut shared_nodes = self.nodes;
         let shared_ctrl = self.control_edges;
@@ -410,7 +419,7 @@ impl HIRPool {
             .iter()
             .map(|&(_pnode, pidx)| {
                 let pnode_id = pidx;
-                // 找出所有归属该 Process 的节点
+                // Find all nodes owned by this Process
                 let mut local_nodes: Vec<IRNode> = Vec::new();
                 let mut local_ctrl: Vec<NodeId> = Vec::new();
                 let mut local_data: Vec<NodeId> = Vec::new();
@@ -504,23 +513,23 @@ impl Default for HIRPool {
 }
 
 // ============================================================================
-// PoolReader — 统一只读视图（多线程安全）
+// PoolReader — unified read-only view (thread-safe)
 // ============================================================================
 
-/// 跨所有子池的统一只读视图。
+/// A unified read-only view across all sub-pools.
 ///
-/// 无 `&mut self` 方法，可被多线程共享引用。
+/// Has no `&mut self` methods, so it can be shared across threads.
 pub struct PoolReader {
-    /// 共享节点（Module, Port, Signal 等），保持原始索引
+    /// Shared nodes (Module, Port, Signal, etc.), keeping their original indices
     shared_nodes: Vec<IRNode>,
     shared_ctrl: Vec<NodeId>,
     shared_data: Vec<NodeId>,
-    /// 共享节点数量（id < shared_count 的为共享节点）
+    /// Number of shared nodes (ids < shared_count are shared nodes)
     shared_count: u32,
 
-    /// Process 原始节点范围：[(start, end, proc_idx)]
+    /// Process original-node ranges: [(start, end, proc_idx)]
     proc_ranges: Vec<(u32, u32, usize)>,
-    /// Process 扩展节点范围：[(ext_base, ext_max)]
+    /// Process extension-node ranges: [(ext_base, ext_max)]
     ext_ranges: Vec<(u32, u32)>,
 }
 
@@ -540,20 +549,21 @@ impl PoolReader {
         self.shared_nodes.len()
     }
 
-    /// 查找 node_id 所属的子池。
-    /// 返回 `None` 表示共享池，`Some(proc_idx)` 表示对应的 ProcessSubPool。
+    /// Finds the sub-pool to which node_id belongs.
+    /// Returns `None` for the shared pool, `Some(proc_idx)` for the
+    /// corresponding ProcessSubPool.
     #[inline]
     fn resolve(&self, id: NodeId) -> Option<usize> {
         if id.0 < self.shared_count {
-            return None; // 共享池
+            return None; // shared pool
         }
-        // 查找原始范围
+        // Search the original ranges
         for &(start, end, pi) in &self.proc_ranges {
             if id.0 >= start && id.0 < end {
                 return Some(pi);
             }
         }
-        // 查找扩展范围
+        // Search the extension ranges
         for (pi, &(ext_base, ext_max)) in self.ext_ranges.iter().enumerate() {
             if id.0 >= ext_base && id.0 < ext_max {
                 return Some(pi);
@@ -566,11 +576,13 @@ impl PoolReader {
     pub fn kind(&self, id: NodeId) -> &IRKind {
         match self.resolve(id) {
             None => &self.shared_nodes[id.0 as usize].kind,
-            // PoolReader 不持有 ProcessSubPool 引用，
-            // 调用者需自行从正确的 ProcessSubPool 获取。
-            // 这里仅支持共享节点；Process 节点通过 ProcessSubPool.kind() 获取。
+            // PoolReader does not hold a ProcessSubPool reference; the caller
+            // must fetch the correct ProcessSubPool itself. Only shared nodes
+            // are supported here; Process nodes are obtained via
+            // ProcessSubPool.kind().
             Some(_) => {
-                // fallback: 尝试从共享池读取（节点可能已被标记 dead 但仍可读）
+                // fallback: try reading from the shared pool (a node may be
+                // marked dead yet still readable)
                 &self.shared_nodes[id.0 as usize].kind
             }
         }
@@ -613,42 +625,44 @@ impl PoolReader {
 }
 
 // ============================================================================
-// ProcessSubPool — 单个 Process 的可变子池
+// ProcessSubPool — a mutable sub-pool for a single Process
 // ============================================================================
 
-/// 单个 Process 的节点子池。
+/// A node sub-pool for a single Process.
 ///
-/// 拥有该 Process 的所有节点和边，支持优化 Pass 的变异操作。
-/// `&mut ProcessSubPool` 保证独占访问，可安全地多线程并行。
+/// Owns all nodes and edges of that Process and supports the mutation
+/// operations of optimization passes. `&mut ProcessSubPool` guarantees
+/// exclusive access, so it can safely run in parallel across threads.
 pub struct ProcessSubPool {
-    /// 本子池对应的 Process 节点 ID（全局命名空间）
+    /// The Process node ID this sub-pool corresponds to (global namespace)
     pub process_node_id: NodeId,
-    /// 原始节点（从 HIRPool 拆分得到，本地索引）
+    /// Original nodes (split from HIRPool; local indices)
     nodes: Vec<IRNode>,
-    /// 原始控制边（NodeId 值全局）
+    /// Original control edges (NodeId values are global)
     control_edges: Vec<NodeId>,
-    /// 原始数据边（NodeId 值全局）
+    /// Original data edges (NodeId values are global)
     data_edges: Vec<NodeId>,
 
-    /// 该 Process 在全局命名空间的 NodeId 范围：[start_id, end_id)
+    /// This Process's NodeId range in the global namespace: [start_id, end_id)
     pub start_id: u32,
     pub end_id: u32,
 
-    /// 扩展节点基础 ID（优化 Pass 分配的新节点从此开始）
+    /// Base ID of extension nodes (new nodes allocated by optimization passes
+    /// start from here)
     ext_base: u32,
-    /// 运行时分配的新节点
+    /// Nodes allocated at runtime
     ext_nodes: Vec<IRNode>,
     ext_ctrl: Vec<NodeId>,
     ext_data: Vec<NodeId>,
 
-    /// 死节点集合（本地索引 → 是否 dead）
+    /// Dead-node set (local index → whether dead)
     dead_set: FxHashSet<u32>,
 }
 
 impl ProcessSubPool {
-    /// 将全局 NodeId 转为本池的本地索引。
-    /// 对于扩展节点，返回本地索引（基于 ext_base 偏移）。
-    /// 对于不属于本池的节点返回 None。
+    /// Converts a global NodeId to this pool's local index.
+    /// For extension nodes, returns a local index (offset from ext_base).
+    /// Returns None for nodes not belonging to this pool.
     #[inline]
     pub fn try_local(&self, id: NodeId) -> Option<u32> {
         if id.0 >= self.start_id && id.0 < self.end_id {
@@ -662,7 +676,7 @@ impl ProcessSubPool {
         }
     }
 
-    /// 检查本地索引是否已死
+    /// Checks whether a local index is dead
     #[inline]
     fn is_local_dead(&self, local: u32) -> bool {
         if local < self.nodes.len() as u32 {
@@ -675,7 +689,7 @@ impl ProcessSubPool {
     }
 
     // ========================================================================
-    // 读取方法（本池节点）
+    // Read methods (nodes of this pool)
     // ========================================================================
 
     #[inline]
@@ -761,10 +775,11 @@ impl ProcessSubPool {
     }
 
     // ========================================================================
-    // 变异方法
+    // Mutation methods
     // ========================================================================
 
-    /// 分配新节点（扩展区）。NodeId 全局唯一（基于 ext_base）。
+    /// Allocates a new node (extension region). NodeId is globally unique
+    /// (based on ext_base).
     pub fn alloc_node(
         &mut self,
         kind: IRKind,
@@ -794,7 +809,7 @@ impl ProcessSubPool {
         id
     }
 
-    /// 修改 data 边
+    /// Modifies a data edge
     pub fn set_data_in_at(&mut self, id: NodeId, idx: usize, target: NodeId) {
         let local = self.try_local(id).unwrap();
         if local < self.nodes.len() as u32 {
@@ -807,7 +822,7 @@ impl ProcessSubPool {
         }
     }
 
-    /// 修改 control 边
+    /// Modifies a control edge
     pub fn set_control_in_at(
         &mut self,
         id: NodeId,
@@ -881,11 +896,12 @@ impl ProcessSubPool {
 }
 
 // ============================================================================
-// 统一查询辅助：跨 PoolReader + ProcessSubPool 查找
+// Unified query helpers: lookups across PoolReader + ProcessSubPool
 // ============================================================================
 
-/// 查询共享池或某个 Process 子池的节点 kind。
-/// 先在 ProcessSubPool 中查找，未找到则回退到 PoolReader（共享池）。
+/// Queries a node's kind from the shared pool or a Process sub-pool.
+/// Looks in ProcessSubPool first; if not found, falls back to PoolReader
+/// (the shared pool).
 #[inline]
 pub fn resolve_kind<'a>(
     reader: &'a PoolReader,
@@ -901,7 +917,7 @@ pub fn resolve_kind<'a>(
     })
 }
 
-/// 查询数据边：先查 ProcessSubPool，再查 PoolReader。
+/// Queries data edges: checks ProcessSubPool first, then PoolReader.
 #[inline]
 pub fn resolve_data_in<'a>(
     reader: &'a PoolReader,
@@ -921,7 +937,7 @@ pub fn resolve_data_in<'a>(
     }
 }
 
-/// 查询控制边：先查 ProcessSubPool，再查 PoolReader。
+/// Queries control edges: checks ProcessSubPool first, then PoolReader.
 #[inline]
 pub fn resolve_control_in<'a>(
     reader: &'a PoolReader,
@@ -941,7 +957,7 @@ pub fn resolve_control_in<'a>(
     }
 }
 
-/// 检查节点是否 dead（先查 ProcessSubPool，再查 PoolReader）
+/// Checks whether a node is dead (checks ProcessSubPool first, then PoolReader)
 #[inline]
 pub fn resolve_is_dead(
     reader: &PoolReader,
@@ -952,13 +968,15 @@ pub fn resolve_is_dead(
 }
 
 // ============================================================================
-// OptPool — 优化 Pass 统一接口（PoolReader + ProcessSubPool）
+// OptPool — unified interface for optimization passes
+// (PoolReader + ProcessSubPool)
 // ============================================================================
 
-/// 优化 Pass 使用的统一池访问接口。
+/// A unified pool-access interface used by optimization passes.
 ///
-/// 封装了 `&PoolReader`（共享只读）和 `&mut ProcessSubPool`（本 Process 可变），
-/// 提供与原始 `HIRPool` 几乎一致的 API，使 Pass 代码无需大规模重写。
+/// Wraps `&PoolReader` (shared read-only) and `&mut ProcessSubPool` (this
+/// Process's mutable state) and exposes an API nearly identical to the
+/// original `HIRPool`, so pass code needs no large-scale rewrite.
 pub struct OptPool<'a> {
     pub reader: &'a PoolReader,
     pub proc: &'a mut ProcessSubPool,
@@ -1042,7 +1060,7 @@ impl<'a> OptPool<'a> {
         self.reader.iter_ids()
     }
 
-    // ——— 变异方法 ———
+    // ——— Mutation methods ———
 
     #[inline]
     pub fn alloc_node(
@@ -1098,7 +1116,7 @@ impl<'a> OptPool<'a> {
         self.proc.mark_dead(id)
     }
 
-    /// 获取本 Process 的根节点 ID（Process 节点本身）
+    /// Gets this Process's root node ID (the Process node itself)
     pub fn num_control_edges(&self) -> usize {
         self.reader.shared_ctrl.len()
     }
@@ -1109,11 +1127,11 @@ impl<'a> OptPool<'a> {
 }
 
 // ============================================================================
-// merge: 将拆分后的池合并回单一 HIRPool
+// merge: merges the split pools back into a single HIRPool
 // ============================================================================
 
 impl ProcessSubPool {
-    /// 消耗 self 并返回原始部件，用于合并。
+    /// Consumes self and returns the raw parts, for merging.
     pub fn into_raw_parts(
         self,
     ) -> (
@@ -1140,19 +1158,20 @@ impl ProcessSubPool {
 }
 
 impl HIRPool {
-    /// 将拆分后的子池重新合并为单一 `HIRPool`。
+    /// Merges the split sub-pools back into a single `HIRPool`.
     ///
-    /// 合并策略：节点按 NodeId 排序放入连续数组，边统一重新编号。
-    /// O(N+E) 复杂度，仅在管线末尾执行一次。
+    /// Strategy: nodes are sorted by NodeId into a contiguous array, and all
+    /// edges are renumbered uniformly. O(N+E) complexity, run only once at
+    /// the end of the pipeline.
     #[allow(clippy::type_complexity)]
     pub fn merge(reader: PoolReader, processes: Vec<ProcessSubPool>) -> Self {
         use rustc_hash::FxHashMap;
 
-        // 1. 收集所有节点：（旧 NodeId, node, control_edges, data_edges）
+        // 1. Collect all nodes: (old NodeId, node, control_edges, data_edges)
         let mut all: Vec<(NodeId, IRNode, Vec<NodeId>, Vec<NodeId>)> =
             Vec::new();
 
-        // 共享池中的活跃节点
+        // Live nodes in the shared pool
         for (i, node) in reader.shared_nodes.iter().enumerate() {
             let id = NodeId(i as u32);
             if id.0 < reader.shared_count && !node.is_dead {
@@ -1169,7 +1188,7 @@ impl HIRPool {
             }
         }
 
-        // Process 原始节点
+        // Process original nodes
         for proc in &processes {
             for (li, node) in proc.nodes.iter().enumerate() {
                 if node.is_dead {
@@ -1189,7 +1208,7 @@ impl HIRPool {
             }
         }
 
-        // Process 扩展节点
+        // Process extension nodes
         for proc in &processes {
             for (ei, node) in proc.ext_nodes.iter().enumerate() {
                 if node.is_dead {
@@ -1209,21 +1228,22 @@ impl HIRPool {
             }
         }
 
-        // 2. 按旧 NodeId 排序（保持插入顺序稳定）
+        // 2. Sort by old NodeId (keeps insertion order stable)
         all.sort_by_key(|(id, _, _, _)| id.0);
 
-        // 3. 构建重映射表
+        // 3. Build the remap table
         let mut remap: FxHashMap<NodeId, NodeId> = FxHashMap::default();
         for (new_idx, (old_id, _, _, _)) in all.iter().enumerate() {
             remap.insert(*old_id, NodeId(new_idx as u32));
         }
-        // 未在 all 中的节点（如死节点）映射到自身（不应被引用，兜底）
+        // Nodes absent from `all` (e.g. dead nodes) map to themselves
+        // (they should not be referenced; fallback)
         for i in 0..reader.shared_nodes.len() {
             let id = NodeId(i as u32);
             remap.entry(id).or_insert(id);
         }
 
-        // 4. 构建新池
+        // 4. Build the new pool
         let mut nodes = Vec::with_capacity(all.len());
         let mut control_edges = Vec::new();
         let mut data_edges = Vec::new();
@@ -1253,7 +1273,7 @@ impl HIRPool {
 }
 
 // ============================================================================
-// 测试
+// Tests
 // ============================================================================
 
 #[cfg(test)]

@@ -1,18 +1,21 @@
-//! SIMD 加速的批量四态运算
+//! SIMD-accelerated batch 4-state operations
 //!
-//! 支持 NEON (aarch64)、AVX2 (x86_64) 和通用回退。
-//! 所有操作都是针对 SoA 布局的批量处理：对 [values] 和 [xz_masks] 数组进行 SIMD 操作。
+//! Supports NEON (aarch64), AVX2 (x86_64), and generic fallback.
+//! All operations target SoA layout: SIMD over [values] and [xz_masks].
 //!
-//! # 尾部处理策略：重叠写回
+//! # Tail handling strategy: overlapping write-back
 //!
-//! 末尾不足一个 SIMD chunk 时，从 `n - chunk` 位置再做一次完整 SIMD 操作。
-//! 这会与主循环最后一次迭代重叠（部分元素被计算两次），但结果是幂等的：
-//! 同一输入 → 同一输出，多写一次不改变正确性。避免了 soft 回退的分支和调用开销。
+//! When the tail is smaller than one SIMD chunk, repeat the full SIMD
+//! operation from position `n - chunk`. This overlaps with the last
+//! iteration of the main loop (some elements are computed twice), but
+//! the result is idempotent: same input → same output; writing again
+//! does not affect correctness. Avoids branch and call overhead of a
+//! soft fallback.
 
 use super::SimdBackend;
 
 // ============================================================================
-// NEON 实现 (aarch64, 128-bit → 2×u64/迭代)
+// NEON implementation (aarch64, 128-bit → 2×u64/iteration)
 // ============================================================================
 
 #[cfg(target_arch = "aarch64")]
@@ -197,7 +200,7 @@ mod neon {
         }
     }
 
-    // ---- 算术：add/sub/mul/neg/lshift/rshift ----
+    // ---- Arithmetic: add/sub/mul/neg/lshift/rshift ----
 
     #[inline]
     pub unsafe fn add(
@@ -293,7 +296,7 @@ mod neon {
         b_v: &[u64],
         b_xz: &[u64],
     ) {
-        // NEON 不支持 vmulq_u64，标量回退
+        // NEON does not support vmulq_u64, scalar fallback
         for k in 0..n {
             if (a_xz[k] | b_xz[k]) != 0 {
                 dst_v[k] = 0;
@@ -504,7 +507,7 @@ mod neon {
 }
 
 // ============================================================================
-// AVX2 实现 (x86_64, 256-bit → 4×u64/迭代)
+// AVX2 implementation (x86_64, 256-bit → 4×u64/iteration)
 // ============================================================================
 
 #[cfg(target_arch = "x86_64")]
@@ -785,7 +788,7 @@ mod avx2 {
         }
     }
 
-    // ---- 算术：add/sub/mul/neg/lshift/rshift ----
+    // ---- Arithmetic: add/sub/mul/neg/lshift/rshift ----
 
     #[inline]
     pub unsafe fn add(
@@ -901,7 +904,7 @@ mod avx2 {
         b_v: &[u64],
         b_xz: &[u64],
     ) {
-        // AVX2 无原生 64×64→64 乘法，标量回退
+        // AVX2 has no native 64×64→64 multiply, scalar fallback
         for k in 0..n {
             if (a_xz[k] | b_xz[k]) != 0 {
                 dst_v[k] = 0;
@@ -939,7 +942,8 @@ mod avx2 {
                     _mm256_loadu_si256(b_v.as_ptr().add(i) as *const __m256i);
                 let xz_or = _mm256_or_si256(xa, xb);
                 let clean = _mm256_cmpeq_epi64(xz_or, zero);
-                // AVX2 sllv 自动取低 7 bit，但仍通过 blend 钳位到 63
+                // AVX2 sllv auto-masks to low 7 bits, but we still
+                // clamp to 63 via blend
                 let over63 = _mm256_cmpgt_epi64(vb, clamp);
                 let vb_clamped = _mm256_blendv_epi8(vb, clamp, over63);
                 let v_res = _mm256_sllv_epi64(va, vb_clamped);
@@ -1179,7 +1183,7 @@ mod avx2 {
 }
 
 // ============================================================================
-// Soft 回退（仅当用户显式指定 Soft 后端时使用）
+// Soft fallback (only when user explicitly selects the Soft backend)
 // ============================================================================
 
 mod soft {
@@ -1420,7 +1424,7 @@ mod soft {
 }
 
 // ============================================================================
-// 统一公共 API
+// Unified public API
 // ============================================================================
 
 macro_rules! dispatch {
@@ -1435,7 +1439,7 @@ macro_rules! dispatch {
     };
 }
 
-/// 批量 bit_and
+/// Batch bit_and
 pub fn batch_bit_and(
     backend: SimdBackend,
     n: usize,
@@ -1449,7 +1453,7 @@ pub fn batch_bit_and(
     dispatch!(backend, bit_and, n, dst_v, dst_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 bit_or
+/// Batch bit_or
 pub fn batch_bit_or(
     backend: SimdBackend,
     n: usize,
@@ -1463,7 +1467,7 @@ pub fn batch_bit_or(
     dispatch!(backend, bit_or, n, dst_v, dst_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 bit_xor
+/// Batch bit_xor
 pub fn batch_bit_xor(
     backend: SimdBackend,
     n: usize,
@@ -1477,7 +1481,7 @@ pub fn batch_bit_xor(
     dispatch!(backend, bit_xor, n, dst_v, dst_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 bit_not
+/// Batch bit_not
 pub fn batch_bit_not(
     backend: SimdBackend,
     n: usize,
@@ -1489,7 +1493,7 @@ pub fn batch_bit_not(
     dispatch!(backend, bit_not, n, dst_v, dst_xz, a_v, a_xz);
 }
 
-/// 批量 MUX
+/// Batch MUX
 pub fn batch_mux(
     backend: SimdBackend,
     n: usize,
@@ -1505,7 +1509,7 @@ pub fn batch_mux(
     dispatch!(backend, mux, n, dst_v, dst_xz, c_v, c_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 4态加法
+/// Batch 4-state addition
 pub fn batch_add(
     backend: SimdBackend,
     n: usize,
@@ -1519,7 +1523,7 @@ pub fn batch_add(
     dispatch!(backend, add, n, dst_v, dst_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 4态减法
+/// Batch 4-state subtraction
 pub fn batch_sub(
     backend: SimdBackend,
     n: usize,
@@ -1533,7 +1537,7 @@ pub fn batch_sub(
     dispatch!(backend, sub, n, dst_v, dst_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 4态乘法（标量回退）
+/// Batch 4-state multiplication (scalar fallback)
 pub fn batch_mul(
     backend: SimdBackend,
     n: usize,
@@ -1547,7 +1551,7 @@ pub fn batch_mul(
     dispatch!(backend, mul, n, dst_v, dst_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 4态左移
+/// Batch 4-state left shift
 pub fn batch_lshift(
     backend: SimdBackend,
     n: usize,
@@ -1561,7 +1565,7 @@ pub fn batch_lshift(
     dispatch!(backend, lshift, n, dst_v, dst_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 4态右移
+/// Batch 4-state right shift
 pub fn batch_rshift(
     backend: SimdBackend,
     n: usize,
@@ -1575,7 +1579,7 @@ pub fn batch_rshift(
     dispatch!(backend, rshift, n, dst_v, dst_xz, a_v, a_xz, b_v, b_xz);
 }
 
-/// 批量 4态取负
+/// Batch 4-state negation
 pub fn batch_neg(
     backend: SimdBackend,
     n: usize,

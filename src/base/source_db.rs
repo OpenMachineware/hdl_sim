@@ -14,8 +14,8 @@
 //! # Future: preprocessing
 //! Virtual files use the `<name>` path convention today. When real macro
 //! expansion / include remap lands, add a `remap: HashMap<FileId, FileId>`
-//! field here — preprocessing state stays封装 inside `SourceDb`,底层存储
-//! (the `files` Vec) is never mutated by remap.
+//! field here — preprocessing state is contained inside `SourceDb`;
+//! the backing storage (the `files` Vec) is never mutated by remap.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

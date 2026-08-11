@@ -1,8 +1,8 @@
-//! 函数与任务：function / task 声明与调用
+//! Functions and tasks: function / task declaration and invocation
 
 use hdlsim::driver::sema_check;
 
-// ==================== function 声明 ====================
+// ==================== function declarations ====================
 
 #[test]
 fn test_function_decl() {
@@ -50,7 +50,7 @@ fn test_function_int_return() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== task 声明 ====================
+// ==================== task declarations ====================
 
 #[test]
 fn test_task_decl() {
@@ -86,7 +86,7 @@ fn test_task_void_no_args() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== function / task 参数使用 ====================
+// ==================== function / task parameter usage ====================
 
 #[test]
 fn test_function_param_use() {
@@ -114,7 +114,7 @@ fn test_task_param_use() {
     assert!(out.ok(), "errors: {:?}", out.sema_errors());
 }
 
-// ==================== 负例 ====================
+// ==================== Negative tests ====================
 
 #[test]
 fn test_undeclared_in_function_body() {

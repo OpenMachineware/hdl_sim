@@ -1,4 +1,4 @@
-//! 死赋值消除
+//! Dead assignment elimination
 
 use super::{GraphPass, GraphPassContext, GraphPassResult};
 use crate::hir::node::{IRKind, NodeId};
@@ -18,7 +18,7 @@ impl GraphPass for DeadAssignElim {
         pool: &mut OptPool,
         _ctx: &GraphPassContext,
     ) -> GraphPassResult {
-        // 收集所有被读取的信号/变量
+        // Collect all read signals/variables
         let mut read_targets: FxHashSet<NodeId> = FxHashSet::default();
         let ids: Vec<NodeId> = pool.iter_ids().collect();
 
@@ -33,7 +33,7 @@ impl GraphPass for DeadAssignElim {
             }
         }
 
-        // 移除未读目标的 Assign 和 ContinuousAssign
+        // Remove Assign and ContinuousAssign whose target is unread
         let mut removed = 0;
         for &id in &ids {
             if pool.is_dead(id) {

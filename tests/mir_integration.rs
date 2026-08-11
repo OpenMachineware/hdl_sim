@@ -1,52 +1,52 @@
-//! MIR 集成测试 — 模块分发入口
+//! MIR integration tests — module dispatch entry point
 //!
-//! 测试 HIR → MIR 降级、MIR 优化、MIR 指令语义。
-//! 各测试模块位于 `tests/mir/` 目录下。
+//! Tests HIR → MIR lowering, MIR optimizations, and MIR instruction
+//! semantics. Each test module resides under `tests/mir/`.
 
 // ================================================================
-// 表达式测试
+// Expression tests
 // ================================================================
 #[cfg(test)]
 #[path = "mir/expr_test.rs"]
 mod mir_expr_test;
 
 // ================================================================
-// 语句测试
+// Statement tests
 // ================================================================
 #[cfg(test)]
 #[path = "mir/stmt_test.rs"]
 mod mir_stmt_test;
 
 // ================================================================
-// 模块/函数测试
+// Module/function tests
 // ================================================================
 #[cfg(test)]
 #[path = "mir/module_test.rs"]
 mod mir_module_test;
 
 // ================================================================
-// 优化测试
+// Optimization tests
 // ================================================================
 #[cfg(test)]
 #[path = "mir/opt_test.rs"]
 mod mir_opt_test;
 
 // ================================================================
-// 4态值测试
+// Four-state value tests
 // ================================================================
 #[cfg(test)]
 #[path = "mir/fourstate_test.rs"]
 mod mir_fourstate_test;
 
 // ================================================================
-// 指令结构测试
+// Instruction structure tests
 // ================================================================
 #[cfg(test)]
 #[path = "mir/inst_test.rs"]
 mod mir_inst_test;
 
 // ================================================================
-// 辅助模块（仅供各 mir 测试模块内部使用）
+// Helper module (internal use by mir test modules only)
 // ================================================================
 #[cfg(test)]
 #[path = "mir/helper.rs"]

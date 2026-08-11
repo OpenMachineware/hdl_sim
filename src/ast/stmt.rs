@@ -1,14 +1,14 @@
-//! SystemVerilog 语句 AST
+//! SystemVerilog statement AST
 
 use crate::ast::decl::{AstDecl, AstGenItem};
 use crate::ast::expr::{AstEvent, AstExpr};
 use crate::base::{Span, SymbolId, SyntaxId};
 
-/// 语句节点（带生命周期，在 Arena 中分配）
+/// Statement node (with a lifetime, allocated in the Arena)
 #[derive(Debug, Clone)]
 pub enum AstStmt<'a> {
     // ========================================================================
-    // 过程块
+    // Procedural blocks
     // ========================================================================
     Begin {
         syntax_id: SyntaxId,
@@ -78,7 +78,7 @@ pub enum AstStmt<'a> {
     },
 
     // ========================================================================
-    // 控制流
+    // Control flow
     // ========================================================================
     If {
         syntax_id: SyntaxId,
@@ -133,7 +133,7 @@ pub enum AstStmt<'a> {
     },
 
     // ========================================================================
-    // 跳转
+    // Jumps
     // ========================================================================
     Break {
         syntax_id: SyntaxId,
@@ -159,7 +159,7 @@ pub enum AstStmt<'a> {
     },
 
     // ========================================================================
-    // 赋值
+    // Assignments
     // ========================================================================
     Assign {
         syntax_id: SyntaxId,
@@ -204,7 +204,7 @@ pub enum AstStmt<'a> {
     },
 
     // ========================================================================
-    // 过程控制
+    // Procedural control
     // ========================================================================
     EventControl {
         syntax_id: SyntaxId,
@@ -229,7 +229,7 @@ pub enum AstStmt<'a> {
     },
 
     // ========================================================================
-    // 声明语句
+    // Declaration statements
     // ========================================================================
     Decl {
         syntax_id: SyntaxId,
@@ -238,7 +238,7 @@ pub enum AstStmt<'a> {
     },
 
     // ========================================================================
-    // 表达式语句
+    // Expression statements
     // ========================================================================
     ExprStmt {
         syntax_id: SyntaxId,
@@ -247,7 +247,7 @@ pub enum AstStmt<'a> {
     },
 
     // ========================================================================
-    // 空语句
+    // Empty statements
     // ========================================================================
     Empty {
         syntax_id: SyntaxId,
@@ -300,7 +300,7 @@ impl<'a> AstStmt<'a> {
 }
 
 // ============================================================================
-// 辅助结构体
+// Helper structures
 // ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -337,7 +337,7 @@ pub enum AssignOp {
 #[derive(Debug, Clone)]
 pub struct AstGenCaseItem<'a> {
     pub syntax_id: SyntaxId,
-    // 空切片 = default 分支
+    // empty slice = default branch
     pub patterns: &'a [&'a AstExpr<'a>],
     pub items: &'a [AstGenItem<'a>],
     pub span: Span,

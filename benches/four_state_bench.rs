@@ -5,7 +5,7 @@ use hdlsim::jit::signal_store::SignalStore;
 use hdlsim::jit::simd;
 
 // ============================================================================
-// 标量 FourStateValue 运算
+// Scalar FourStateValue operations
 // ============================================================================
 
 fn bench_scalar_add(c: &mut Criterion) {
@@ -137,7 +137,7 @@ fn bench_scalar_bit_and_with_z(c: &mut Criterion) {
 }
 
 // ============================================================================
-// 批量 SIMD 运算
+// Batch SIMD operations
 // ============================================================================
 
 const BATCH_N: usize = 4096;
@@ -321,7 +321,7 @@ fn bench_batch_neg(c: &mut Criterion) {
 }
 
 // ============================================================================
-// SignalStore 读写
+// SignalStore read/write
 // ============================================================================
 
 fn bench_signal_store_write(c: &mut Criterion) {
@@ -365,7 +365,7 @@ fn bench_signal_store_read(c: &mut Criterion) {
 }
 
 // ============================================================================
-// 完整流水线
+// Full pipeline
 // ============================================================================
 
 fn bench_mir_pipeline_simple(c: &mut Criterion) {

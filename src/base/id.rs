@@ -1,17 +1,19 @@
-//! 全局唯一ID类型，所有IR/语义层的ID均基于此定义
-//! ID仅在所属Arena的生命周期内有效，Arena释放后ID自动失效，无悬垂风险
+//! Globally-unique ID type; all IR/semantic-layer IDs are based on this.
+//! IDs are valid only within the owning Arena's lifetime;
+//! they auto-invalidate on Arena drop with no dangling risk.
 use std::fmt;
 use std::hash::Hash;
-/// 全局唯一节点ID，用于标识AST/HIR/MIR等IR层的节点
-/// - 本质是无符号整数，零运行时开销，等价于C的指针地址
-/// - 无生命周期参数，生命周期由所属Arena管控，ID本身不持有任何引用
-/// - 各IR层（AST/HIR/MIR）有独立的ID空间，互不干扰
+/// Globally-unique node ID for identifying nodes in AST/HIR/MIR IR layers.
+/// - An unsigned integer, zero runtime overhead, equivalent to a C pointer.
+/// - No lifetime parameter; lifetime is managed by the owning Arena.
+///   The ID itself holds no references.
+/// - Each IR layer (AST/HIR/MIR) has an independent ID space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct SyntaxId(pub u32);
 impl SyntaxId {
-    /// 无效ID常量，用于初始化或占位
+    /// Invalid ID constant, used for initialization or placeholder.
     pub const INVALID: SyntaxId = SyntaxId(u32::MAX);
-    /// 分配下一个ID，仅由Parser/Arena在创建节点时调用
+    /// Allocate the next ID; only called by Parser/Arena during node creation.
     #[inline]
     pub fn next(current: &mut u32) -> Self {
         let id = *current;

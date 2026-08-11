@@ -1,6 +1,6 @@
-//! 诊断显示模块
+//! Diagnostic display module
 //!
-//! 统一所有阶段的错误输出
+//! Unified error output for all phases
 
 pub mod emitter;
 
