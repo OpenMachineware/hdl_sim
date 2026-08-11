@@ -170,6 +170,9 @@ When you open a pull request, a CLA check will run automatically.
 Confirm your agreement (for example, by commenting "+1" or "I agree"
 on the pull request) to pass the check.
 
+The CLA check is required: pull requests cannot be merged until the
+check passes.
+
 ### Code Style
 
 - **All code and comments must be written in English.** Documentation
