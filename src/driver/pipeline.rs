@@ -29,12 +29,14 @@ use crate::base::global::GlobalContext;
 use crate::base::{DroplessArena, StringPool, SymbolId, SymbolPool, TypePool};
 use crate::display::DiagnosticEmitter;
 use crate::driver::context::{CompileConfig, CompileCtx, OptLevel};
-use crate::hir::{HIRBuilder, HIRPool, NodeId, OptPool};
+use crate::hir::{
+    HIRBuilder, HIRPool, NodeId, OptPool, PoolReader, ProcessSubPool,
+};
 use crate::lex::LexToken;
 use crate::mir::builder::MIRBuilder;
-use crate::mir::inst::{BlockId, MIRModule};
+use crate::mir::inst::{BlockId, MIRFunction, MIRModule};
 use crate::mir::pool::MIRPool;
-use crate::mir::scanner::MIRScanner;
+use crate::mir::scanner::{CFGInfo, MIRScanner};
 use crate::mir::ssa::SSABuilder;
 use crate::parser::Parser;
 use crate::parser::error::ParserErrorCollector;
@@ -201,6 +203,52 @@ pub fn run_cfg_ssa_passes(pool: HIRPool, _config: &CompileConfig) -> HIRPool {
     HIRPool::merge(reader, processes)
 }
 
+/// Build MIR functions from all processes in parallel.
+///
+/// Each process is lowered independently (SSA construction + CFG→MIR
+/// lowering), so processes are processed on separate threads. The
+/// returned functions are ordered to match the original process order
+/// so that `MIRModule::add_function` keeps stable indices.
+pub fn build_mir_functions(
+    reader: &PoolReader,
+    processes: &mut [ProcessSubPool],
+    cfg_infos: &[CFGInfo],
+) -> Vec<MIRFunction> {
+    let mut funcs: Vec<(usize, MIRFunction)> = processes
+        .par_iter_mut()
+        .enumerate()
+        .filter_map(|(pi, proc)| {
+            let ci = cfg_infos
+                .iter()
+                .position(|c| c.process_node == proc.process_node_id)?;
+            let cfg_info = &cfg_infos[ci];
+            let mut opt_pool = OptPool::new(reader, proc);
+            let preds_map = cfg_info.preds_map();
+            let get_nodes = |bid: BlockId| -> Option<Vec<NodeId>> {
+                cfg_info.get_block(bid).map(|b| b.all_node_ids())
+            };
+            let mut ssa_builder = SSABuilder::new(
+                &mut opt_pool,
+                get_nodes,
+                cfg_info.block_count(),
+                preds_map,
+            );
+            let ssa_info = ssa_builder.build_ssa();
+            let mut builder = MIRBuilder::new();
+            let proc_name = SymbolId(cfg_info.process_node.0 as u32);
+            let func = builder.build_from_cfg(
+                &opt_pool,
+                cfg_info,
+                Some(&ssa_info),
+                proc_name,
+            );
+            Some((pi, func))
+        })
+        .collect();
+    funcs.sort_by_key(|(pi, _)| *pi);
+    funcs.into_iter().map(|(_, f)| f).collect()
+}
+
 /// Full compilation: source -> MIRPool
 pub fn compile_to_mir(ctx: CompileCtx) -> Result<MIRPool, String> {
     let result = run(ctx)?;
@@ -217,38 +265,7 @@ pub fn compile_to_mir(ctx: CompileCtx) -> Result<MIRPool, String> {
     }
 
     let (reader, mut processes) = pool.split();
-
-    for proc in processes.iter_mut() {
-        let ci = match cfg_infos
-            .iter()
-            .position(|c| c.process_node == proc.process_node_id)
-        {
-            Some(c) => c,
-            None => continue,
-        };
-        let cfg_info = &cfg_infos[ci];
-        let mut opt_pool = OptPool::new(&reader, proc);
-
-        let preds_map = cfg_info.preds_map();
-        let get_nodes = |bid: BlockId| -> Option<Vec<NodeId>> {
-            cfg_info.get_block(bid).map(|b| b.all_node_ids())
-        };
-        let mut ssa_builder = SSABuilder::new(
-            &mut opt_pool,
-            get_nodes,
-            cfg_info.block_count(),
-            preds_map,
-        );
-        let ssa_info = ssa_builder.build_ssa();
-
-        let mut builder = MIRBuilder::new();
-        let proc_name = SymbolId(cfg_info.process_node.0);
-        let func = builder.build_from_cfg(
-            &opt_pool,
-            cfg_info,
-            Some(&ssa_info),
-            proc_name,
-        );
+    for func in build_mir_functions(&reader, &mut processes, &cfg_infos) {
         module.add_function(func);
     }
 

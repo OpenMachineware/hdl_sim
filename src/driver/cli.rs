@@ -132,38 +132,12 @@ fn run_simulate(app: &AppConfig) -> i32 {
 
                     let (reader, mut processes) = result.hir_pool.split();
                     let mut module = mir::MIRModule::new();
-
-                    for proc in processes.iter_mut() {
-                        let ci = cfg_infos.iter().position(|c| {
-                            c.process_node == proc.process_node_id
-                        });
-                        if let Some(idx) = ci {
-                            let cfg = &cfg_infos[idx];
-                            let mut opt_pool =
-                                crate::hir::OptPool::new(&reader, proc);
-                            let get_nodes = |bid: mir::BlockId| {
-                                cfg.get_block(bid).map(|b| b.all_node_ids())
-                            };
-                            let preds_map = cfg.preds_map();
-                            let mut ssa_builder = mir::ssa::SSABuilder::new(
-                                &mut opt_pool,
-                                get_nodes,
-                                cfg.block_count(),
-                                preds_map,
-                            );
-                            let ssa_info = ssa_builder.build_ssa();
-                            let mut builder = mir::MIRBuilder::new();
-                            let proc_name = crate::base::SymbolId(
-                                cfg.process_node.0 as u32,
-                            );
-                            let func = builder.build_from_cfg(
-                                &opt_pool,
-                                cfg,
-                                Some(&ssa_info),
-                                proc_name,
-                            );
-                            module.add_function(func);
-                        }
+                    for func in crate::driver::pipeline::build_mir_functions(
+                        &reader,
+                        &mut processes,
+                        &cfg_infos,
+                    ) {
+                        module.add_function(func);
                     }
                     Some((file.as_str(), module))
                 }
@@ -180,6 +154,7 @@ fn run_simulate(app: &AppConfig) -> i32 {
     let _sim_span = timer::span("simulation");
     modules.par_iter().for_each(|(file, module)| {
         let mut interp = crate::jit::Interpreter::new(module);
+        interp.simd_backend = app.simd_backend;
         if let Some(max_time) = app.max_time {
             interp.set_max_time(max_time);
         }
@@ -227,38 +202,12 @@ fn run_cpp(app: &AppConfig) -> i32 {
 
                     let (reader, mut processes) = result.hir_pool.split();
                     let mut module = mir::MIRModule::new();
-
-                    for proc in processes.iter_mut() {
-                        let ci = cfg_infos.iter().position(|c| {
-                            c.process_node == proc.process_node_id
-                        });
-                        if let Some(idx) = ci {
-                            let cfg = &cfg_infos[idx];
-                            let mut opt_pool =
-                                crate::hir::OptPool::new(&reader, proc);
-                            let get_nodes = |bid: mir::BlockId| {
-                                cfg.get_block(bid).map(|b| b.all_node_ids())
-                            };
-                            let preds_map = cfg.preds_map();
-                            let mut ssa_builder = mir::ssa::SSABuilder::new(
-                                &mut opt_pool,
-                                get_nodes,
-                                cfg.block_count(),
-                                preds_map,
-                            );
-                            let ssa_info = ssa_builder.build_ssa();
-                            let mut builder = mir::MIRBuilder::new();
-                            let proc_name = crate::base::SymbolId(
-                                cfg.process_node.0 as u32,
-                            );
-                            let func = builder.build_from_cfg(
-                                &opt_pool,
-                                cfg,
-                                Some(&ssa_info),
-                                proc_name,
-                            );
-                            module.add_function(func);
-                        }
+                    for func in crate::driver::pipeline::build_mir_functions(
+                        &reader,
+                        &mut processes,
+                        &cfg_infos,
+                    ) {
+                        module.add_function(func);
                     }
                     Some((file.as_str(), Ok(module)))
                 }
@@ -348,38 +297,12 @@ fn run_netlist(app: &AppConfig, format: crate::lir::NetlistFormat) -> i32 {
 
                     let (reader, mut processes) = result.hir_pool.split();
                     let mut module = mir::MIRModule::new();
-
-                    for proc in processes.iter_mut() {
-                        let ci = cfg_infos.iter().position(|c| {
-                            c.process_node == proc.process_node_id
-                        });
-                        if let Some(idx) = ci {
-                            let cfg = &cfg_infos[idx];
-                            let mut opt_pool =
-                                crate::hir::OptPool::new(&reader, proc);
-                            let get_nodes = |bid: mir::BlockId| {
-                                cfg.get_block(bid).map(|b| b.all_node_ids())
-                            };
-                            let preds_map = cfg.preds_map();
-                            let mut ssa_builder = mir::ssa::SSABuilder::new(
-                                &mut opt_pool,
-                                get_nodes,
-                                cfg.block_count(),
-                                preds_map,
-                            );
-                            let ssa_info = ssa_builder.build_ssa();
-                            let mut builder = mir::MIRBuilder::new();
-                            let proc_name = crate::base::SymbolId(
-                                cfg.process_node.0 as u32,
-                            );
-                            let func = builder.build_from_cfg(
-                                &opt_pool,
-                                cfg,
-                                Some(&ssa_info),
-                                proc_name,
-                            );
-                            module.add_function(func);
-                        }
+                    for func in crate::driver::pipeline::build_mir_functions(
+                        &reader,
+                        &mut processes,
+                        &cfg_infos,
+                    ) {
+                        module.add_function(func);
                     }
                     Some((file.as_str(), Ok(module)))
                 }

@@ -11,14 +11,11 @@
 //! Supports NEON (aarch64), AVX2 (x86_64), and generic fallback.
 //! All operations target SoA layout: SIMD over [values] and [xz_masks].
 //!
-//! # Tail handling strategy: overlapping write-back
+//! # Tail handling strategy: SIMD main loop + scalar tail
 //!
-//! When the tail is smaller than one SIMD chunk, repeat the full SIMD
-//! operation from position `n - chunk`. This overlaps with the last
-//! iteration of the main loop (some elements are computed twice), but
-//! the result is idempotent: same input → same output; writing again
-//! does not affect correctness. Avoids branch and call overhead of a
-//! soft fallback.
+//! The SIMD loop processes full chunks; any remaining elements (at
+//! most CHUNK-1) are handled by a scalar loop. This is correct for
+//! every `n`, including `n < CHUNK` where the SIMD loop never runs.
 
 use super::SimdBackend;
 
@@ -60,21 +57,12 @@ mod neon {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let xa = vld1q_u64(a_xz.as_ptr().add(tail));
-                let xb = vld1q_u64(b_xz.as_ptr().add(tail));
-                let va = vld1q_u64(a_v.as_ptr().add(tail));
-                let vb = vld1q_u64(b_v.as_ptr().add(tail));
-
-                let xa_or_xb = vorrq_u64(xa, xb);
-                let both_known = veorq_u64(xa_or_xb, all_ones);
-                let v_result = vandq_u64(vandq_u64(va, vb), both_known);
-
-                vst1q_u64(dst_v.as_mut_ptr().add(tail), v_result);
-                vst1q_u64(dst_xz.as_mut_ptr().add(tail), xa_or_xb);
-            }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let both_known = !(a_xz[i] | b_xz[i]);
+            dst_v[i] = both_known & (a_v[i] & b_v[i]);
+            dst_xz[i] = !both_known;
+            i += 1;
         }
     }
 
@@ -106,21 +94,12 @@ mod neon {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let xa = vld1q_u64(a_xz.as_ptr().add(tail));
-                let xb = vld1q_u64(b_xz.as_ptr().add(tail));
-                let va = vld1q_u64(a_v.as_ptr().add(tail));
-                let vb = vld1q_u64(b_v.as_ptr().add(tail));
-
-                let xa_or_xb = vorrq_u64(xa, xb);
-                let both_known = veorq_u64(xa_or_xb, all_ones);
-                let v_result = vandq_u64(vorrq_u64(va, vb), both_known);
-
-                vst1q_u64(dst_v.as_mut_ptr().add(tail), v_result);
-                vst1q_u64(dst_xz.as_mut_ptr().add(tail), xa_or_xb);
-            }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let both_known = !(a_xz[i] | b_xz[i]);
+            dst_v[i] = both_known & (a_v[i] | b_v[i]);
+            dst_xz[i] = !both_known;
+            i += 1;
         }
     }
 
@@ -152,21 +131,55 @@ mod neon {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let both_known = !(a_xz[i] | b_xz[i]);
+            dst_v[i] = both_known & (a_v[i] ^ b_v[i]);
+            dst_xz[i] = !both_known;
+            i += 1;
+        }
+    }
+
+    #[inline]
+    pub unsafe fn merge_conflict(
+        n: usize,
+        dst_v: &mut [u64],
+        dst_xz: &mut [u64],
+        a_v: &[u64],
+        a_xz: &[u64],
+    ) {
+        let zero = unsafe { vdupq_n_u64(0) };
+        let all_ones = unsafe { vdupq_n_u64(u64::MAX) };
+        let mut i = 0usize;
+        while i + CHUNK <= n {
             unsafe {
-                let xa = vld1q_u64(a_xz.as_ptr().add(tail));
-                let xb = vld1q_u64(b_xz.as_ptr().add(tail));
-                let va = vld1q_u64(a_v.as_ptr().add(tail));
-                let vb = vld1q_u64(b_v.as_ptr().add(tail));
+                let dv = vld1q_u64(dst_v.as_ptr().add(i));
+                let dx = vld1q_u64(dst_xz.as_ptr().add(i));
+                let av = vld1q_u64(a_v.as_ptr().add(i));
+                let ax = vld1q_u64(a_xz.as_ptr().add(i));
 
-                let xa_or_xb = vorrq_u64(xa, xb);
-                let both_known = veorq_u64(xa_or_xb, all_ones);
-                let v_result = vandq_u64(veorq_u64(va, vb), both_known);
+                let diff_v = veorq_u64(dv, av);
+                let diff_x = veorq_u64(dx, ax);
+                let diff = vorrq_u64(diff_v, diff_x);
+                // lane is all-ones when the element is unchanged
+                let eq_zero = vceqzq_u64(diff);
 
-                vst1q_u64(dst_v.as_mut_ptr().add(tail), v_result);
-                vst1q_u64(dst_xz.as_mut_ptr().add(tail), xa_or_xb);
+                let v_result = vbslq_u64(eq_zero, dv, zero);
+                let xz_result = vbslq_u64(eq_zero, dx, all_ones);
+
+                vst1q_u64(dst_v.as_mut_ptr().add(i), v_result);
+                vst1q_u64(dst_xz.as_mut_ptr().add(i), xz_result);
             }
+            i += CHUNK;
+        }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let diff = (dst_v[i] ^ a_v[i]) | (dst_xz[i] ^ a_xz[i]);
+            if diff != 0 {
+                dst_v[i] = 0;
+                dst_xz[i] = u64::MAX;
+            }
+            i += 1;
         }
     }
 
@@ -193,18 +206,12 @@ mod neon {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let xz = vld1q_u64(a_xz.as_ptr().add(tail));
-                let v = vld1q_u64(a_v.as_ptr().add(tail));
-
-                let known = veorq_u64(xz, all_ones);
-                let v_result = veorq_u64(v, known);
-
-                vst1q_u64(dst_v.as_mut_ptr().add(tail), v_result);
-                vst1q_u64(dst_xz.as_mut_ptr().add(tail), xz);
-            }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let known = !a_xz[i];
+            dst_v[i] = a_v[i] ^ known;
+            dst_xz[i] = a_xz[i];
+            i += 1;
         }
     }
 
@@ -485,31 +492,14 @@ mod neon {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let cv = vld1q_u64(c_v.as_ptr().add(tail));
-                let cx = vld1q_u64(c_xz.as_ptr().add(tail));
-                let av = vld1q_u64(a_v.as_ptr().add(tail));
-                let ax = vld1q_u64(a_xz.as_ptr().add(tail));
-                let bv = vld1q_u64(b_v.as_ptr().add(tail));
-                let bx = vld1q_u64(b_xz.as_ptr().add(tail));
-
-                let c_known = veorq_u64(cx, all_ones);
-                let c_ones = vandq_u64(cv, c_known);
-                let c_zeros = veorq_u64(c_known, c_ones);
-
-                let v_result =
-                    vorrq_u64(vandq_u64(c_ones, av), vandq_u64(c_zeros, bv));
-
-                let xz_result = vorrq_u64(
-                    cx,
-                    vorrq_u64(vandq_u64(c_ones, ax), vandq_u64(c_zeros, bx)),
-                );
-
-                vst1q_u64(dst_v.as_mut_ptr().add(tail), v_result);
-                vst1q_u64(dst_xz.as_mut_ptr().add(tail), xz_result);
-            }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let c_known = !c_xz[i];
+            let c_ones = c_v[i] & c_known;
+            let c_zeros = c_known ^ c_ones;
+            dst_v[i] = (c_ones & a_v[i]) | (c_zeros & b_v[i]);
+            dst_xz[i] = c_xz[i] | (c_ones & a_xz[i]) | (c_zeros & b_xz[i]);
+            i += 1;
         }
     }
 }
@@ -563,36 +553,12 @@ mod avx2 {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let xa = _mm256_loadu_si256(
-                    a_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let xb = _mm256_loadu_si256(
-                    b_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let va = _mm256_loadu_si256(
-                    a_v.as_ptr().add(tail) as *const __m256i
-                );
-                let vb = _mm256_loadu_si256(
-                    b_v.as_ptr().add(tail) as *const __m256i
-                );
-
-                let xa_or_xb = _mm256_or_si256(xa, xb);
-                let both_known = _mm256_xor_si256(xa_or_xb, all_ones);
-                let v_result =
-                    _mm256_and_si256(_mm256_and_si256(va, vb), both_known);
-
-                _mm256_storeu_si256(
-                    dst_v.as_mut_ptr().add(tail) as *mut __m256i,
-                    v_result,
-                );
-                _mm256_storeu_si256(
-                    dst_xz.as_mut_ptr().add(tail) as *mut __m256i,
-                    xa_or_xb,
-                );
-            }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let both_known = !(a_xz[i] | b_xz[i]);
+            dst_v[i] = both_known & (a_v[i] & b_v[i]);
+            dst_xz[i] = !both_known;
+            i += 1;
         }
     }
 
@@ -635,36 +601,12 @@ mod avx2 {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let xa = _mm256_loadu_si256(
-                    a_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let xb = _mm256_loadu_si256(
-                    b_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let va = _mm256_loadu_si256(
-                    a_v.as_ptr().add(tail) as *const __m256i
-                );
-                let vb = _mm256_loadu_si256(
-                    b_v.as_ptr().add(tail) as *const __m256i
-                );
-
-                let xa_or_xb = _mm256_or_si256(xa, xb);
-                let both_known = _mm256_xor_si256(xa_or_xb, all_ones);
-                let v_result =
-                    _mm256_and_si256(_mm256_or_si256(va, vb), both_known);
-
-                _mm256_storeu_si256(
-                    dst_v.as_mut_ptr().add(tail) as *mut __m256i,
-                    v_result,
-                );
-                _mm256_storeu_si256(
-                    dst_xz.as_mut_ptr().add(tail) as *mut __m256i,
-                    xa_or_xb,
-                );
-            }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let both_known = !(a_xz[i] | b_xz[i]);
+            dst_v[i] = both_known & (a_v[i] | b_v[i]);
+            dst_xz[i] = !both_known;
+            i += 1;
         }
     }
 
@@ -707,36 +649,66 @@ mod avx2 {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let xa = _mm256_loadu_si256(
-                    a_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let xb = _mm256_loadu_si256(
-                    b_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let va = _mm256_loadu_si256(
-                    a_v.as_ptr().add(tail) as *const __m256i
-                );
-                let vb = _mm256_loadu_si256(
-                    b_v.as_ptr().add(tail) as *const __m256i
-                );
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let both_known = !(a_xz[i] | b_xz[i]);
+            dst_v[i] = both_known & (a_v[i] ^ b_v[i]);
+            dst_xz[i] = !both_known;
+            i += 1;
+        }
+    }
 
-                let xa_or_xb = _mm256_or_si256(xa, xb);
-                let both_known = _mm256_xor_si256(xa_or_xb, all_ones);
-                let v_result =
-                    _mm256_and_si256(_mm256_xor_si256(va, vb), both_known);
+    #[inline]
+    pub unsafe fn merge_conflict(
+        n: usize,
+        dst_v: &mut [u64],
+        dst_xz: &mut [u64],
+        a_v: &[u64],
+        a_xz: &[u64],
+    ) {
+        let zero = unsafe { _mm256_setzero_si256() };
+        let all_ones = unsafe { _mm256_set1_epi64x(-1) };
+        let mut i = 0usize;
+        while i + CHUNK <= n {
+            unsafe {
+                let dv =
+                    _mm256_loadu_si256(dst_v.as_ptr().add(i) as *const __m256i);
+                let dx = _mm256_loadu_si256(
+                    dst_xz.as_ptr().add(i) as *const __m256i
+                );
+                let av =
+                    _mm256_loadu_si256(a_v.as_ptr().add(i) as *const __m256i);
+                let ax =
+                    _mm256_loadu_si256(a_xz.as_ptr().add(i) as *const __m256i);
+
+                let diff_v = _mm256_xor_si256(dv, av);
+                let diff_x = _mm256_xor_si256(dx, ax);
+                let diff = _mm256_or_si256(diff_v, diff_x);
+                // lane is all-ones when the element is unchanged
+                let eq_zero = _mm256_cmpeq_epi64(diff, zero);
+
+                let v_result = _mm256_blendv_epi8(zero, dv, eq_zero);
+                let xz_result = _mm256_blendv_epi8(all_ones, dx, eq_zero);
 
                 _mm256_storeu_si256(
-                    dst_v.as_mut_ptr().add(tail) as *mut __m256i,
+                    dst_v.as_mut_ptr().add(i) as *mut __m256i,
                     v_result,
                 );
                 _mm256_storeu_si256(
-                    dst_xz.as_mut_ptr().add(tail) as *mut __m256i,
-                    xa_or_xb,
+                    dst_xz.as_mut_ptr().add(i) as *mut __m256i,
+                    xz_result,
                 );
             }
+            i += CHUNK;
+        }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let diff = (dst_v[i] ^ a_v[i]) | (dst_xz[i] ^ a_xz[i]);
+            if diff != 0 {
+                dst_v[i] = 0;
+                dst_xz[i] = u64::MAX;
+            }
+            i += 1;
         }
     }
 
@@ -771,28 +743,12 @@ mod avx2 {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let xz = _mm256_loadu_si256(
-                    a_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let v = _mm256_loadu_si256(
-                    a_v.as_ptr().add(tail) as *const __m256i
-                );
-
-                let known = _mm256_xor_si256(xz, all_ones);
-                let v_result = _mm256_xor_si256(v, known);
-
-                _mm256_storeu_si256(
-                    dst_v.as_mut_ptr().add(tail) as *mut __m256i,
-                    v_result,
-                );
-                _mm256_storeu_si256(
-                    dst_xz.as_mut_ptr().add(tail) as *mut __m256i,
-                    xz,
-                );
-            }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let known = !a_xz[i];
+            dst_v[i] = a_v[i] ^ known;
+            dst_xz[i] = a_xz[i];
+            i += 1;
         }
     }
 
@@ -1138,54 +1094,14 @@ mod avx2 {
             }
             i += CHUNK;
         }
-        if i < n {
-            let tail = n - CHUNK;
-            unsafe {
-                let cv = _mm256_loadu_si256(
-                    c_v.as_ptr().add(tail) as *const __m256i
-                );
-                let cx = _mm256_loadu_si256(
-                    c_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let av = _mm256_loadu_si256(
-                    a_v.as_ptr().add(tail) as *const __m256i
-                );
-                let ax = _mm256_loadu_si256(
-                    a_xz.as_ptr().add(tail) as *const __m256i
-                );
-                let bv = _mm256_loadu_si256(
-                    b_v.as_ptr().add(tail) as *const __m256i
-                );
-                let bx = _mm256_loadu_si256(
-                    b_xz.as_ptr().add(tail) as *const __m256i
-                );
-
-                let c_known = _mm256_xor_si256(cx, all_ones);
-                let c_ones = _mm256_and_si256(cv, c_known);
-                let c_zeros = _mm256_xor_si256(c_known, c_ones);
-
-                let v_result = _mm256_or_si256(
-                    _mm256_and_si256(c_ones, av),
-                    _mm256_and_si256(c_zeros, bv),
-                );
-
-                let xz_result = _mm256_or_si256(
-                    cx,
-                    _mm256_or_si256(
-                        _mm256_and_si256(c_ones, ax),
-                        _mm256_and_si256(c_zeros, bx),
-                    ),
-                );
-
-                _mm256_storeu_si256(
-                    dst_v.as_mut_ptr().add(tail) as *mut __m256i,
-                    v_result,
-                );
-                _mm256_storeu_si256(
-                    dst_xz.as_mut_ptr().add(tail) as *mut __m256i,
-                    xz_result,
-                );
-            }
+        // scalar tail for any remaining elements (< CHUNK)
+        while i < n {
+            let c_known = !c_xz[i];
+            let c_ones = c_v[i] & c_known;
+            let c_zeros = c_known ^ c_ones;
+            dst_v[i] = (c_ones & a_v[i]) | (c_zeros & b_v[i]);
+            dst_xz[i] = c_xz[i] | (c_ones & a_xz[i]) | (c_zeros & b_xz[i]);
+            i += 1;
         }
     }
 }
@@ -1290,6 +1206,22 @@ mod soft {
             let (v, x) = fs_bit_not(a_v[i], a_xz[i]);
             dst_v[i] = v;
             dst_xz[i] = x;
+        }
+    }
+
+    pub fn merge_conflict(
+        n: usize,
+        dst_v: &mut [u64],
+        dst_xz: &mut [u64],
+        a_v: &[u64],
+        a_xz: &[u64],
+    ) {
+        for i in 0..n {
+            let diff = (dst_v[i] ^ a_v[i]) | (dst_xz[i] ^ a_xz[i]);
+            if diff != 0 {
+                dst_v[i] = 0;
+                dst_xz[i] = u64::MAX;
+            }
         }
     }
 
@@ -1501,6 +1433,20 @@ pub fn batch_bit_not(
     dispatch!(backend, bit_not, n, dst_v, dst_xz, a_v, a_xz);
 }
 
+/// Batch conflict-merge: any element whose value or xz bits differ from
+/// the snapshot becomes X (value 0, all xz bits set). Used to detect
+/// multiple-driver conflicts during simulation convergence.
+pub fn batch_merge_conflict(
+    backend: SimdBackend,
+    n: usize,
+    dst_v: &mut [u64],
+    dst_xz: &mut [u64],
+    a_v: &[u64],
+    a_xz: &[u64],
+) {
+    dispatch!(backend, merge_conflict, n, dst_v, dst_xz, a_v, a_xz);
+}
+
 /// Batch MUX
 pub fn batch_mux(
     backend: SimdBackend,
@@ -1597,4 +1543,328 @@ pub fn batch_neg(
     a_xz: &[u64],
 ) {
     dispatch!(backend, neg, n, dst_v, dst_xz, a_v, a_xz);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lcg(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *state
+    }
+
+    /// Sizes that exercise `n < CHUNK`, `n == CHUNK` and `n > CHUNK`
+    /// (including non-multiples) for both SIMD backends.
+    const NS: [usize; 12] = [0, 1, 2, 3, 5, 7, 8, 9, 16, 33, 64, 100];
+
+    fn gen_data(n: usize, state: &mut u64) -> Vec<u64> {
+        (0..n).map(|_| lcg(state)).collect()
+    }
+
+    /// Runs `soft_run` (reference) and `simd_run` (backend under test) on
+    /// identical fresh inputs and asserts both outputs match.
+    ///
+    /// The 8-slice signature is `(dst_v, dst_xz, p1v, p1x, p2v, p2x, p3v,
+    /// p3x)`; each operator interprets the operands as needed (unused ones
+    /// are ignored).
+    fn check<F, G>(n: usize, backend: SimdBackend, soft_run: F, simd_run: G)
+    where
+        F: Fn(
+            &mut [u64],
+            &mut [u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+        ),
+        G: Fn(
+            &mut [u64],
+            &mut [u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+        ),
+    {
+        let mut st = 0x9E37_79B9_7F4A_7C15u64;
+        let mut dv = gen_data(n, &mut st);
+        let mut dx = gen_data(n, &mut st);
+        let p1v = gen_data(n, &mut st);
+        let p1x = gen_data(n, &mut st);
+        let p2v = gen_data(n, &mut st);
+        let p2x = gen_data(n, &mut st);
+        let p3v = gen_data(n, &mut st);
+        let p3x = gen_data(n, &mut st);
+
+        let mut ref_v = dv.clone();
+        let mut ref_x = dx.clone();
+        soft_run(&mut ref_v, &mut ref_x, &p1v, &p1x, &p2v, &p2x, &p3v, &p3x);
+        simd_run(&mut dv, &mut dx, &p1v, &p1x, &p2v, &p2x, &p3v, &p3x);
+
+        assert_eq!(dv, ref_v, "values mismatch: backend={backend:?} n={n}");
+        assert_eq!(dx, ref_x, "xz masks mismatch: backend={backend:?} n={n}");
+    }
+
+    /// Iterate over every backend and every interesting `n`.
+    ///
+    /// The callbacks receive `(n, backend)` first, then the 8 slices.
+    fn check_all_backends<F, G>(soft_run: F, simd_run: G)
+    where
+        F: Fn(
+            usize,
+            SimdBackend,
+            &mut [u64],
+            &mut [u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+        ),
+        G: Fn(
+            usize,
+            SimdBackend,
+            &mut [u64],
+            &mut [u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+            &[u64],
+        ),
+    {
+        for backend in [SimdBackend::Soft, SimdBackend::Neon, SimdBackend::Avx2]
+        {
+            for n in NS {
+                check(
+                    n,
+                    backend,
+                    |dv, dx, p1v, p1x, p2v, p2x, p3v, p3x| {
+                        soft_run(
+                            n, backend, dv, dx, p1v, p1x, p2v, p2x, p3v, p3x,
+                        )
+                    },
+                    |dv, dx, p1v, p1x, p2v, p2x, p3v, p3x| {
+                        simd_run(
+                            n, backend, dv, dx, p1v, p1x, p2v, p2x, p3v, p3x,
+                        )
+                    },
+                );
+            }
+        }
+    }
+
+    fn merge_conflict_scalar(
+        n: usize,
+        dst_v: &mut [u64],
+        dst_xz: &mut [u64],
+        a_v: &[u64],
+        a_xz: &[u64],
+    ) {
+        for i in 0..n {
+            let diff = (dst_v[i] ^ a_v[i]) | (dst_xz[i] ^ a_xz[i]);
+            if diff != 0 {
+                dst_v[i] = 0;
+                dst_xz[i] = u64::MAX;
+            }
+        }
+    }
+
+    fn check_against_scalar<F>(n: usize, run: F)
+    where
+        F: Fn(&mut [u64], &mut [u64], &[u64], &[u64]),
+    {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut dst_v: Vec<u64> = (0..n).map(|_| lcg(&mut state)).collect();
+        let mut dst_xz: Vec<u64> = (0..n).map(|_| lcg(&mut state)).collect();
+        let a_v: Vec<u64> = (0..n).map(|_| lcg(&mut state)).collect();
+        let a_xz: Vec<u64> = (0..n).map(|_| lcg(&mut state)).collect();
+
+        let mut ref_v = dst_v.clone();
+        let mut ref_xz = dst_xz.clone();
+        merge_conflict_scalar(n, &mut ref_v, &mut ref_xz, &a_v, &a_xz);
+
+        run(&mut dst_v, &mut dst_xz, &a_v, &a_xz);
+
+        assert_eq!(dst_v, ref_v, "values mismatch for n={n}");
+        assert_eq!(dst_xz, ref_xz, "xz masks mismatch for n={n}");
+    }
+
+    #[test]
+    fn soft_merge_conflict_matches_scalar() {
+        for n in [0usize, 1, 2, 3, 5, 7, 8, 9, 16, 33, 64, 100] {
+            check_against_scalar(n, |dv, dx, av, ax| {
+                soft::merge_conflict(n, dv, dx, av, ax);
+            });
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn neon_merge_conflict_matches_scalar() {
+        for n in [0usize, 1, 2, 3, 5, 7, 8, 9, 16, 33, 64, 100] {
+            check_against_scalar(n, |dv, dx, av, ax| unsafe {
+                neon::merge_conflict(n, dv, dx, av, ax);
+            });
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_merge_conflict_matches_scalar() {
+        for n in [0usize, 1, 2, 3, 5, 7, 8, 9, 16, 33, 64, 100] {
+            check_against_scalar(n, |dv, dx, av, ax| unsafe {
+                avx2::merge_conflict(n, dv, dx, av, ax);
+            });
+        }
+    }
+
+    // ---- All batch ops vs. soft reference, across backends and sizes ----
+
+    #[test]
+    fn batch_bit_and_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, bv, bx, _, _| {
+                soft::bit_and(n, dv, dx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, av, ax, bv, bx, _, _| {
+                batch_bit_and(b, n, dv, dx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_bit_or_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, bv, bx, _, _| {
+                soft::bit_or(n, dv, dx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, av, ax, bv, bx, _, _| {
+                batch_bit_or(b, n, dv, dx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_bit_xor_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, bv, bx, _, _| {
+                soft::bit_xor(n, dv, dx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, av, ax, bv, bx, _, _| {
+                batch_bit_xor(b, n, dv, dx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_bit_not_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, _, _, _, _| soft::bit_not(n, dv, dx, av, ax),
+            |n, b, dv, dx, av, ax, _, _, _, _| {
+                batch_bit_not(b, n, dv, dx, av, ax)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_mux_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, cv, cx, av, ax, bv, bx| {
+                soft::mux(n, dv, dx, cv, cx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, cv, cx, av, ax, bv, bx| {
+                batch_mux(b, n, dv, dx, cv, cx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_add_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, bv, bx, _, _| {
+                soft::add(n, dv, dx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, av, ax, bv, bx, _, _| {
+                batch_add(b, n, dv, dx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_sub_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, bv, bx, _, _| {
+                soft::sub(n, dv, dx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, av, ax, bv, bx, _, _| {
+                batch_sub(b, n, dv, dx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_mul_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, bv, bx, _, _| {
+                soft::mul(n, dv, dx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, av, ax, bv, bx, _, _| {
+                batch_mul(b, n, dv, dx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_lshift_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, bv, bx, _, _| {
+                soft::lshift(n, dv, dx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, av, ax, bv, bx, _, _| {
+                batch_lshift(b, n, dv, dx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_rshift_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, bv, bx, _, _| {
+                soft::rshift(n, dv, dx, av, ax, bv, bx)
+            },
+            |n, b, dv, dx, av, ax, bv, bx, _, _| {
+                batch_rshift(b, n, dv, dx, av, ax, bv, bx)
+            },
+        );
+    }
+
+    #[test]
+    fn batch_neg_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, _, _, _, _| soft::neg(n, dv, dx, av, ax),
+            |n, b, dv, dx, av, ax, _, _, _, _| batch_neg(b, n, dv, dx, av, ax),
+        );
+    }
+
+    #[test]
+    fn batch_merge_conflict_matches_soft() {
+        check_all_backends(
+            |n, _, dv, dx, av, ax, _, _, _, _| {
+                soft::merge_conflict(n, dv, dx, av, ax)
+            },
+            |n, b, dv, dx, av, ax, _, _, _, _| {
+                batch_merge_conflict(b, n, dv, dx, av, ax)
+            },
+        );
+    }
 }

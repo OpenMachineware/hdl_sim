@@ -23,7 +23,8 @@ pub use simd::{
     batch_add, batch_lshift, batch_mul, batch_neg, batch_rshift, batch_sub,
 };
 pub use simd::{
-    batch_bit_and, batch_bit_not, batch_bit_or, batch_bit_xor, batch_mux,
+    batch_bit_and, batch_bit_not, batch_bit_or, batch_bit_xor,
+    batch_merge_conflict, batch_mux,
 };
 
 /// SIMD backend selection

@@ -39,7 +39,7 @@ use crate::base::FourStateValue;
 use crate::base::SymbolId;
 use crate::mir::{BlockId, MIRBlock, MIRFunction, MIRInst, MIRModule};
 
-use super::SignalStore;
+use super::{SignalStore, SimdBackend};
 
 /// Thread-local write buffer
 #[derive(Debug, Clone, Default)]
@@ -80,6 +80,8 @@ pub struct Interpreter<'a> {
     local: LocalInterp,
     /// Max time / iterations
     max_time: usize,
+    /// SIMD backend used for batch signal operations
+    pub simd_backend: SimdBackend,
 }
 
 impl<'a> Interpreter<'a> {
@@ -119,6 +121,7 @@ impl<'a> Interpreter<'a> {
             regs: Vec::new(),
             local: LocalInterp::default(),
             max_time: usize::MAX,
+            simd_backend: SimdBackend::Auto,
         }
     }
 
@@ -133,6 +136,7 @@ impl<'a> Interpreter<'a> {
             regs: Vec::new(),
             local: LocalInterp::default(),
             max_time: usize::MAX,
+            simd_backend: SimdBackend::Auto,
         }
     }
 
@@ -226,7 +230,7 @@ impl<'a> Interpreter<'a> {
             }
 
             // merge conflicts
-            snapshot.merge_into(&mut self.signals);
+            snapshot.merge_into(&mut self.signals, self.simd_backend);
 
             // convergence check
             if self.signals.values_slice() == snapshot.values.as_slice()
