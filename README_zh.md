@@ -2,6 +2,10 @@
 
 [![英文文档](https://img.shields.io/badge/English_Docs-Click_here-brightgreen?style=for-the-badge)](./README.md)
 
+[![CLA](https://img.shields.io/badge/CLA-Contributor_License_Agreement-green?style=for-the-badge)](CLA_zh.md)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
+[![Commercial License](https://img.shields.io/badge/License-Commercial-red?style=for-the-badge)](COMMERCIAL-LICENSE_zh.md)
+
 HDLSim — 一个 HDL 综合前仿真器：为行为仿真优化，为综合就绪。
 
 ## 概述
