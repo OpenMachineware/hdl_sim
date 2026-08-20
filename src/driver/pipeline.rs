@@ -29,8 +29,9 @@ use crate::base::global::GlobalContext;
 use crate::base::{DroplessArena, StringPool, SymbolId, SymbolPool, TypePool};
 use crate::display::DiagnosticEmitter;
 use crate::driver::context::{CompileConfig, CompileCtx, OptLevel};
+use crate::hir::scanner::ModuleHierarchy;
 use crate::hir::{
-    HIRBuilder, HIRPool, NodeId, OptPool, PoolReader, ProcessSubPool,
+    HIRBuilder, HIRPool, IRKind, NodeId, OptPool, PoolReader, ProcessSubPool,
 };
 use crate::lex::LexToken;
 use crate::mir::builder::MIRBuilder;
@@ -136,13 +137,22 @@ pub fn run(ctx: CompileCtx) -> Result<PipelineResult, String> {
     // ================================================================
     // Phase 5: release AST + sema + symbols
     // ================================================================
+    // Snapshot the symbol table before dropping the pool: runtime
+    // consumers (interpreter, VCD writer) resolve SymbolId → name via
+    // the GlobalContext.
+    let mut symbol_names = vec![None; symbols.num_symbols()];
+    for (sym, data) in symbols.iter_with_ids() {
+        symbol_names[sym.0 as usize] = Some(data.name_id);
+    }
     drop(sema_ctx);
     drop(symbols);
     drop(units);
     drop(arena);
 
     // strings / types / db no longer have borrows, build GlobalContext
-    let gctx = Arc::new(GlobalContext::new(strings, types, db));
+    let mut gctx = GlobalContext::new(strings, types, db);
+    gctx.set_symbol_names(symbol_names);
+    let gctx = Arc::new(gctx);
 
     Ok(PipelineResult { hir_pool, module_ids, ctx: gctx })
 }
@@ -213,6 +223,7 @@ pub fn build_mir_functions(
     reader: &PoolReader,
     processes: &mut [ProcessSubPool],
     cfg_infos: &[CFGInfo],
+    ctx: Arc<GlobalContext>,
 ) -> Vec<MIRFunction> {
     let mut funcs: Vec<(usize, MIRFunction)> = processes
         .par_iter_mut()
@@ -235,6 +246,7 @@ pub fn build_mir_functions(
             );
             let ssa_info = ssa_builder.build_ssa();
             let mut builder = MIRBuilder::new();
+            builder.set_ctx(ctx.clone());
             let proc_name = SymbolId(cfg_info.process_node.0 as u32);
             let func = builder.build_from_cfg(
                 &opt_pool,
@@ -257,17 +269,50 @@ pub fn compile_to_mir(ctx: CompileCtx) -> Result<MIRPool, String> {
     let pool = result.hir_pool;
     let reader = pool.view();
     let mut scanner = MIRScanner::new(&reader);
-    let (_hierarchy, cfg_infos) = scanner.scan();
+    let (hierarchy, cfg_infos) = scanner.scan();
 
     let mut module = MIRModule::new();
+    // Collect signal initializers (e.g. `logic a = 8'h0f`) so the simulator
+    // can seed them before the first convergence round.
+    collect_signal_inits(&reader, &hierarchy, &mut module);
+
     if cfg_infos.is_empty() {
         return Ok(MIRPool::new(module, gctx));
     }
 
     let (reader, mut processes) = pool.split();
-    for func in build_mir_functions(&reader, &mut processes, &cfg_infos) {
+    for func in
+        build_mir_functions(&reader, &mut processes, &cfg_infos, gctx.clone())
+    {
         module.add_function(func);
     }
 
     Ok(MIRPool::new(module, gctx))
+}
+
+/// Walk every signal declaration and lower constant initializers into
+/// `MIRModule::init`. Non-constant initializers are left uninitialized (x)
+/// for now.
+fn collect_signal_inits(
+    reader: &PoolReader,
+    hierarchy: &ModuleHierarchy,
+    module: &mut MIRModule,
+) {
+    for signal_infos in hierarchy.signals.values() {
+        for info in signal_infos {
+            let (name, init_node) = match reader.kind(info.node) {
+                IRKind::Signal { init: Some(init_node), name, .. } => {
+                    (*name, *init_node)
+                }
+                _ => continue,
+            };
+            let init = match reader.kind(init_node) {
+                IRKind::Const { value, .. } => {
+                    crate::mir::builder::const_to_fourstate(value.clone())
+                }
+                _ => continue,
+            };
+            module.init.push((name, init));
+        }
+    }
 }

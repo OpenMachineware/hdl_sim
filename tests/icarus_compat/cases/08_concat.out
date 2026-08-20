@@ -1,0 +1,5 @@
+a=a b=5
+a|b=f
+a&b=0
+a^b=f
+$finish called at 0 (1s)

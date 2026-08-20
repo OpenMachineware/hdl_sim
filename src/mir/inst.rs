@@ -150,8 +150,14 @@ pub enum MIRInst {
     },
     SystemCall {
         dest: ValueId,
-        name: SymbolId,
+        /// System task name, resolved at MIR build time (e.g. `"display"`).
+        name: String,
+        /// First string-literal argument (format string for `$display`,
+        /// output path for `$dumpfile`), if any.
+        fmt: Option<String>,
         args: Vec<ValueId>,
+        /// Bit width of each argument (for formatted output).
+        widths: Vec<u32>,
         ty: TypeId,
     },
 
@@ -326,11 +332,19 @@ impl MIRFunction {
 pub struct MIRModule {
     pub functions: Vec<MIRFunction>,
     pub symbols: FxHashMap<SymbolId, usize>,
+    /// Initial values for signals declared with an initializer
+    /// (e.g. `logic a = 8'h0f`). Applied at simulation start,
+    /// before the first convergence round.
+    pub init: Vec<(SymbolId, FourStateValue)>,
 }
 
 impl MIRModule {
     pub fn new() -> Self {
-        MIRModule { functions: Vec::new(), symbols: FxHashMap::default() }
+        MIRModule {
+            functions: Vec::new(),
+            symbols: FxHashMap::default(),
+            init: Vec::new(),
+        }
     }
 
     pub fn add_function(&mut self, func: MIRFunction) -> usize {
@@ -595,12 +609,32 @@ pub fn eval_concatenate(
 }
 
 /// Bit replicate: {count{operand}}
-pub fn eval_replicate(count: u64, operand: FourStateValue) -> FourStateValue {
+///
+/// `result_width` is the total bit width of the result (used to derive
+/// the operand field width: `op_width = result_width / count`).
+pub fn eval_replicate(
+    count: u64,
+    operand: FourStateValue,
+    result_width: u32,
+) -> FourStateValue {
+    let cnt = count.min(64) as u32;
+    if cnt == 0 {
+        return FourStateValue { value: 0, xz_mask: 0 };
+    }
+    let op_width = result_width / cnt.max(1);
+    let op_mask =
+        if op_width >= 64 { u64::MAX } else { (1u64 << op_width) - 1 };
+    let op_val = operand.value & op_mask;
+    let op_xz = operand.xz_mask & op_mask;
     let mut value: u64 = 0;
     let mut xz_mask: u64 = 0;
-    for i in 0..count.min(64) {
-        value |= (operand.value & 1) << i;
-        xz_mask |= (operand.xz_mask & 1) << i;
+    for i in 0..cnt {
+        let shift = i * op_width;
+        if shift >= 64 {
+            break;
+        }
+        value |= op_val << shift;
+        xz_mask |= op_xz << shift;
     }
     FourStateValue { value, xz_mask }
 }

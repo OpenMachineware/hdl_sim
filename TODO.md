@@ -59,8 +59,9 @@ Gradually align behavioural differences.
 
 ### VCD / Waveform Output
 
-- [ ] Implement VCD (Value Change Dump) file output
-- [ ] Support `$dumpvars` / `$dumpfile` / `$dumpon` / `$dumpoff`
+- [x] Implement VCD (Value Change Dump) file output (JIT interpreter + C++ codegen)
+- [x] Support `$dumpvars` / `$dumpfile` (JIT interpreter + C++ codegen)
+- [ ] Support `$dumpon` / `$dumpoff` time-gated waveform capture
 - [ ] Support FST format output (compressed waveforms)
 
 ---

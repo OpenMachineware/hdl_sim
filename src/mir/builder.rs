@@ -13,6 +13,8 @@
 //! Converts a CFG + SSA into MIR's flat three-address code.
 //! Each Process corresponds to one MIRFunction.
 
+use crate::base::global::GlobalContext;
+use crate::base::type_pool::SvType;
 use crate::base::{FourStateValue, SymbolId, TypeId};
 use crate::hir::{
     BinaryOpKind, ConstValue, IRKind, NodeId, OptPool, UnaryOpKind,
@@ -23,6 +25,7 @@ use crate::mir::scanner::CFGInfo;
 use crate::mir::ssa::{PhiInfo, SSAInfo, SSAValue, SSAValueId};
 use rustc_hash::FxHashMap;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 // ============================================================================
 // Lowering builder
@@ -37,6 +40,9 @@ pub struct MIRBuilder<'a> {
     block_map: FxHashMap<BlockId, BlockId>,
     /// Accumulated phi info
     pending_phis: Vec<(NodeId, BlockId)>,
+    /// Shared context (string pool, types): used to resolve system task
+    /// names and argument widths while lowering SystemCall nodes.
+    ctx: Option<Arc<GlobalContext>>,
     _phantom: PhantomData<&'a ()>,
 }
 
@@ -47,8 +53,14 @@ impl<'a> MIRBuilder<'a> {
             value_map: FxHashMap::default(),
             block_map: FxHashMap::default(),
             pending_phis: Vec::new(),
+            ctx: None,
             _phantom: PhantomData,
         }
+    }
+
+    /// Attach the shared compilation context (for symbol/width resolution).
+    pub fn set_ctx(&mut self, ctx: Arc<GlobalContext>) {
+        self.ctx = Some(ctx);
     }
 
     // ========================================================================
@@ -674,13 +686,52 @@ impl<'a> MIRBuilder<'a> {
         insts: &mut Vec<MIRInst>,
     ) {
         let data = pool.data_in(node).to_vec();
-        let args: Vec<ValueId> = data
-            .iter()
-            .map(|&d| self.get_or_create_value(pool, d, insts))
-            .collect();
+        let mut fmt: Option<String> = None;
+        let mut args: Vec<ValueId> = Vec::with_capacity(data.len());
+        let mut widths: Vec<u32> = Vec::with_capacity(data.len());
+        for (i, &d) in data.iter().enumerate() {
+            // The first string-literal argument is the format string for
+            // `$display` / `$write` / `$monitor`, or the output path for
+            // `$dumpfile`. String constants cannot be represented as
+            // FourStateValue, so inline them into the instruction.
+            if i == 0 {
+                if let IRKind::Const { value: ConstValue::String(id), .. } =
+                    pool.kind(d)
+                {
+                    if let Some(ctx) = &self.ctx {
+                        fmt = Some(ctx.strings.get(*id).to_string());
+                        continue;
+                    }
+                }
+            }
+            args.push(self.get_or_create_value(pool, d, insts));
+            widths.push(self.width_of(pool, d));
+        }
+        let name_str = self
+            .ctx
+            .as_ref()
+            .and_then(|ctx| ctx.symbol_name(name))
+            .map(String::from)
+            .unwrap_or_default();
         let dest = self.current_func.alloc_value();
-        insts.push(MIRInst::SystemCall { dest, name, args, ty });
+        insts.push(MIRInst::SystemCall {
+            dest,
+            name: name_str,
+            fmt,
+            args,
+            widths,
+            ty,
+        });
         self.value_map.insert(node, dest);
+    }
+
+    /// Best-effort bit width of a HIR node (for formatted `$display` output).
+    fn width_of(&self, pool: &OptPool<'a>, node: NodeId) -> u32 {
+        let ty = self.infer_ty(pool, node);
+        match &self.ctx {
+            Some(ctx) => sv_width(ctx.types.get_type(ty)),
+            None => 64,
+        }
     }
 
     // ========================================================================
@@ -930,7 +981,7 @@ fn map_unary_op(op: UnaryOpKind) -> Option<MIRUnaryOp> {
     }
 }
 
-fn const_to_fourstate(value: ConstValue) -> FourStateValue {
+pub(crate) fn const_to_fourstate(value: ConstValue) -> FourStateValue {
     match value {
         ConstValue::Int(v) => FourStateValue::from_u64(v),
         ConstValue::Real(f) => {
@@ -940,5 +991,27 @@ fn const_to_fourstate(value: ConstValue) -> FourStateValue {
         ConstValue::Undefined | ConstValue::X => FourStateValue::x(),
         ConstValue::Z => FourStateValue::z(),
         _ => FourStateValue::x(),
+    }
+}
+
+/// Best-effort bit width of an SvType (for formatted output). Vector
+/// types report their declared width; everything else defaults to 64.
+fn sv_width(ty: &SvType) -> u32 {
+    match ty {
+        SvType::Bit(s)
+        | SvType::Byte(s)
+        | SvType::ShortInt(s)
+        | SvType::Int(s)
+        | SvType::LongInt(s)
+        | SvType::Logic(s)
+        | SvType::Reg(s)
+        | SvType::Wire(s)
+        | SvType::Integer(s)
+        | SvType::Time(s) => s.width() as u32,
+        SvType::PackedArray(d) => {
+            // e.g. `logic [7:0]` → msb=7, lsb=0 → 8 bits
+            (d.msb.max(d.lsb).abs_diff(d.msb.min(d.lsb)) + 1) as u32
+        }
+        _ => 64,
     }
 }

@@ -203,6 +203,122 @@ static inline FSV fs_concat(FSV a, FSV b) {
     if (a.xz_mask | b.xz_mask) return {0, ~0ULL};
     return {(a.value << 32) | (b.value & 0xFFFFFFFFULL), 0};
 }
+
+// ================================================================
+// System task support
+// ================================================================
+
+#include <fstream>
+#include <sstream>
+
+static bool g_finish = false;
+static std::string g_vcd_path;
+static bool g_dumpvars = false;
+
+static std::string fmt_hex(uint64_t val, uint64_t mask, uint32_t width) {
+    uint32_t nibbles = ((width + 3) / 4); if (nibbles < 1) nibbles = 1;
+    std::string out;
+    for (int i = (int)nibbles - 1; i >= 0; --i) {
+        uint32_t lo = i * 4, hi = lo + 3;
+        if (hi > 63) hi = 63;
+        uint64_t known = 0, bits = 0;
+        for (uint32_t b = lo; b <= hi; ++b) {
+            known |= (1 - ((mask >> b) & 1)) << (b - lo);
+            bits  |= ((val >> b) & 1) << (b - lo);
+        }
+        if (known == 0xF) {
+            char buf[2]; snprintf(buf, sizeof(buf), "%x", (unsigned)bits);
+            out += buf;
+        } else if (known == 0) {
+            out += 'x';
+        } else {
+            for (int b2 = 3; b2 >= 0; --b2) {
+                if ((mask >> (lo + b2)) & 1) out += 'x';
+                else out += ((val >> (lo + b2)) & 1) ? '1' : '0';
+            }
+        }
+    }
+    return out;
+}
+
+static std::string fmt_dec(uint64_t val, uint64_t mask) {
+    if (mask) return "x";
+    return std::to_string(val);
+}
+
+static std::string fmt_bin(uint64_t val, uint64_t mask, uint32_t width) {
+    std::string out;
+    for (int b = (int)width - 1; b >= 0; --b) {
+        uint32_t bb = (uint32_t)b;
+        if (bb > 63) bb = 63;
+        if ((mask >> bb) & 1) out += 'x';
+        else out += ((val >> bb) & 1) ? '1' : '0';
+    }
+    return out;
+}
+
+/// Minimal $display format: supports %d %h %b %o %%
+static std::string format_display(const char* fmt,
+    const FSV* args, const uint32_t* widths, int nargs)
+{
+    std::string out;
+    int ai = 0;
+    for (const char* p = fmt; *p; ++p) {
+        if (*p == '%' && *(p+1)) {
+            ++p;
+            // skip optional width digits
+            while (*p >= '0' && *p <= '9') ++p;
+            switch (*p) {
+            case 'd': case 'D': case 'u': case 'U':
+                if (ai < nargs) out += fmt_dec(args[ai].value, args[ai].xz_mask);
+                ++ai; break;
+            case 'h': case 'H':
+                if (ai < nargs) out += fmt_hex(args[ai].value, args[ai].xz_mask,
+                    ai < nargs ? widths[ai] : 64);
+                ++ai; break;
+            case 'b': case 'B':
+                if (ai < nargs) out += fmt_bin(args[ai].value, args[ai].xz_mask,
+                    ai < nargs ? widths[ai] : 64);
+                ++ai; break;
+            case 'o': case 'O':
+                if (ai < nargs) out += fmt_hex(args[ai].value, args[ai].xz_mask,
+                    ai < nargs ? widths[ai] : 64); // simplified: use hex for oct
+                ++ai; break;
+            case '%': out += '%'; break;
+            default: out += '%'; out += *p; break;
+            }
+        } else if (*p == '\\' && *(p+1) == 'n') {
+            out += '\n'; ++p;
+        } else {
+            out += *p;
+        }
+    }
+    return out;
+}
+
+static void vcd_dump(const char* path, SignalStore& sigs) {
+    std::ofstream f(path);
+    if (!f.is_open()) return;
+    f << "$timescale 1ns $end\n";
+    f << "$scope module top $end\n";
+    // Dump all signals as 64-bit wires
+    for (auto& kv : sigs.index) {
+        char id = (char)('!' + (kv.second % 94));
+        f << "$var wire 64 " << id << " sig_" << kv.first << " $end\n";
+    }
+    f << "$upscope $end\n$enddefinitions $end\n#0\n$dumpvars\n";
+    for (auto& kv : sigs.index) {
+        char id = (char)('!' + (kv.second % 94));
+        FSV v = sigs.get(kv.second);
+        f << "b";
+        for (int b = 63; b >= 0; --b) {
+            if ((v.xz_mask >> b) & 1) f << 'x';
+            else f << ((v.value >> b) & 1) ? '1' : '0';
+        }
+        f << " " << id << "\n";
+    }
+    f << "$end\n";
+}
 "##;
 
 /// Generate all C++ source files (parallel via rayon)
@@ -238,7 +354,13 @@ pub fn generate_all(
 
     // Generate main.cpp
     let main_path = out_dir.join("main.cpp");
-    let main_code = gen_main_cpp(module.functions.len());
+    // Collect signal initializers
+    let inits: Vec<(i32, u64, u64)> = module
+        .init
+        .iter()
+        .map(|&(sym, v)| (sym.0 as i32, v.value, v.xz_mask))
+        .collect();
+    let main_code = gen_main_cpp(module.functions.len(), &inits);
     fs::write(&main_path, &main_code)
         .map_err(|e| format!("write main.cpp: {}", e))?;
 
@@ -401,6 +523,13 @@ fn inst_to_cpp(inst: &MIRInst) -> String {
         MIRInst::Slice { dest, src, .. } => {
             format!("regs[{}] = regs[{}];", dest.0, src.0)
         }
+        MIRInst::Replicate { dest, count: _, operand, .. } => {
+            // Simplified: just copy operand (full replicate needs width info)
+            format!("regs[{}] = regs[{}]; /* replicate */", dest.0, operand.0)
+        }
+        MIRInst::Cast { dest, src, .. } => {
+            format!("regs[{}] = regs[{}];", dest.0, src.0)
+        }
         MIRInst::Load { dest, symbol, .. } => {
             format!(
                 "{{ size_t si = sigs.alloc({}); regs[{}] = sigs.get(si); }}",
@@ -412,6 +541,40 @@ fn inst_to_cpp(inst: &MIRInst) -> String {
                 "{{ size_t si = sigs.alloc({}); sigs.set(si, regs[{}].value, regs[{}].xz_mask); }}",
                 symbol.0, dest.0, dest.0
             )
+        }
+        MIRInst::SystemCall { dest, name, fmt, args, widths, .. } => {
+            let task = name.trim_start_matches('$');
+            match task {
+                "display" | "write" | "strobe" | "monitor" => {
+                    let args_cpp: Vec<String> = args.iter().map(|a| format!("regs[{}]", a.0)).collect();
+                    let widths_cpp: Vec<String> = widths.iter().map(|w| format!("{}u", w)).collect();
+                    let fmt_str = fmt.as_deref().unwrap_or("");
+                    if args.is_empty() {
+                        format!("std::cout << \"{}\"{};", fmt_str.replace('"', "\\\""), 
+                            if task == "display" { r#" << "\n""# } else { "" })
+                    } else {
+                        format!(
+                            "{{ FSV _a[] = {{{}}}; uint32_t _w[] = {{{}}}; std::cout << format_display(\"{}\", _a, _w, {}) {}; }}",
+                            args_cpp.join(", "), widths_cpp.join(", "),
+                            fmt_str.replace('"', "\\\""),
+                            args.len(),
+                            if task == "display" { r#"<< "\n""# } else { "" }
+                        )
+                    }
+                }
+                "finish" | "stop" => {
+                    "g_finish = true; std::cout << \"$finish called at 0 (1s)\" << std::endl;".to_string()
+                }
+                "dumpfile" => {
+                    let path = fmt.as_deref().unwrap_or("dump.vcd");
+                    format!("g_vcd_path = \"{}\";", path.replace('"', "\\\""))
+                }
+                "dumpvars" => "g_dumpvars = true;".to_string(),
+                "time" | "stime" => {
+                    format!("regs[{}] = {{0, 0}};", dest.0)
+                }
+                _ => format!("/* unknown system task: {} */", task),
+            }
         }
         MIRInst::Phi { .. } => "// phi (eliminated)".to_string(),
         _ => String::new(),
@@ -472,7 +635,7 @@ fn unop_fn(op: &MIRUnaryOp) -> &'static str {
 // main.cpp template
 // ============================================================================
 
-fn gen_main_cpp(n: usize) -> String {
+fn gen_main_cpp(n: usize, inits: &[(i32, u64, u64)]) -> String {
     let mut out = String::new();
     out.push_str("// Auto-generated by hdlsim\n");
     out.push_str("#include \"runtime.hpp\"\n\n");
@@ -485,6 +648,15 @@ fn gen_main_cpp(n: usize) -> String {
 
     out.push_str("\nint main(int argc, char** argv) {\n");
     out.push_str("    SignalStore sigs;\n");
+
+    // Signal initializers
+    for &(sym, val, mask) in inits {
+        out.push_str(&format!(
+            "    {{ size_t si = sigs.alloc({}); sigs.set(si, 0x{:016x}ULL, 0x{:016x}ULL); }}\n",
+            sym, val, mask
+        ));
+    }
+
     out.push_str("    size_t max_iters = 1000;\n");
     out.push_str(
         "    if (argc > 1) max_iters = (size_t)std::stoull(argv[1]);\n\n",
@@ -512,7 +684,14 @@ fn gen_main_cpp(n: usize) -> String {
         out.push_str("    run_func_0(sigs, max_iters, regs);\n");
     }
 
-    out.push_str("    std::cout << \"simulation done.\" << std::endl;\n");
+    // VCD dump at end of simulation
+    out.push_str("\n    if (g_dumpvars && !g_vcd_path.empty()) {\n");
+    out.push_str("        vcd_dump(g_vcd_path.c_str(), sigs);\n");
+    out.push_str("    }\n");
+
+    out.push_str(
+        "    if (!g_finish) std::cout << \"simulation done.\" << std::endl;\n",
+    );
     out.push_str("    return 0;\n");
     out.push_str("}\n");
 

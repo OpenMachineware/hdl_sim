@@ -55,8 +55,9 @@
 
 ### VCD / 波形输出
 
-- [ ] 实现 VCD（Value Change Dump）文件输出
-- [ ] 支持 `$dumpvars` / `$dumpfile` / `$dumpon` / `$dumpoff`
+- [x] 实现 VCD（Value Change Dump）文件输出（JIT 解释器 + C++ 代码生成）
+- [x] 支持 `$dumpvars` / `$dumpfile`（JIT 解释器 + C++ 代码生成）
+- [ ] 支持 `$dumpon` / `$dumpoff` 时间门控波形捕获
 - [ ] 支持 FST 格式输出（压缩波形）
 
 ---

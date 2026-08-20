@@ -149,6 +149,30 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
             }
         }
 
+        // Module-level continuous assignments are evaluated continuously
+        // (Icarus semantics). Wrap them in an implicit always_comb process
+        // so they are compiled into a function that runs every round.
+        let continuous: Vec<NodeId> = logic_nodes
+            .iter()
+            .copied()
+            .filter(|&n| {
+                matches!(
+                    self.pool.kind(n),
+                    IRKind::Assign { kind: AssignKind::Continuous, .. }
+                )
+            })
+            .collect();
+        if !continuous.is_empty() {
+            let block = self.pool.alloc_node(IRKind::Block, &continuous, &[]);
+            let proc = self.pool.alloc_node(
+                IRKind::Process { kind: ProcessKind::AlwaysComb },
+                &[block],
+                &[],
+            );
+            logic_nodes.retain(|n| !continuous.contains(n));
+            logic_nodes.push(proc);
+        }
+
         let port_cnt = port_nodes.len() as u16;
         let signal_cnt = signal_nodes.len() as u16;
 
@@ -197,9 +221,13 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 let is_reg = self.is_reg_type(ty_id);
                 let _ = rand_modifier; // rand/randc semantics are left for later
                 let mut nodes = Vec::with_capacity(names.len());
-                for (name, _init) in *names {
+                for (name, init_expr) in *names {
+                    // Capture the initializer so it can be applied at
+                    // simulation start (Icarus semantics: `logic a = X` is
+                    // like an initial assignment at time 0).
+                    let init = init_expr.map(|e| self.build_expression(e));
                     nodes.push(self.pool.alloc_node(
-                        IRKind::Signal { name: *name, ty: ty_id, is_reg },
+                        IRKind::Signal { name: *name, ty: ty_id, is_reg, init },
                         &[],
                         &[],
                     ));
@@ -794,8 +822,11 @@ impl<'b, 'a> HIRBuilder<'b, 'a> {
                 }
             }
             AstStmt::ExprStmt { expr, .. } => {
+                // The statement expression is a control-flow child of the
+                // Block (like Begin's children), so the CFG builder
+                // visits it; data edges are reserved for operands.
                 let e = self.build_expression(expr);
-                self.pool.alloc_node(IRKind::Block, &[], &[e])
+                self.pool.alloc_node(IRKind::Block, &[e], &[])
             }
             AstStmt::Empty { .. } => {
                 self.pool.alloc_node(IRKind::Block, &[], &[])

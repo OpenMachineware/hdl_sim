@@ -241,6 +241,16 @@ impl FourStateValue {
         }
     }
 
+    /// Merge two drivers' values for the same signal in the same round
+    /// (multi-driver conflict). Bits where both drivers agree keep their
+    /// value; bits where they disagree or either is X/Z become X.
+    pub fn conflict_with(&self, other: &Self) -> Self {
+        let known = !self.xz_mask & !other.xz_mask;
+        let diff = (self.value ^ other.value) & known;
+        let xz = self.xz_mask | other.xz_mask | diff;
+        Self { value: self.value & other.value & !xz, xz_mask: xz }
+    }
+
     /// 4-state bitwise NOT: known bits are flipped, X/Z bits
     /// remain unchanged
     pub fn bit_not(&self) -> Self {

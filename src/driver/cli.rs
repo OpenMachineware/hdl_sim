@@ -6,11 +6,13 @@
 // version 3 (GPL-3.0) and the HDLSim Commercial License Agreement.
 // See the LICENSE and COMMERCIAL-LICENSE files for details.
 
+use crate::base::global::GlobalContext;
 use crate::cpp_gen::CppGenConfig;
 use crate::driver::{self, CompileConfig, CompileCtx};
 use crate::jit::SimdBackend;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 
 // ================================================================
 // Configuration
@@ -108,7 +110,7 @@ fn run_simulate(app: &AppConfig) -> i32 {
 
     // Compile all files in parallel
     let _compile_span = timer::span("compile");
-    let modules: Vec<(&str, mir::MIRModule)> = app
+    let modules: Vec<(&str, mir::MIRModule, Arc<GlobalContext>)> = app
         .files
         .par_iter()
         .filter_map(|file| {
@@ -136,10 +138,11 @@ fn run_simulate(app: &AppConfig) -> i32 {
                         &reader,
                         &mut processes,
                         &cfg_infos,
+                        result.ctx.clone(),
                     ) {
                         module.add_function(func);
                     }
-                    Some((file.as_str(), module))
+                    Some((file.as_str(), module, result.ctx))
                 }
                 Err(e) => {
                     eprintln!("hdlsim: error compiling {}: {}", file, e);
@@ -150,20 +153,42 @@ fn run_simulate(app: &AppConfig) -> i32 {
         .collect();
     drop(_compile_span);
 
-    // Interpret and execute in parallel
+    // Interpret and execute in parallel (convergent simulation)
     let _sim_span = timer::span("simulation");
-    modules.par_iter().for_each(|(file, module)| {
-        let mut interp = crate::jit::Interpreter::new(module);
-        interp.simd_backend = app.simd_backend;
-        if let Some(max_time) = app.max_time {
-            interp.set_max_time(max_time);
+    let outputs: Vec<(&str, Vec<String>, Option<(String, String)>)> = modules
+        .par_iter()
+        .map(|(file, module, ctx)| {
+            let mut interp = crate::jit::Interpreter::new(module);
+            interp.set_context(ctx.clone());
+            interp.simd_backend = app.simd_backend;
+            if let Some(max_time) = app.max_time {
+                interp.set_max_time(max_time);
+            }
+            let _stats = interp.simulate(app.max_time.unwrap_or(1024));
+            let out = interp.take_syscall_output();
+            let vcd = interp.vcd_dump_path().map(|path| {
+                (path.to_string(), interp.vcd_content().unwrap_or_default())
+            });
+            (*file, out, vcd)
+        })
+        .collect();
+    drop(_sim_span);
+
+    // Print system task output in file order, then write VCD dumps.
+    for (file, out, vcd) in outputs {
+        for line in out {
+            print!("{line}");
         }
-        for func in &module.functions.clone() {
-            interp.execute(func);
+        if let Some((path, content)) = vcd {
+            if !content.is_empty() {
+                if let Err(e) = std::fs::write(&path, content) {
+                    eprintln!("hdlsim: error writing VCD {}: {}", path, e);
+                    return 1;
+                }
+            }
         }
         let _ = file;
-    });
-    drop(_sim_span);
+    }
 
     timer::report();
     0
@@ -206,6 +231,7 @@ fn run_cpp(app: &AppConfig) -> i32 {
                         &reader,
                         &mut processes,
                         &cfg_infos,
+                        result.ctx.clone(),
                     ) {
                         module.add_function(func);
                     }
@@ -301,6 +327,7 @@ fn run_netlist(app: &AppConfig, format: crate::lir::NetlistFormat) -> i32 {
                         &reader,
                         &mut processes,
                         &cfg_infos,
+                        result.ctx.clone(),
                     ) {
                         module.add_function(func);
                     }

@@ -10,11 +10,13 @@
 //!
 //! Contains the interpreter, SIMD acceleration, and SoA signal storage.
 
+pub mod format;
 pub mod interp;
 pub mod metal;
 pub mod signal_store;
 pub mod simd;
 
+pub use format::format_display;
 pub use interp::{Interpreter, LocalInterp, SimulationStats};
 pub use signal_store::{SignalSnapshot, SignalStore};
 

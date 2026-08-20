@@ -1,0 +1,10 @@
+a+b=32
+a-b=18
+a*b=175
+a/b=3
+a%b=4
+c&d=00
+c|d=ff
+c^d=ff
+~c=f
+$finish called at 0 (1s)

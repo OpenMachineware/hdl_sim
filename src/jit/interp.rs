@@ -32,19 +32,36 @@
 //! ```
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 use crate::base::FourStateValue;
 use crate::base::SymbolId;
+use crate::base::global::GlobalContext;
 use crate::mir::{BlockId, MIRBlock, MIRFunction, MIRInst, MIRModule};
 
 use super::{SignalStore, SimdBackend};
+
+/// A system task invocation encountered while executing a function.
+#[derive(Debug, Clone)]
+pub struct SystemCallEvent {
+    /// System task name (e.g. `"display"`, `"finish"`, `"dumpfile"`).
+    pub name: String,
+    /// First string-literal argument (format string / file path).
+    pub fmt: Option<String>,
+    /// Evaluated argument values.
+    pub args: Vec<FourStateValue>,
+    /// Bit width of each argument (for formatted output).
+    pub widths: Vec<u32>,
+}
 
 /// Thread-local write buffer
 #[derive(Debug, Clone, Default)]
 pub struct LocalInterp {
     pub writes: Vec<(usize, FourStateValue)>,
+    pub syscalls: Vec<SystemCallEvent>,
 }
 
 impl LocalInterp {
@@ -55,6 +72,10 @@ impl LocalInterp {
 
     pub fn take_writes(&mut self) -> Vec<(usize, FourStateValue)> {
         std::mem::take(&mut self.writes)
+    }
+
+    pub fn take_syscalls(&mut self) -> Vec<SystemCallEvent> {
+        std::mem::take(&mut self.syscalls)
     }
 }
 
@@ -82,6 +103,16 @@ pub struct Interpreter<'a> {
     max_time: usize,
     /// SIMD backend used for batch signal operations
     pub simd_backend: SimdBackend,
+    /// System task output lines (collected from `$display` etc.)
+    syscall_output: Vec<String>,
+    /// `$finish` was called
+    finish: bool,
+    /// Path from `$dumpfile(...)`, if any
+    vcd_path: Option<String>,
+    /// `$dumpvars` was called
+    dump_vars: bool,
+    /// Shared context for symbol-name resolution (VCD output)
+    ctx: Option<Arc<GlobalContext>>,
 }
 
 impl<'a> Interpreter<'a> {
@@ -114,6 +145,15 @@ impl<'a> Interpreter<'a> {
             }
         }
 
+        // Apply signal initializers (e.g. `logic a = 8'h0f`) before the
+        // first convergence round, matching Icarus time-0 semantics.
+        for &(symbol, value) in &module.init {
+            if signals.index_of(symbol).is_none() {
+                signals.allocate(symbol);
+            }
+            signals.set(symbol, value);
+        }
+
         Interpreter {
             module: Some(module),
             signals,
@@ -122,6 +162,11 @@ impl<'a> Interpreter<'a> {
             local: LocalInterp::default(),
             max_time: usize::MAX,
             simd_backend: SimdBackend::Auto,
+            syscall_output: Vec::new(),
+            finish: false,
+            vcd_path: None,
+            dump_vars: false,
+            ctx: None,
         }
     }
 
@@ -137,6 +182,11 @@ impl<'a> Interpreter<'a> {
             local: LocalInterp::default(),
             max_time: usize::MAX,
             simd_backend: SimdBackend::Auto,
+            syscall_output: Vec::new(),
+            finish: false,
+            vcd_path: None,
+            dump_vars: false,
+            ctx: None,
         }
     }
 
@@ -162,6 +212,92 @@ impl<'a> Interpreter<'a> {
     /// Set max time / iteration count
     pub fn set_max_time(&mut self, time: usize) {
         self.max_time = time;
+    }
+
+    /// Attach the shared compilation context (needed to resolve symbol
+    /// names for VCD output).
+    pub fn set_context(&mut self, ctx: Arc<GlobalContext>) {
+        self.ctx = Some(ctx);
+    }
+
+    /// Lines emitted by `$display` / `$write` system tasks.
+    pub fn syscall_output(&self) -> &[String] {
+        &self.syscall_output
+    }
+
+    /// Take the collected system task output (clears the buffer).
+    pub fn take_syscall_output(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.syscall_output)
+    }
+
+    /// `$finish` was called during simulation.
+    pub fn finished(&self) -> bool {
+        self.finish
+    }
+
+    /// VCD dump path from `$dumpfile`, if `$dumpvars` was also called.
+    pub fn vcd_dump_path(&self) -> Option<&str> {
+        if self.dump_vars { self.vcd_path.as_deref() } else { None }
+    }
+
+    /// Generate VCD content for the final signal state.
+    ///
+    /// Requires `$dumpfile`/`$dumpvars` to have been called and a
+    /// context with a symbol table to be attached. In the convergent
+    /// model there is no time axis, so a single `#0` snapshot is
+    /// emitted.
+    pub fn vcd_content(&self) -> Option<String> {
+        if !self.dump_vars {
+            return None;
+        }
+        let ctx = self.ctx.as_ref()?;
+        let module = self.module?;
+
+        // Collect signals (SymbolId → name, deduplicated).
+        let mut seen: Vec<SymbolId> = Vec::new();
+        let mut signals: Vec<(String, SymbolId, u32)> = Vec::new();
+        for func in &module.functions {
+            for block in &func.blocks {
+                for inst in &block.insts {
+                    let symbol = match inst {
+                        MIRInst::Load { symbol, .. }
+                        | MIRInst::Store { symbol, .. } => symbol,
+                        _ => continue,
+                    };
+                    if seen.contains(symbol) {
+                        continue;
+                    }
+                    seen.push(*symbol);
+                    if let Some(name) = ctx.symbol_name(*symbol) {
+                        // Bit width is not tracked on MIR signals yet;
+                        // report the full 64-bit storage width.
+                        signals.push((name.to_string(), *symbol, 64));
+                    }
+                }
+            }
+        }
+
+        let mut w = crate::vcd::VcdWriter::new();
+        w.header("", "hdlsim", "1ns");
+        w.scope("module", "top");
+        for (name, _, width) in &signals {
+            w.declare(name, *width);
+        }
+        w.upscope();
+        w.end_definitions();
+
+        let values: Vec<(String, String)> = signals
+            .iter()
+            .map(|(name, symbol, width)| {
+                let v = self.signals.get(*symbol);
+                (
+                    name.clone(),
+                    crate::vcd::to_vcd_binary(v.value, v.xz_mask, *width),
+                )
+            })
+            .collect();
+        w.dump_initial(&values);
+        Some(w.into_string())
     }
 
     // ====================================================================
@@ -198,39 +334,61 @@ impl<'a> Interpreter<'a> {
 
         let effective_max = max_iters.min(self.max_time);
         let mut iterations = 0usize;
+        let mut last_syscalls: Vec<SystemCallEvent> = Vec::new();
 
         for _ in 0..effective_max {
             iterations += 1;
             let snapshot = self.signals.snapshot();
 
             // execute all functions in parallel
-            let all_writes: Vec<Vec<(usize, FourStateValue)>> = module
-                .functions
-                .par_iter()
-                .filter(|f| !f.blocks.is_empty())
-                .map(|func| {
-                    let mut regs =
-                        vec![FourStateValue::x(); func.value_count as usize];
-                    let mut local = LocalInterp::default();
-                    Self::execute_function(
-                        func,
-                        &self.signals,
-                        &mut regs,
-                        &mut local,
-                    );
-                    local.take_writes()
-                })
-                .collect();
+            let all: Vec<(Vec<(usize, FourStateValue)>, Vec<SystemCallEvent>)> =
+                module
+                    .functions
+                    .par_iter()
+                    .filter(|f| !f.blocks.is_empty())
+                    .map(|func| {
+                        let mut regs = vec![
+                            FourStateValue::x();
+                            func.value_count as usize
+                        ];
+                        let mut local = LocalInterp::default();
+                        Self::execute_function(
+                            func,
+                            &self.signals,
+                            &mut regs,
+                            &mut local,
+                        );
+                        (local.take_writes(), local.take_syscalls())
+                    })
+                    .collect();
 
-            // merge writes
-            for writes in all_writes {
+            // merge writes with multi-driver conflict detection: when two
+            // functions drive the same signal, disagreeing bits become X.
+            let mut merged: FxHashMap<usize, Vec<FourStateValue>> =
+                FxHashMap::default();
+            let mut round_syscalls: Vec<SystemCallEvent> = Vec::new();
+            for (writes, syscalls) in all {
+                round_syscalls.extend(syscalls);
                 for (idx, val) in writes {
-                    self.signals.set_idx(idx, val.value, val.xz_mask);
+                    merged.entry(idx).or_default().push(val);
                 }
             }
-
-            // merge conflicts
-            snapshot.merge_into(&mut self.signals, self.simd_backend);
+            for (idx, vals) in merged {
+                let mut v = vals[0];
+                for other in vals.iter().skip(1) {
+                    v = v.conflict_with(other);
+                }
+                self.signals.set_idx(idx, v.value, v.xz_mask);
+            }
+            // $finish/$stop request the simulation to end; we still let the
+            // design settle so $display in the final round reads settled
+            // values (Icarus reports values after time-0 updates settle).
+            if round_syscalls.iter().any(|e| {
+                matches!(e.name.trim_start_matches('$'), "finish" | "stop")
+            }) {
+                self.finish = true;
+            }
+            last_syscalls = round_syscalls;
 
             // convergence check
             if self.signals.values_slice() == snapshot.values.as_slice()
@@ -239,6 +397,10 @@ impl<'a> Interpreter<'a> {
                 break;
             }
         }
+
+        // Emit system task output from the final (converged) round, so
+        // `$display` sees settled signal values.
+        self.emit_syscalls(&last_syscalls);
 
         SimulationStats { iterations }
     }
@@ -302,6 +464,58 @@ impl<'a> Interpreter<'a> {
         let writes = self.local.take_writes();
         for (idx, val) in writes {
             self.signals.set_idx(idx, val.value, val.xz_mask);
+        }
+
+        // handle system tasks
+        let syscalls = self.local.take_syscalls();
+        self.emit_syscalls(&syscalls);
+    }
+
+    // ====================================================================
+    // System tasks ($display / $finish / $dumpfile / ...)
+    // ====================================================================
+
+    /// Dispatch collected system task events.
+    fn emit_syscalls(&mut self, events: &[SystemCallEvent]) {
+        for ev in events {
+            // Task names are stored with the leading `$` (e.g. "$display").
+            let name = ev.name.trim_start_matches('$');
+            match name {
+                "display" | "strobe" | "monitor" | "info" | "error"
+                | "warning" => {
+                    // $display appends a newline (unless the format ends
+                    // with one); $write does not.
+                    let line = super::format_display(
+                        ev.fmt.as_deref(),
+                        &ev.args,
+                        &ev.widths,
+                    );
+                    self.syscall_output.push(line + "\n");
+                }
+                "write" => {
+                    let line = super::format_display(
+                        ev.fmt.as_deref(),
+                        &ev.args,
+                        &ev.widths,
+                    );
+                    self.syscall_output.push(line);
+                }
+                "finish" | "stop" => {
+                    self.finish = true;
+                    // Emit Icarus-compatible $finish message.
+                    self.syscall_output
+                        .push("$finish called at 0 (1s)\n".to_string());
+                }
+                "dumpfile" => {
+                    if let Some(path) = &ev.fmt {
+                        self.vcd_path = Some(path.clone());
+                    }
+                }
+                "dumpvars" => {
+                    self.dump_vars = true;
+                }
+                _ => {}
+            }
         }
     }
 
@@ -383,11 +597,12 @@ impl<'a> Interpreter<'a> {
                     regs[dest.0 as usize] =
                         crate::mir::inst::eval_concatenate(&ops, widths);
                 }
-                MIRInst::Replicate { dest, count, operand, .. } => {
+                MIRInst::Replicate { dest, count, operand, ty } => {
                     let cnt = regs[count.0 as usize].value;
                     let opv = regs[operand.0 as usize];
+                    let rw = (ty.0 & 0xFF) as u32;
                     regs[dest.0 as usize] =
-                        crate::mir::inst::eval_replicate(cnt, opv);
+                        crate::mir::inst::eval_replicate(cnt, opv, rw);
                 }
                 MIRInst::Cast { dest, src, from_ty, to_ty } => {
                     let sv = regs[src.0 as usize];
@@ -405,9 +620,29 @@ impl<'a> Interpreter<'a> {
                         local.push_write(idx, val);
                     }
                 }
-                MIRInst::Call { dest, .. }
-                | MIRInst::SystemCall { dest, .. } => {
+                MIRInst::Call { dest, .. } => {
+                    // User-function calls are not yet supported: result is X.
                     regs[dest.0 as usize] = FourStateValue::x();
+                }
+                MIRInst::SystemCall {
+                    dest, name, fmt, args, widths, ..
+                } => {
+                    // Record the invocation for the host to dispatch.
+                    let vals: Vec<FourStateValue> =
+                        args.iter().map(|a| regs[a.0 as usize]).collect();
+                    local.syscalls.push(SystemCallEvent {
+                        name: name.clone(),
+                        fmt: fmt.clone(),
+                        args: vals,
+                        widths: widths.clone(),
+                    });
+                    // `$time` / `$stime` return the current time (0 in the
+                    // convergent model); everything else returns X.
+                    if name == "time" || name == "stime" {
+                        regs[dest.0 as usize] = FourStateValue::from_u64(0);
+                    } else {
+                        regs[dest.0 as usize] = FourStateValue::x();
+                    }
                 }
                 MIRInst::Phi { .. } => {}
 

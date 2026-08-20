@@ -110,6 +110,9 @@ pub enum IRKind {
         name: SymbolId,
         ty: TypeId,
         is_reg: bool,
+        /// Initializer expression (e.g. `logic a = 8'h0f`), if any.
+        /// Points to an expression node in the pool (usually a `Const`).
+        init: Option<NodeId>,
     },
     Instance {
         module_name: SymbolId,

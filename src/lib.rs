@@ -21,6 +21,7 @@ pub mod mir;
 pub mod parser;
 pub mod sema;
 pub mod transform;
+pub mod vcd;
 
 pub use ast::{
     AstArrayRange, AstCaseItem, AstClassItem, AstClockingItem, AstCoverBin,
@@ -67,3 +68,4 @@ pub use parser::{Parser, ParserError, ParserErrorKind};
 pub use sema::{
     SemaContext, SemaError, SemaErrorCollector, SemaErrorKind, TypeResolver,
 };
+pub use vcd::{VcdWriter, to_vcd_binary};

@@ -189,6 +189,7 @@ impl HIRPool {
                 data_edges: self.data_edges,
                 start_id: 0,
                 end_id: count,
+                local_ids: (0..count).collect(),
                 ext_nodes: vec![],
                 ext_ctrl: vec![],
                 ext_data: vec![],
@@ -425,8 +426,11 @@ impl HIRPool {
 
         let sub_pools: Vec<ProcessSubPool> = process_nodes
             .iter()
-            .map(|&(_pnode, pidx)| {
-                let pnode_id = pidx;
+            .enumerate()
+            .map(|(pid, &(_pnode, pidx))| {
+                // `owner` stores the *sequential* process index (from the BFS
+                // loop), so compare against `pid`, not the global `pidx`.
+                let pnode_id = pid as u32;
                 // Find all nodes owned by this Process
                 let mut local_nodes: Vec<IRNode> = Vec::new();
                 let mut local_ctrl: Vec<NodeId> = Vec::new();
@@ -478,6 +482,7 @@ impl HIRPool {
                     data_edges: local_data,
                     start_id: *owned_ids.first().unwrap_or(&0),
                     end_id: owned_ids.last().map(|x| x + 1).unwrap_or(0),
+                    local_ids: owned_ids.clone(),
                     ext_base,
                     ext_nodes: Vec::new(),
                     ext_ctrl: Vec::new(),
@@ -654,6 +659,10 @@ pub struct ProcessSubPool {
     /// This Process's NodeId range in the global namespace: [start_id, end_id)
     pub start_id: u32,
     pub end_id: u32,
+    /// Global NodeId of each original node, indexed by local index.
+    /// Kept in sync with `nodes`; needed because owned nodes are not
+    /// guaranteed to be contiguous in the global namespace.
+    local_ids: Vec<u32>,
 
     /// Base ID of extension nodes (new nodes allocated by optimization passes
     /// start from here)
@@ -674,7 +683,9 @@ impl ProcessSubPool {
     #[inline]
     pub fn try_local(&self, id: NodeId) -> Option<u32> {
         if id.0 >= self.start_id && id.0 < self.end_id {
-            Some(id.0 - self.start_id)
+            // Original node: owned ids may be non-contiguous, so look it up
+            // in the global→local index instead of subtracting start_id.
+            self.local_ids.binary_search(&id.0).ok().map(|i| i as u32)
         } else if id.0 >= self.ext_base
             && id.0 < self.ext_base + self.ext_nodes.len() as u32
         {
@@ -1202,7 +1213,14 @@ impl HIRPool {
                 if node.is_dead {
                     continue;
                 }
-                let gi = NodeId(proc.start_id + li as u32);
+                // Owned global ids are not necessarily contiguous: use the
+                // explicit per-node mapping instead of `start_id + li`.
+                let gi = NodeId(
+                    *proc
+                        .local_ids
+                        .get(li)
+                        .unwrap_or(&(proc.start_id + li as u32)),
+                );
                 let c = &proc.control_edges[node.control_in.offset as usize..]
                     [..node.control_in.len as usize];
                 let d = &proc.data_edges[node.data_in.offset as usize..]

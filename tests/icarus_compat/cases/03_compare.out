@@ -1,0 +1,9 @@
+a==c 1
+a!=b 1
+a<b 1
+a>b 0
+a<=c 1
+a>=b 0
+max=20
+min=20
+$finish called at 0 (1s)
