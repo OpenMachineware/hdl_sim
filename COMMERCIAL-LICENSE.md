@@ -4,11 +4,11 @@ This Commercial License Agreement (the "Agreement") is entered into
 between the author of HDLSim (the "Licensor") and the company or legal
 entity purchasing a commercial license (the "Licensee").
 
-This Agreement supplements the GNU General Public License version 3
-(GPL-3.0), under which HDLSim is released. It grants the Licensee the
-right to use, modify, and distribute HDLSim as proprietary software,
-free of the copyleft obligations of the GPL-3.0, for the term and
-under the conditions set out below.
+This Agreement supplements the GNU Affero General Public License
+version 3 (AGPL-3.0), under which HDLSim is released. It grants the
+Licensee the right to use, modify, and distribute HDLSim as
+proprietary software, free of the copyleft obligations of the
+AGPL-3.0, for the term and under the conditions set out below.
 
 ## 1. Grant of License
 
@@ -30,18 +30,18 @@ with the Licensee. Nothing in this Agreement grants any right to any
 third party, including the Licensee's customers, to use or
 redistribute HDLSim or the Licensee's modifications to it.
 
-## 2. Relationship to the GPL-3.0
+## 2. Relationship to the AGPL-3.0
 
-HDLSim is released under the GPL-3.0. During the term of this
+HDLSim is released under the AGPL-3.0. During the term of this
 Agreement, the Licensor grants the Licensee an exception to the
-copyleft provisions of the GPL-3.0: the Licensee may use, modify, and
+copyleft provisions of the AGPL-3.0: the Licensee may use, modify, and
 distribute HDLSim and its modifications as proprietary software,
 without being required to release the source code of such
-modifications under the GPL-3.0.
+modifications under the AGPL-3.0.
 
 Upon termination or expiry of this Agreement, the exception granted
 hereunder immediately lapses, and the Licensee's use of HDLSim
-becomes subject to the full terms of the GPL-3.0.
+becomes subject to the full terms of the AGPL-3.0.
 
 ## 3. Term and Renewal
 
@@ -90,7 +90,7 @@ occurrence of any of the following events:
 (c) The Licensee's use of HDLSim violates applicable law.
 
 Upon termination, the exception granted in Section 2 lapses, and the
-Licensee must comply with the GPL-3.0 with respect to any continued
+Licensee must comply with the AGPL-3.0 with respect to any continued
 use of HDLSim.
 
 ## 7. Governing Law and Dispute Resolution
@@ -107,7 +107,7 @@ domicile.
 
 ## 8. Miscellaneous
 
-(a) **Entire Agreement**. This Agreement, together with the GPL-3.0,
+(a) **Entire Agreement**. This Agreement, together with the AGPL-3.0,
     constitutes the entire agreement between the parties regarding
     the subject matter hereof and supersedes all prior agreements and
     understandings.

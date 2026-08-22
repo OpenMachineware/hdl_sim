@@ -37,10 +37,10 @@ Your Contributions and such derivative works, in any form and in any
 medium, whether now known or later developed.
 
 This grant is made without limitation, including for the purpose of
-distributing HDLSim, in whole or in part, under the GNU General Public
-License version 3 (GPL-3.0), and under any commercial license offered
-by the Maintainer, including the HDLSim Commercial License Agreement
-(see `COMMERCIAL-LICENSE.md`).
+distributing HDLSim, in whole or in part, under the GNU Affero
+General Public License version 3 (AGPL-3.0), and under any commercial
+license offered by the Maintainer, including the HDLSim Commercial
+License Agreement (see `COMMERCIAL-LICENSE.md`).
 
 ## 3. Grant of Patent License
 

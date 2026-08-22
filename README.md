@@ -3,7 +3,7 @@
 [![Chinese Docs](https://img.shields.io/badge/Chinese_Docs-Click_here-blue?style=for-the-badge)](./README_zh.md)
 
 [![CLA](https://img.shields.io/badge/CLA-Contributor_License_Agreement-green?style=for-the-badge)](CLA.md)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue?style=for-the-badge)](LICENSE)
 [![Commercial License](https://img.shields.io/badge/License-Commercial-red?style=for-the-badge)](COMMERCIAL-LICENSE.md)
 
 HDLSim — An HDL PreSynth Simulator: Optimized for Behavior, Ready for
@@ -166,7 +166,7 @@ Contributions are welcome! Please follow these guidelines:
 
 All contributions must be accompanied by a signed Contributor
 License Agreement (CLA), which grants the maintainer the right to
-distribute your contributions under both the GPL-3.0 and the
+distribute your contributions under both the AGPL-3.0 and the
 commercial license. Please read the full text in
 [`CLA.md`](CLA.md).
 
@@ -250,10 +250,10 @@ HDLSim, see:
 
 HDLSim is dual-licensed:
 
-- **Open source**: Released under the GNU General Public License v3
-  (GPL-3.0). See the [LICENSE](LICENSE) file for details.
+- **Open source**: Released under the GNU Affero General Public
+  License v3 (AGPL-3.0). See the [LICENSE](LICENSE) file for details.
 - **Commercial**: Companies that wish to use HDLSim in proprietary,
   closed-source products can purchase a commercial license. The
   commercial license permits closed-source use, modification, and
-  distribution without the copyleft obligations of the GPL-3.0. See
+  distribution without the copyleft obligations of the AGPL-3.0. See
   the [COMMERCIAL-LICENSE](COMMERCIAL-LICENSE.md) for details.

@@ -3,7 +3,7 @@
 [![英文文档](https://img.shields.io/badge/English_Docs-Click_here-brightgreen?style=for-the-badge)](./README.md)
 
 [![CLA](https://img.shields.io/badge/CLA-Contributor_License_Agreement-green?style=for-the-badge)](CLA_zh.md)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue?style=for-the-badge)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue?style=for-the-badge)](LICENSE)
 [![Commercial License](https://img.shields.io/badge/License-Commercial-red?style=for-the-badge)](COMMERCIAL-LICENSE_zh.md)
 
 HDLSim — 一个 HDL 综合前仿真器：为行为仿真优化，为综合就绪。
@@ -157,7 +157,7 @@ match run(ctx) {
 ### 贡献者许可协议（CLA）
 
 所有贡献必须附带签署的贡献者许可协议（CLA），该协议授予维护者
-在 GPL-3.0 和商业许可下分发您的贡献的权利。请阅读完整文本：
+在 AGPL-3.0 和商业许可下分发您的贡献的权利。请阅读完整文本：
 [`CLA_zh.md`](CLA_zh.md)。
 
 当您提交拉取请求时，会自动运行 CLA 检查。确认您的同意（例如在
@@ -236,9 +236,9 @@ cargo test --test synth_integration
 
 HDLSim 采用双许可证：
 
-- **开源版**：以 GNU General Public License v3 (GPL-3.0) 发布。
-  详见 [LICENSE](LICENSE) 文件。
+- **开源版**：以 GNU Affero General Public License v3 (AGPL-3.0)
+  发布。详见 [LICENSE](LICENSE) 文件。
 - **商业版**：希望在专有、闭源产品中使用 HDLSim 的公司可以购买
-  商业许可证。商业许可证允许闭源使用、修改和分发，不受 GPL-3.0
+  商业许可证。商业许可证允许闭源使用、修改和分发，不受 AGPL-3.0
   的 copyleft 义务约束。详见
   [COMMERCIAL-LICENSE_zh](COMMERCIAL-LICENSE_zh.md) 文件。

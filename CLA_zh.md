@@ -26,9 +26,10 @@
 形式和媒介复制、制作衍生作品、公开展示、公开表演、再许可和
 分发您的贡献及其衍生作品。
 
-本授予无任何限制，包括用于以 GNU General Public License 第三版
-（GPL-3.0）以及维护者提供的任何商业许可（包括 HDLSim 商业许可
-协议，见 `COMMERCIAL-LICENSE_zh.md`）分发 HDLSim 的整体或部分。
+本授予无任何限制，包括用于以 GNU Affero General Public License
+第三版（AGPL-3.0）以及维护者提供的任何商业许可（包括 HDLSim
+商业许可协议，见 `COMMERCIAL-LICENSE_zh.md`）分发 HDLSim 的整体
+或部分。
 
 ## 3. 专利许可授予
 
