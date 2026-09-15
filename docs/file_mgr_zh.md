@@ -43,11 +43,11 @@ let (line, col) = mgr.offset_to_line_col(id, offset);
 ```
 
 ## 使用场景
-✅ preprocessor 读入源文件  
-✅ lexer 获取行内容  
-✅ diagnostics 打印出错位置  
-✅ macro 展开生成虚拟文件  
-❌ 运行时动态修改源码  
+✅ preprocessor 读入源文件
+✅ lexer 获取行内容
+✅ diagnostics 打印出错位置
+✅ macro 展开生成虚拟文件
+❌ 运行时动态修改源码
 ❌ 作为通用 KV 存储
 
 ## 重要规则（必须遵守）

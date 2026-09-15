@@ -567,7 +567,7 @@ fn inst_to_cpp(inst: &MIRInst) -> String {
                     let widths_cpp: Vec<String> = widths.iter().map(|w| format!("{}u", w)).collect();
                     let fmt_str = fmt.as_deref().unwrap_or("");
                     if args.is_empty() {
-                        format!("std::cout << \"{}\"{};", fmt_str.replace('"', "\\\""), 
+                        format!("std::cout << \"{}\"{};", fmt_str.replace('"', "\\\""),
                             if task == "display" { r#" << "\n""# } else { "" })
                     } else {
                         format!(

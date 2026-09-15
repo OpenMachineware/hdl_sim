@@ -251,8 +251,8 @@ fn collect_tokens(lexer: &mut LexToken) -> (Vec<Token>, Vec<LexError>) {
 
 ---
 
-> **一句话总结**  
-> `lex` 模块 = CharStream + Preprocessor + LexToken 的封装，  
-> 对外只有一个有意义的概念接口：`next_token()`，  
+> **一句话总结**
+> `lex` 模块 = CharStream + Preprocessor + LexToken 的封装，
+> 对外只有一个有意义的概念接口：`next_token()`，
 > 里面把 SystemVerilog 最恶心的字符、宏、条件编译、include 全部吃完，
 > 吐出来给 Parser 的是**干净、带 Span、可复用的 Token 流**。

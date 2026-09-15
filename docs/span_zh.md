@@ -39,11 +39,11 @@ println!("{}:{}:{}",
 ```
 
 ## 使用场景
-✅ parser 记录 AST 节点位置  
-✅ lexer 标记 token 位置  
-✅ diagnostics 高亮出错代码  
-✅ macro 展开跟踪源头  
-❌ 运行时地址  
+✅ parser 记录 AST 节点位置
+✅ lexer 标记 token 位置
+✅ diagnostics 高亮出错代码
+✅ macro 展开跟踪源头
+❌ 运行时地址
 ❌ 非文本数据位置
 
 ## 重要规则

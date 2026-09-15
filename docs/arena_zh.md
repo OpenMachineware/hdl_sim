@@ -100,7 +100,7 @@ arena.clear();
 
 # 二、`DroplessArena` — 无 Drop Arena（极致性能）
 
-> 当你**分配的都是 `Copy` 类型**，或者**不关心 Drop** 时使用。  
+> 当你**分配的都是 `Copy` 类型**，或者**不关心 Drop** 时使用。
 > 比 `TypedArena` 更快，因为跳过了 Drop 遍历。
 
 
@@ -254,7 +254,7 @@ println!("{} {}", x, s);
 
 # 十、总结
 
-> **`TypedArena<T>`**：类型安全，自动 Drop，适合大多数场景  
+> **`TypedArena<T>`**：类型安全，自动 Drop，适合大多数场景
 > **`DroplessArena`**：极致性能，适合 Copy 类型和字符串
 >
 > **两者都是黑盒分配器**：用户只关心 `alloc()`，不关心内存怎么管。
