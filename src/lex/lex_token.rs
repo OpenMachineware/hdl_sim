@@ -119,8 +119,15 @@ impl<'a, 's> LexToken<'a, 's> {
             for e in self.preprocessor.take_errors() {
                 self.errors.push(e);
             }
-            if let Some(token) = maybe_token {
-                return Some(token);
+            if let Some(result) = maybe_token {
+                // Comments are trivia: skip them so they never reach the
+                // parser (SV-2017 section 22.3 comment rules).
+                if let Ok(tok) = &result {
+                    if matches!(tok.kind, TokenKind::Comment(_)) {
+                        continue;
+                    }
+                }
+                return Some(result);
             }
             // Handle the pending include.
             if let Some((path, _span)) = self.pending_include.take() {
